@@ -35,6 +35,9 @@ level-2 variables are taken from `level1` and must be constant within units).}
 \item{missing}{what to do with level-1 rows that have missing values in the
 kept variables: "delete now" (as HLM's "delete missing data when making MDM")
 or "keep" (rows are then deleted model by model when the model is run).}
+
+\item{level4, id4}{four-level models (HLM4): data frame with one row per level-4 unit, and the
+level-4 ID (in the level-3 and level-4 files).}
 }
 \description{
 Combines a level-1 data frame and (optionally) a level-2 and a level-3 data
