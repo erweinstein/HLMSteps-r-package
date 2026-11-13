@@ -124,12 +124,15 @@
   st <- tryCatch(.run_pql(sp), error = function(e) NULL)
   par0 <- if (!is.null(st)) c(st$gamma, sqrt(st$tau2[1, 1]) + 0.01, .chol_par(st$tau3, diag_only)) else
     c(.glm_start(b, fam, off, nt), 0.5, .start_theta(list(Z2 = b$Z3, Z3 = matrix(0, length(b$y), 0)), NULL, diag_only))
-  state <- NULL
-  f <- function(par) { v <- .agq3_loglik(par, bs, p, q3, gh2, gh3, diag_only, fam, off, nt, state); state <<- attr(v, "state"); -v }
-  r <- nlminb(par0, f, control = list(rel.tol = 1e-12, eval.max = 3000, iter.max = 1000))
-  r2 <- optim(r$par, f, method = "BFGS", control = list(reltol = 1e-14, maxit = 1000))
-  conv <- r$convergence == 0 || r2$convergence == 0
-  par <- if (r2$value < r$objective) r2$par else r$par
+  mk <- function(g2_, g3_) function(par) -.agq3_loglik(par, bs, p, q3, g2_, g3_, diag_only, fam, off, nt)
+  # stage 1: fewer points, to get close quickly; stage 2: the full rule from there
+  g1s <- .gh(min(n, 10))
+  f1 <- mk(.gh(20), list(x = as.matrix(expand.grid(rep(list(g1s$x), q3))), w = apply(as.matrix(expand.grid(rep(list(g1s$w), q3))), 1, prod)))
+  r1 <- nlminb(par0, f1, control = list(rel.tol = 1e-9, eval.max = 2000, iter.max = 500))
+  f <- mk(gh2, gh3)
+  r <- nlminb(r1$par, f, control = list(rel.tol = 1e-12, eval.max = 2000, iter.max = 500))
+  conv <- r$convergence == 0
+  par <- r$par
   H <- stats::optimHess(par, f)
   # standard errors of gamma and the tau elements (delta method from the inverse Hessian)
   vechT <- function(pp) { T3 <- tcrossprod(.theta_to_L(pp[-seq_len(p + 1)], q3, diag_only))

@@ -168,7 +168,7 @@
   for (k in seq_along(pars)) { pp <- pars[[k]]
     if (pp$type == "t2") S2[pp$a, pp$c] <- S2[pp$c, pp$a] <- se[k]
     if (pp$type == "t3") S3[pp$a, pp$c] <- S3[pp$c, pp$a] <- se[k] }
-  list(sigma2 = se[1], tau2 = S2, tau3 = S3)
+  list(sigma2 = se[1], tau2 = S2, tau3 = S3, cov = solve(I), pars = pars)
 }
 
 # For PQL fits, HLM's chi-square tests and reliabilities come from the same
