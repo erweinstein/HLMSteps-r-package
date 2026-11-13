@@ -173,7 +173,9 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
     if (!is.finite(s2) || s2 <= 0) return(1e100)
     dev <- n * log(2 * pi * s2) + 2 * as.numeric(Matrix::determinant(ch, sqrt = TRUE)$modulus) + n
     if (!detail) return(dev)
-    list(dev = dev, gamma = g, s2 = s2, V = s2 * chol2inv(Rx), T = lapply(l$Ls, function(L) s2 * tcrossprod(L)))
+    v <- Matrix::solve(ch, Matrix::crossprod(l$L, Zy - ZX %*% g), system = "A")
+    list(dev = dev, gamma = g, s2 = s2, V = s2 * chol2inv(Rx), T = lapply(l$Ls, function(L) s2 * tcrossprod(L)),
+         u = drop(as.matrix(l$L %*% v)), Lam = l$L, ch = ch, Z = Z)
   }
   th0 <- unlist(lapply(seq_along(facs), function(f) { q <- qs[f]; if (!q) return(numeric(0)); I <- diag(0.5, q); if (dg[f]) diag(I) else I[lower.tri(I, TRUE)] }))
   best <- NULL
@@ -223,7 +225,7 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
   df <- stats::setNames(.h3_df(b), lab)
   structure(list(spec = spec, gamma = g, vcov = V, sigma2 = f$s2, tau_row = Tr, tau_col = Tc, tau_clus = Td,
                  deviance = f$dev, df = df, n = b$n, rows = b$R, cols = b$C, clusters = b$L, method = "ML",
-                 cumulative = cumulative, info = b$info, npar = length(g) + 1 + f$npar_tau),
+                 cumulative = cumulative, info = b$info, npar = length(g) + 1 + f$npar_tau, build = b, fin = f),
             class = c("hlm_hcm3_fit", "hlm_crossed_fit"))
 }
 
