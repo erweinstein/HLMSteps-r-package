@@ -93,6 +93,11 @@ Every number below was compared with HLM 8.2 (`hlm2.exe`, `hlm3.exe`) run to con
 | Spatial dependence between level-2 units (`spatial()`, HLM's `dospatialcorrelation:`) | HSB with a grid contiguity | σ², τ, ρ, fixed effects, SEs, deviance, the test of ρ = 0 and the average level-2 variance identical to HLM2. W is row-standardized. HLM's "average level-2 covariance" is twice the actual average. |
 | Centering a level-2 variable in some equations only | HSB | HLM centers it in every equation; `hlmsteps` follows the specification and notes the difference, or follows HLM with `compat = TRUE`. |
 | Sampling weights (`sampling_weights()`; level 1, level 2 or both, normalized as HLM does) | HSB with random test weights (3 runs) | Robust SEs within 2 × 10⁻⁵, reliabilities and chi-squares to HLM's printed precision (allowing for σ²), HLM's deviance formula reproduced. Coefficients within 3 × 10⁻⁴ and σ² 0.03% below HLM's: HLM's exact σ² rule under weighting is not yet known. |
+| Latent variable regression at three levels (`latent_regression()` on an HLM3 fit; HLM3's `LVR-BETA`) | EG | Coefficients, SEs, residual variance and HLM's SE of the intercept "difference" identical to HLM3 (HLM adds Var(γ_o0) + 2α·Cov(γ_p0, γ_o0) to the delta-method variance; both are reported, at two and three levels). |
+| Four-level models (`hlm_data(..., level4 =, id4 =)`, `level4()`; HLM4) | Simulated 4-level data (6 models) | Deviance, fixed effects and SEs identical where HLM4 converges; HLM4's d.f. rules exact in all 6. With random slopes at levels 2–4, HLM4 stops short of the ML maximum (lme4 agrees with `hlmsteps`). |
+| Multivariate models from incomplete data (`level1_covariance()`; HMLM and HMLM2) | Simulated growth data, 5 occasions with missing waves, two and three levels | Unrestricted, homogeneous, heterogeneous and log-linear level-1 covariance: Δ and its SEs, σ²_t, α, τ, fixed effects, model-based and robust SEs, d.f., deviances and the model-comparison table identical to HMLM/HMLM2. AR(1): `hlmsteps` reaches a higher likelihood than HLM (its Fisher scoring stopped near the boundary). HMLM2 prints its SEs of Δ in the wrong cells; `compat = TRUE` copies that layout. |
+| Three-level cross-classified models (`hlm_data_crossed(..., clusters =, cluster_id =)`, `level3_crossed()`, `run_crossed(cumulative =)`; HCM3) | Simulated students × teachers within schools, with school changers (15 models) | Deviance, parameter count and HCM3's d.f. rules identical in all 15; estimates within about 10⁻⁴ where HCM3 converged. The cumulative Z-structure (teacher and school effects that persist) reproduces HCM3's deviance exactly. |
+| Hierarchical models with cross-classified random effects (`hlm_data_crossed(..., level2 =, id2 =)`, `level2_within()`; HLMHCM) | Simulated growth data, students within schools × neighborhoods (6 models) | Deviance, fixed effects, SEs, σ², τ, Ω, Δ, d.f. and parameter counts identical to HLMHCM. |
 
 **Where models fail to converge**, results can differ. When HLM's EM iterations stop before the maximum is reached, `hlmsteps` reports the true maximum instead; a singular τ, as in the vocabulary model, is one example. Its deviance is then lower than HLM's, and its estimates are the exact REML/ML values.
 
@@ -101,11 +106,11 @@ Every number below was compared with HLM 8.2 (`hlm2.exe`, `hlm3.exe`) run to con
 ## Not yet implemented
 
 - HLM's EM-Laplace-2 (`laplace:y`; an EM with second-order Laplace corrections comes within 4 × 10⁻⁴ but isn't exact) and Laplace-8. (Laplace-6, first-order Laplace, AGQ at two and three levels, and PQL are available.) Three-level AGQ handles one random effect at level 2, and is slow with two or more at level 3.
-- HLM's automated multiple imputation (Shin & Raudenbush's joint model), and latent variable regression in three-level and HMLM models.
+- HLM's automated multiple imputation (Shin & Raudenbush's joint model), and latent variable regression in HMLM models.
 - Equality constraints and FIRC for non-normal or three-level models; residual files for FIRC models.
 - Different level-1 predictors, or different level-3 equations, for different categories of a multinomial outcome.
 - HLM's exact σ² rule for weighted runs (estimates now agree to about 10⁻⁴); weights in three-level and non-normal models; residual files for weighted runs.
-- HMLM/HMLM2 (multivariate models with structured level-1 covariances), HCM3, HLMHCM and four-level models.
+- Variance-component chi-squares and reliabilities for four-level, HCM3 and HLMHCM models; robust SEs for HCM3 and HLMHCM; non-normal outcomes in HLM4, HMLM, HCM3 and HLMHCM.
 - Other HLM graph types.
 
 ## License
