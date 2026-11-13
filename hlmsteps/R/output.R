@@ -17,6 +17,7 @@ deviance.hlm_fit <- function(object, compat = object$spec$settings$compat, ...) 
     return(d + 2 * floor(object$n / 2) * log(2 * pi) + extra)
   }
   if (compat) {
+    if (!is.null(object$vknown_logdet)) d <- d - object$vknown_logdet
     p <- if (!is.null(object$constraint)) ncol(object$constraint) else length(object$gamma)
     nn <- if (object$method == "REML") object$n - p else object$n
     if (nn %% 2 == 1) d <- d - log(2 * pi)

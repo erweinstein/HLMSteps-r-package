@@ -145,3 +145,28 @@ test_that("FIRC (fixed intercepts, random coefficients) matches HLM2", {
   near(f2$unit_ols$chisq, 148.85650, 0.05)
   near(deviance(f2) - deviance(f), 46149.939993 - 46157.623897, 0.25)   # HLM's constant differs by 0.2 between models
 })
+
+test_that("known level-1 variances (V-known) match HLM2", {
+  # school means of HSB math achievement with their sampling variances
+  h1 <- read.csv(x("hsb1.csv")); h2 <- read.csv(x("hsb2.csv"))
+  m <- aggregate(mathach ~ id, h1, mean); v <- aggregate(mathach ~ id, h1, function(z) var(z) / length(z))
+  d1 <- data.frame(id = m$id, mmath = m$mathach, vmath = v$mathach)
+  vs <- hlm_data(d1, h2, id2 = "id")
+  s <- hlm_model(vs, "mmath") |> level2("intercept", c("sector", "meanses")) |> known_variance("vmath")
+  f <- run_model(s)
+  near(coef(f), c(12.065617, 1.286633, 5.394738), 2e-6)
+  near(sqrt(diag(vcov(f))), c(0.211984, 0.322369, 0.384293), 2e-6)
+  near(sqrt(diag(vcov(f, robust = TRUE))), c(0.184925, 0.322694, 0.340442), 2e-6)
+  near(f$tau2, 2.67086, 1e-5); near(f$unit_ols$chisq, 767.21428, 1e-4); near(f$unit_ols$reliability, 0.742, 5e-4)
+  near(deviance(f, compat = TRUE), 673.127339, 1e-4); expect_equal(f$npar, 1)
+  fm <- run_model(estimation(s, "ML"))
+  near(coef(fm), c(12.065284, 1.287865, 5.394675), 2e-6); near(fm$tau2, 2.60669, 1e-5)
+  near(fm$se_tau$tau2, 0.39220, 1e-5)
+  near(deviance(fm, compat = TRUE), 672.338962, 1e-4); expect_equal(fm$npar, 4)
+  # the HLM manual's teacher expectancy meta-analysis (section 11.3), where tau goes to 0
+  vk <- data.frame(id = 1:19, effsize = c(.03, .12, -.14, 1.18, .26, -.06, -.02, -.32, .27, .8, .54, .18, -.02, .23, -.18, -.06, .3, .07, -.07),
+                   vareff = c(.016, .022, .028, .139, .136, .011, .011, .048, .027, .063, .091, .05, .084, .084, .025, .028, .019, .009, .03))
+  w <- data.frame(id = 1:19, weeks = c(2, 3, 3, 0, 0, 3, 3, 3, 0, 1, 0, 0, 1, 2, 3, 3, 1, 2, 3))
+  fk <- run_model(hlm_model(hlm_data(vk, w, id2 = "id"), "effsize") |> level2("intercept", "weeks") |> known_variance("vareff"))
+  near(coef(fk), c(0.408559, -0.157957), 1e-5); near(fk$unit_ols$chisq, 16.53614, 1e-4)
+})

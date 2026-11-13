@@ -19,13 +19,13 @@
   wt <- spec$settings$weights
   l2used <- unique(c(unlist(lapply(spec$l2, `[[`, "preds")), intersect(hv, D$l2vars), wt$level2))
   l3used <- if (three) unique(unlist(lapply(spec$l3, `[[`, "preds"))) else character(0)
-  d <- D$l1[, unique(c(D$id3, D$id2, spec$outcome, spec$l1$var, intersect(hv, D$l1vars), wt$level1)), drop = FALSE]
+  d <- D$l1[, unique(c(D$id3, D$id2, spec$outcome, spec$l1$var, intersect(hv, D$l1vars), wt$level1, spec$settings$vknown)), drop = FALSE]
   d2 <- D$l2[, unique(c(D$id3, D$id2, l2used)), drop = FALSE]
   if (three) d2 <- d2[, setdiff(names(d2), D$id3), drop = FALSE]
   d <- merge(cbind(.row = seq_len(nrow(d)), d), d2, by = D$id2, sort = FALSE, suffixes = c("", ".l2"))
   if (three) d <- merge(d, D$l3[, unique(c(D$id3, l3used)), drop = FALSE], by = D$id3, sort = FALSE, suffixes = c("", ".l3"))
   d <- d[order(d$.row), , drop = FALSE]
-  used <- unique(c(spec$outcome, spec$l1$var, l2used, l3used, hv, wt$level1))
+  used <- unique(c(spec$outcome, spec$l1$var, l2used, l3used, hv, wt$level1, spec$settings$vknown))
   ok <- stats::complete.cases(d[, used, drop = FALSE])
   n_dropped <- sum(!ok)
   d <- d[ok, , drop = FALSE]
@@ -257,6 +257,7 @@ run_model <- function(spec, tol = 1e-12) {
   if (spec$settings$family %in% c("multinomial", "ordinal")) return(.run_pql_cat(spec))
   if (spec$settings$family %in% c("bernoulli", "binomial", "poisson")) return(.run_bernoulli(spec))
   if (!is.null(spec$settings$hetero)) return(.run_hetero(spec))
+  if (!is.null(spec$settings$vknown)) return(.run_vknown(spec))
   b <- .build(spec)
   if (isTRUE(spec$settings$firc)) { b <- .firc_transform(b); spec$settings$method <- "ML" }
   # equality constraints on fixed effects: fit with X C, then report gamma = C gamma_free
