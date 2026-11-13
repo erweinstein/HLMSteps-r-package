@@ -40,6 +40,7 @@
 #' @export
 hlm_model <- function(data, outcome) {
   stopifnot(inherits(data, "hlm_data"))
+  if (inherits(data, "hlm4_data")) return(.hlm4_model(data, outcome))
   if (!outcome %in% data$l1vars) stop("outcome must be a level-1 variable")
   three <- data$levels == 3
   spec <- list(data = data, outcome = outcome, levels = data$levels,
@@ -69,6 +70,7 @@ hlm_model <- function(data, outcome) {
 #' @export
 level1 <- function(spec, vars = character(0), center = "none", intercept = NULL) {
   stopifnot(inherits(spec, "hlm_spec"))
+  if (inherits(spec, "hlm4_spec")) return(.h4_level1(spec, vars, center, intercept))
   center <- match.arg(center, .centers)
   if (isFALSE(intercept)) {
     spec$l2[["INTRCPT"]] <- NULL
@@ -114,6 +116,7 @@ level1 <- function(spec, vars = character(0), center = "none", intercept = NULL)
 level2 <- function(spec, coef = "intercept", predictors = character(0), center = "none", random = NULL, category = NULL,
                    intercept = NULL, explore = NULL) {
   stopifnot(inherits(spec, "hlm_spec"))
+  if (inherits(spec, "hlm4_spec")) return(.h4_set(spec, 2, .coef_key(spec, coef), predictors, center, random, intercept, spec$data$l2vars))
   key <- .coef_key(spec, coef)
   if (!is.null(category)) {
     if (!identical(spec$settings$family, "multinomial")) stop("category = applies to multinomial outcomes (set outcome_distribution() first)")
@@ -158,6 +161,7 @@ level2 <- function(spec, coef = "intercept", predictors = character(0), center =
 #' @export
 level3 <- function(spec, coef = "intercept", l2coef = "intercept", predictors = character(0),
                    center = "none", random = NULL, intercept = NULL) {
+  if (inherits(spec, "hlm4_spec")) return(.h4_set(spec, 3, .h4_key(spec, paste(coef, l2coef, sep = "/"), 3), predictors, center, random, intercept, spec$data$l3vars))
   stopifnot(inherits(spec, "hlm_spec"), spec$levels == 3)
   key <- .coef_key(spec, coef)
   k2 <- if (tolower(l2coef) %in% c("intercept", "intrcpt", "intrcpt2")) "INTRCPT" else toupper(l2coef)
@@ -469,11 +473,12 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
 print.hlm_spec <- function(x, ...) {
   d <- x$data
   cat("Outcome:", toupper(x$outcome), "  |  ", nrow(d$l1), "level-1 units,", nrow(d$l2), "level-2 units")
-  if (x$levels == 3) cat(",", nrow(d$l3), "level-3 units")
+  if (x$levels >= 3) cat(",", nrow(d$l3), "level-3 units")
+  if (x$levels == 4) cat(",", nrow(d$l4), "level-4 units")
   cat("\nEstimation:", .method_label(x$settings))
   if (x$settings$tau == "diagonal") cat(", diagonal tau")
   if (x$settings$compat) cat(", HLM-compatible p-values and deviance")
-  cat("\n\n"); cat(.equations(x), sep = "\n")
+  cat("\n\n"); cat(if (inherits(x, "hlm4_spec")) .h4_equations(x) else .equations(x), sep = "\n")
   for (st in x$settings$constraints) cat(paste(paste0(.greek()$g, st), collapse = " = "), "\n")
   cat("\n")
   invisible(x)

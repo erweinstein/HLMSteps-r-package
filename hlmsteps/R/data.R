@@ -20,7 +20,8 @@
 #' @export
 hlm_data <- function(level1, level2 = NULL, level3 = NULL, id2, id3 = NULL,
                      l1vars = NULL, l2vars = NULL, l3vars = NULL,
-                     missing = c("delete now", "keep")) {
+                     missing = c("delete now", "keep"), level4 = NULL, id4 = NULL) {
+  if (!is.null(id4)) return(.hlm4_data(level1, level2, level3, level4, id2, id3, id4))
   missing <- match.arg(missing)
   level1 <- as.data.frame(level1)
   stopifnot(id2 %in% names(level1))

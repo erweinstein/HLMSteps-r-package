@@ -13,7 +13,9 @@ hlm_data(
   l1vars = NULL,
   l2vars = NULL,
   l3vars = NULL,
-  missing = c("delete now", "keep")
+  missing = c("delete now", "keep"),
+  level4 = NULL,
+  id4 = NULL
 )
 }
 \arguments{
