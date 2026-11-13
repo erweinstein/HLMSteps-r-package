@@ -1,0 +1,142 @@
+ 
+ 
+ 
+
+ 
+ Module:      HCM3 (8.20) 
+ Date:        Nov 13, 2026 
+ Time:        04:35:19 
+
+ 
+ 
+ Specifications for this HCM3 run 
+  Problem Title: c3
+
+ 
+ 
+  The data source for this run  = c3.mdm 
+  The command file for this run = c3s1.hlm 
+  Output file name              = C:\data\c3s1.html 
+  The maximum number of level-1 units = 936 
+  The maximum number of row units     = 336 
+  The maximum number of column units  = 72 
+  The maximum number of cluster units = 12 
+  The maximum number of iterations = 5000 
+  Method of estimation: full maximum likelihood 
+  Z-structure: independent 
+  Data design: row by (column within clusters) 
+   
+  The outcome variable is        Y     
+ 
+ 
+ Summary of the model specified 
+ Level-1 Model 
+     Y    ijkl    =  π   0 jkl    +  π   1 jkl   *( YEAR    ijkl   ) +  e    ijkl   
+ Level-2 Model 
+     π    0jkl    = θ   0l    +  b    00j    +  c    00kl    
+     π    1jkl    = θ   1l    
+ 
+ Level-3 Model 
+    θ   0l    =  δ    000    + ( δ    001    +  b    01j   )* SECTOR    l    +  d    00l    
+    θ   1l    =  δ    100    
+ Mixed Model 
+     Y    ijkl    =  δ    000    +  δ    001    * SECTOR   kl    +  δ    100   * YEAR    ijkl   +  b    00j    +  b    01j   * SECTOR    kl    +  c    00kl    +  d    00l    +  e    ijkl    
+ 
+For starting values, data from 75 level-1 records, 26 rows, 72 columns, 
+and 12 cluster records were used 
+ Final Results - iteration 452 
+Iterations stopped due to small change in likelihood function
+ 
+ 
+ σ  2   =     79.63651 
+ 
+τ  π                     	    θ   0   		
+     θ   0   , b    00   	      SECTOR, b    01   		
+       69.98786	     -28.81644		
+      -28.81644	      56.54930		
+  
+τ  π   (as correlations)      1.000	  -0.458	    -0.458	   1.000	   
+ 
+τ  β        θ   0   , c    00   		
+       26.83522		
+   
+τ  γ         θ   0   , d    00   		
+       19.79346		
+  The value of the log-likelihood function at iteration 452 = -3.643745E+03 
+  Final estimation of fixed effects: 
+  
+ 
+ Fixed Effect	
+  Coefficient	
+  Standard  error	
+   t -ratio	
+  Approx.  d.f. 	
+   p -value	
+	
+ 
+   For INTRCPT1    		
+     For INTERCEPT		
+      θ   0   , δ    000   	    604.840751	
+   1.993873	
+  303.350	
+ 10	
+ <0.001	
+	      SECTOR, δ    001   	      5.741603	
+   3.073663	
+    1.868	
+ 10	
+ 0.091	
+	   For     YEAR    		
+     For INTERCEPT		
+      θ   1   , δ    100   	     21.619904	
+   0.838470	
+   25.785	
+ 179	
+ <0.001	
+	  
+ 
+ Final estimation of row and level-1 variance components: 
+ 
+ 
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  θ   0   , b    00   	      8.36588	     69.98786	 24	     45.48815	 0.005		  θ   0   /SECTOR, bbb    01   	      7.51993	     56.54930	 25	     33.77204	 0.113		  level-1,  e 	      8.92393	     79.63651	  	  	  		
+  
+ 
+Note: The chi-square statistics reported above are based on only 26 of 336 
+units that had sufficient data for computation.  Fixed effects and variance 
+components are based on all the data. 
+ Final estimation of column level variance components: 
+ 
+ 
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  θ   0   , c    00   	      5.18027	     26.83522	 46	    211.72593	 <0.001		  
+ Final estimation of cluster level variance components: 
+ 
+ 
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  θ   0   , d    00   	      4.44898	     19.79346	 10	     42.56823	 <0.001		  
+ Statistics for the current model 
+ Deviance                       = 7287.490764 
+ Number of estimated parameters = 9 
+  

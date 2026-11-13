@@ -11,17 +11,33 @@
 #' @param rows data frame with one row per row unit (optional).
 #' @param cols data frame with one row per column unit (optional).
 #' @param row_id,col_id names of the row and column ID variables.
+#' @param clusters data frame with one row per cluster (optional), for HLM's HCM3:
+#'   columns nested in clusters, rows crossed with both.
+#' @param cluster_id name of the cluster ID variable (in the column file, or in the
+#'   level-1 file). Giving it makes a three-level cross-classified (HCM3) data set.
 #' @export
-hlm_data_crossed <- function(level1, rows = NULL, cols = NULL, row_id, col_id) {
-  d <- as.data.frame(level1)
+hlm_data_crossed <- function(level1, rows = NULL, cols = NULL, row_id, col_id, clusters = NULL, cluster_id = NULL) {
+  d <- as.data.frame(level1); d$.ord <- seq_len(nrow(d))
   stopifnot(row_id %in% names(d), col_id %in% names(d))
-  rv <- if (is.null(rows)) character(0) else setdiff(names(rows), row_id)
-  cv <- if (is.null(cols)) character(0) else setdiff(names(cols), col_id)
-  if (!is.null(rows)) d <- merge(d, rows, by = row_id, sort = FALSE, suffixes = c("", ".row"))
-  if (!is.null(cols)) d <- merge(d, cols, by = col_id, sort = FALSE, suffixes = c("", ".col"))
-  l1vars <- setdiff(names(level1), c(row_id, col_id))
-  structure(list(l1 = d, row_id = row_id, col_id = col_id, l1vars = l1vars, rowvars = rv, colvars = cv,
-                 levels = "crossed"), class = c("hlm_data_crossed", "hlm_data"))
+  ids <- c(row_id, col_id, cluster_id)
+  rv <- if (is.null(rows)) character(0) else setdiff(names(rows), ids)
+  cv <- if (is.null(cols)) character(0) else setdiff(names(cols), ids)
+  kv <- if (is.null(clusters)) character(0) else setdiff(names(clusters), ids)
+  if (!is.null(rows)) d <- merge(d, rows[, setdiff(names(rows), c(col_id, cluster_id)), drop = FALSE], by = row_id, sort = FALSE, suffixes = c("", ".row"))
+  if (!is.null(cols)) {
+    by <- intersect(c(col_id, cluster_id), intersect(names(cols), names(d)))
+    d <- merge(d, cols, by = by, sort = FALSE, suffixes = c("", ".col"))
+  }
+  if (!is.null(cluster_id)) {
+    if (!cluster_id %in% names(d)) stop("the cluster ID ", cluster_id, " must be in the level-1 or column file")
+    nk <- tapply(d[[cluster_id]], d[[col_id]], function(z) length(unique(z)))
+    if (any(nk > 1)) stop("columns must be nested in clusters: some column units appear in more than one cluster")
+    if (!is.null(clusters)) d <- merge(d, clusters, by = cluster_id, sort = FALSE, suffixes = c("", ".clus"))
+  }
+  d <- d[order(d$.ord), setdiff(names(d), ".ord"), drop = FALSE]; rownames(d) <- NULL
+  l1vars <- setdiff(names(level1), ids)
+  structure(list(l1 = d, row_id = row_id, col_id = col_id, clus_id = cluster_id, l1vars = l1vars, rowvars = rv, colvars = cv,
+                 clusvars = kv, levels = if (is.null(cluster_id)) "crossed" else "hcm3"), class = c("hlm_data_crossed", "hlm_data"))
 }
 
 #' Start a cross-classified model
@@ -94,13 +110,26 @@ level2_crossed <- function(spec, coef = "intercept", row_predictors = character(
 }
 
 #' @export
-print.hlm_spec_crossed <- function(x, ...) { cat(.cc_equations(x), sep = "\n"); invisible(x) }
+print.hlm_spec_crossed <- function(x, ...) { cat(if (identical(x$data$levels, "hcm3")) .h3_equations(x) else .cc_equations(x), sep = "\n"); invisible(x) }
 
 #' Run a cross-classified model
 #' @param spec model specification.
-#' @param method "ML" (full maximum likelihood, as in HLM's HCM2; default) or "REML".
+#' @param method "ML" (full maximum likelihood, as in HLM's HCM2 and HCM3; default) or
+#'   "REML" (two-way crossed models only).
+#' @param cumulative three-level (HCM3) models only: `TRUE` for HCM3's cumulative
+#'   Z-structure, in which column and cluster effects carry over to the row's later
+#'   records (e.g. teacher effects that persist into later years).
+#' @param time three-level models only: variable that orders each row's records for the
+#'   cumulative Z-structure. By default the order of the level-1 data is used (HCM3
+#'   uses the order of its level-1 file).
+#' @param diagonal three-level models only: any of "row", "col", "cluster" to keep that
+#'   covariance matrix of random effects diagonal.
 #' @export
-run_crossed <- function(spec, method = "ML") {
+run_crossed <- function(spec, method = "ML", cumulative = FALSE, time = NULL, diagonal = character(0)) {
+  if (identical(spec$data$levels, "hcm3")) {
+    if (method != "ML") stop("three-level cross-classified models use full ML, as in HCM3")
+    return(.run_hcm3(spec, cumulative = cumulative, time = time, diagonal = diagonal))
+  }
   d <- spec$data$l1; P <- names(spec$eq)
   used <- unique(c(spec$outcome, spec$l1$var, unlist(lapply(spec$eq, `[[`, "row")), unlist(lapply(spec$eq, `[[`, "col"))))
   d <- d[stats::complete.cases(d[, used, drop = FALSE]), , drop = FALSE]

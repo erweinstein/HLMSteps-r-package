@@ -4,12 +4,30 @@
 \alias{run_crossed}
 \title{Run a cross-classified model}
 \usage{
-run_crossed(spec, method = "ML")
+run_crossed(
+  spec,
+  method = "ML",
+  cumulative = FALSE,
+  time = NULL,
+  diagonal = character(0)
+)
 }
 \arguments{
 \item{spec}{model specification.}
 
-\item{method}{"ML" (full maximum likelihood, as in HLM's HCM2; default) or "REML".}
+\item{method}{"ML" (full maximum likelihood, as in HLM's HCM2 and HCM3; default) or
+"REML" (two-way crossed models only).}
+
+\item{cumulative}{three-level (HCM3) models only: `TRUE` for HCM3's cumulative
+Z-structure, in which column and cluster effects carry over to the row's later
+records (e.g. teacher effects that persist into later years).}
+
+\item{time}{three-level models only: variable that orders each row's records for the
+cumulative Z-structure. By default the order of the level-1 data is used (HCM3
+uses the order of its level-1 file).}
+
+\item{diagonal}{three-level models only: any of "row", "col", "cluster" to keep that
+covariance matrix of random effects diagonal.}
 }
 \description{
 Run a cross-classified model

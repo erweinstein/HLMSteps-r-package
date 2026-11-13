@@ -287,3 +287,29 @@ test_that("HMLM (repeated measures with incomplete data) matches HLM's HMLM and 
   near(c(f3$deviance, f3$hmlm_others$homogeneous$deviance, f3$hmlm_others$unrestricted$deviance), c(7464.718772, 7518.620557, 7403.437289), 1e-4)
   expect_output(print(fh), "Model 2 vs model 3")
 })
+
+test_that("three-level cross-classified models match HCM3 (estimates, deviance, d.f.)", {
+  r <- function(k) read.csv(x(paste0("sim_hcm3_", k, ".csv")))
+  d <- hlm_data_crossed(r("l1"), r("rows"), r("cols"), row_id = "studid", col_id = "tid", clusters = r("clusters"), cluster_id = "schid")
+  b2 <- hlm_model_crossed(d, "y") |> level1_crossed("year"); b3 <- hlm_model_crossed(d, "y") |> level1_crossed(c("year", "trt"))
+  # HCM3 runs that converged; its EM stops on a small change in the likelihood, so estimates agree to about 1e-4
+  s1 <- run_crossed(b2 |> level3_crossed("intercept", predictors = "sector", random = TRUE, predictors_random = "sector"))
+  near(s1$deviance, 7287.490764, 1e-4); near(s1$gamma, c(604.840751, 5.741603, 21.619904), 1e-4)
+  near(sqrt(diag(s1$vcov)), c(1.993873, 3.073663, 0.838470), 1e-4); expect_equal(unname(s1$df), c(10, 10, 179)); expect_equal(s1$npar, 9)
+  f2 <- run_crossed(b2 |> level2_crossed("intercept", row_predictors = "female", row_predictors_random = "female") |>
+                      level2_crossed("year", row_random = TRUE, col_random = FALSE) |> level3_crossed("intercept", random = TRUE))
+  near(f2$deviance, 7279.905904, 1e-4); near(f2$gamma, c(606.211524, 2.168036, 21.597011), 1e-4); expect_equal(unname(f2$df), c(11, 59, 322))
+  near(diag(f2$tau_col), c(29.51128, 6.52210), 0.01)
+  vd <- run_crossed(b3 |> level2_crossed("intercept", row_predictors = "female", col_predictors = "exper") |> level2_crossed("year", row_random = TRUE, col_random = FALSE) |>
+                      level3_crossed("intercept", random = TRUE) |> level3_crossed("intercept", "female", predictors = "sector") |> level3_crossed("year", predictors = "sector", random = TRUE))
+  near(vd$deviance, 7255.115225, 1e-4); near(vd$gamma, c(602.183253, 0.877572, 2.560926, 0.332571, 19.921517, 5.230093, 3.149970), 2e-4)
+  expect_equal(unname(vd$df), c(11, 165, 933, 165, 10, 10, 165)); expect_equal(vd$npar, 15)
+  # cumulative Z-structure: column and cluster effects carry over to later years
+  m2 <- run_crossed(b3 |> level2_crossed("year", row_random = TRUE, col_random = FALSE) |> level3_crossed("intercept", random = TRUE) |>
+                      level3_crossed("year", random = TRUE), cumulative = TRUE)
+  near(m2$deviance, 7345.368040, 1e-4); near(m2$gamma, c(604.981901, 21.193336, 4.436055), 5e-4); expect_equal(unname(m2$df), c(11, 11, 167))
+  g2 <- run_crossed(b2 |> level2_crossed("intercept", row_predictors = "female", row_predictors_random = "female") |> level2_crossed("year", row_random = TRUE, col_random = TRUE) |>
+                      level3_crossed("intercept", random = TRUE) |> level3_crossed("intercept", "female", predictors = "sector"))
+  near(g2$deviance, 7275.299418, 1e-4); expect_equal(unname(g2$df), c(11, 59, 935, 35))
+  expect_output(print(g2), "Three-level cross-classified")
+})
