@@ -170,6 +170,44 @@ level3 <- function(spec, coef = "intercept", l2coef = "intercept", predictors = 
   spec
 }
 
+#' Constrain fixed effects to be equal (HLM's "Constraint of fixed effects")
+#'
+#' Each argument is a set of fixed effects, named by their labels as printed
+#' (e.g. "01" for gamma_01, or "101" in three-level models), that are
+#' estimated as one common value. As in HLM, the output lists each set once,
+#' under its first member, marked with "*"; the other members are dropped from
+#' the table, and their equation's degrees of freedom count only the fixed
+#' effects still shown in it. Call with no sets to remove all constraints.
+#' Linear (normal-outcome) models only, as yet.
+#' @param spec model so far.
+#' @param ... character vectors of gamma labels, one per set of equal effects.
+#' @examples
+#' # gamma_01 = gamma_11 and gamma_02 = gamma_12 (HLM's CONSTRAIN:0,1,2,0,1,2)
+#' # constrain_fixed(spec, c("01", "11"), c("02", "12"))
+#' @export
+constrain_fixed <- function(spec, ...) {
+  stopifnot(inherits(spec, "hlm_spec"))
+  sets <- list(...)
+  if (!length(sets)) { spec$settings$constraints <- NULL; return(spec) }
+  sets <- lapply(sets, function(v) sub("^(gamma|g)", "", as.character(v)))
+  if (any(lengths(sets) < 2)) stop("each set needs at least two fixed effects")
+  spec$settings$constraints <- c(spec$settings$constraints, sets)
+  spec
+}
+
+# Matrix C mapping the free (constrained) gammas to the full set: gamma = C gamma_free.
+.constraint_matrix <- function(sets, labels) {
+  if (!length(sets)) return(NULL)
+  bad <- setdiff(unlist(sets), labels)
+  if (length(bad)) stop("no fixed effect labelled ", paste(bad, collapse = ", "), " (the model's labels are ", paste(labels, collapse = ", "), ")")
+  grp <- seq_along(labels)
+  for (st in sets) { ids <- match(st, labels); g <- unique(grp[ids]); grp[grp %in% g] <- min(g) }
+  free <- unique(grp)
+  C <- matrix(0, length(labels), length(free), dimnames = list(labels, labels[free]))
+  C[cbind(seq_along(labels), match(grp, free))] <- 1
+  C
+}
+
 #' Estimation settings (step 5)
 #'
 #' @param spec model so far.
@@ -376,7 +414,9 @@ print.hlm_spec <- function(x, ...) {
   cat("\nEstimation:", .method_label(x$settings))
   if (x$settings$tau == "diagonal") cat(", diagonal tau")
   if (x$settings$compat) cat(", HLM-compatible p-values and deviance")
-  cat("\n\n"); cat(.equations(x), sep = "\n"); cat("\n")
+  cat("\n\n"); cat(.equations(x), sep = "\n")
+  for (st in x$settings$constraints) cat(paste(paste0(.greek()$g, st), collapse = " = "), "\n")
+  cat("\n")
   invisible(x)
 }
 

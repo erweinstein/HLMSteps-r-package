@@ -67,3 +67,34 @@ test_that("three-level models without a level-2 or level-3 intercept match HLM3"
   near(fb$unit_ols$chisq2, c(16998.27262, 24216.40654), 1)
   near(fb$unit_ols$chisq3, 255.15359, 0.01)
 })
+
+test_that("equality constraints on fixed effects match HLM2's CONSTRAIN", {
+  hsb <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+  s1 <- hlm_model(hsb, "mathach") |> level1("ses", "group") |> level2("intercept", c("sector", "meanses")) |>
+    level2("ses", c("sector", "meanses"), random = TRUE) |> constrain_fixed(c("01", "11"), c("02", "12"))
+  f <- run_model(s1)
+  fe <- fixed_effects(f); fr <- fixed_effects(f, TRUE)
+  expect_equal(nrow(fe), 4); expect_true(all(endsWith(fe$effect[2:3], "*")))
+  near(fe$coefficient, c(12.894476, -0.578331, 2.643071, 2.477043), 1e-4)
+  near(fe$se, c(0.213227, 0.195112, 0.240205, 0.161454), 2e-5)
+  near(fr$se, c(0.207012, 0.181666, 0.255832, 0.161499), 2e-5)
+  expect_equal(fe$df, c(157, 157, 157, 159))
+  near(deviance(f, compat = TRUE), 46644.861953, 1e-3)
+  near(f$unit_ols$chisq, c(1123.41024, 240.52680), 0.05)
+  expect_equal(unname(coef(f)[c("01", "02")]), unname(coef(f)[c("11", "12")]))
+  fm <- run_model(estimation(s1, "ML"))
+  expect_equal(fm$npar, 8)
+  near(deviance(fm, compat = TRUE), 46638.521755, 1e-3)
+  # a fixed (non-random) coefficient constrained to equal a level-2 effect
+  s2 <- hlm_model(hsb, "mathach") |> level1(c("female", "ses")) |> level1("ses", "group") |> level2("intercept", "sector") |>
+    level2("ses", "sector", random = TRUE) |> constrain_fixed(c("01", "10"))
+  f2 <- run_model(s2); fe2 <- fixed_effects(f2)
+  near(fe2$coefficient, c(13.400809, -0.793619, 2.996483, -1.843472), 1e-4)
+  near(fe2$se, c(0.298926, 0.158954, 0.152592, 0.223948), 1e-4)   # HLM stopped at its default-like point
+  expect_equal(fe2$df, c(158, 158, 158, 158))
+  near(deviance(f2, compat = TRUE), 46651.28007, 1e-3)
+  h1 <- read.csv(x("hsb1.csv")); h1$hiach <- as.integer(h1$mathach >= 15)
+  hb <- hlm_data(h1, read.csv(x("hsb2.csv")), id2 = "id")
+  s3 <- hlm_model(hb, "hiach") |> level1("ses") |> level2("intercept", "sector") |> outcome_distribution("bernoulli") |> constrain_fixed(c("00", "01"))
+  expect_error(run_model(s3), "linear models")
+})

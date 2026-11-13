@@ -4,7 +4,7 @@
 \alias{level1}
 \title{Add level-1 predictors (step 3)}
 \usage{
-level1(spec, vars, center = "none")
+level1(spec, vars = character(0), center = "none", intercept = NULL)
 }
 \arguments{
 \item{spec}{model so far.}
@@ -13,6 +13,12 @@ level1(spec, vars, center = "none")
 
 \item{center}{"none" (uncentered), "group" (centered on the level-2 unit's mean)
 or "grand" (centered on the mean of all level-1 units).}
+
+\item{intercept}{FALSE to leave the level-1 intercept out of the model (as when
+the level-1 predictors are indicators for every group, or a growth model
+that starts at zero); TRUE to put it back. NULL (the default) keeps the
+current choice. HLM keeps the numbering: without an intercept the first
+predictor's coefficient is still beta_1.}
 }
 \description{
 Each new level-1 coefficient starts out, as in HLM, with an intercept-only

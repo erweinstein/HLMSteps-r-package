@@ -17,7 +17,8 @@ deviance.hlm_fit <- function(object, compat = object$spec$settings$compat, ...) 
     return(d + 2 * floor(object$n / 2) * log(2 * pi) + extra)
   }
   if (compat) {
-    nn <- if (object$method == "REML") object$n - length(object$gamma) else object$n
+    p <- if (!is.null(object$constraint)) ncol(object$constraint) else length(object$gamma)
+    nn <- if (object$method == "REML") object$n - p else object$n
     if (nn %% 2 == 1) d <- d - log(2 * pi)
   }
   d
@@ -36,10 +37,24 @@ fixed_effects <- function(fit, robust = FALSE) {
   V <- if (robust) fit$vcov_robust else fit$vcov
   se <- sqrt(diag(V)); t <- fit$gamma / se
   st <- fit$build$st; G <- .greek()
-  data.frame(l1 = st$l1, l2 = st$l2, l3 = st$l3,
+  out <- data.frame(l1 = st$l1, l2 = st$l2, l3 = st$l3,
              effect = if (fit$spec$levels == 2) paste0(G$g, st$label) else paste0(G$g, st$label),
              coefficient = unname(fit$gamma), se = unname(se), t = unname(t), df = unname(fit$df),
              p = p_t(unname(t), unname(fit$df)), stringsAsFactors = FALSE)
+  if (!is.null(fit$constraint)) {
+    # as in HLM: each set of equal effects once, under its first member, marked "*"
+    C <- fit$constraint; inset <- rowSums(C[, colSums(C) > 1, drop = FALSE]) > 0
+    out$effect[inset] <- paste0(out$effect[inset], " *")
+    out <- out[.shown(fit), , drop = FALSE]
+  }
+  out
+}
+
+# Fixed effects shown in the output: all, or with constraints the first member of each set
+.shown <- function(fit) {
+  C <- fit$constraint
+  if (is.null(C)) return(rep(TRUE, nrow(fit$build$st)))
+  rownames(C) %in% colnames(C)
 }
 
 #' @export
@@ -103,11 +118,12 @@ print.hlm_fit <- function(x, ...) { print(summary(x), ...); invisible(x) }
   cat(hdr, "\n", sprintf("%-34s %12s %12s %9s %8s %8s", "", "", "error", "", "d.f.", ""), "\n", sep = "")
   prev1 <- ""; prev2 <- ""
   for (i in seq_len(nrow(tab))) {
-    p <- as.integer(substr(sub(".*?(\\d+)$", "\\1", tab$effect[i]), 1, 1))
+    star <- endsWith(tab$effect[i], " *"); eff <- sub(" \\*$", "", tab$effect[i])
+    p <- as.integer(substr(sub(".*?(\\d+)$", "\\1", eff), 1, 1))
     if (tab$l1[i] != prev1) {
       cat(sprintf("For %s, %s%d\n", .lvl1name(tab$l1[i], three), if (three) G$p else G$b, p)); prev1 <- tab$l1[i]; prev2 <- ""
     }
-    lab <- substr(sub(".*?(\\d+)$", "\\1", tab$effect[i]), 1, 10)
+    lab <- paste0(substr(sub(".*?(\\d+)$", "\\1", eff), 1, 10), if (star) " *" else "")
     if (three && tab$l2[i] != prev2) {
       cat(sprintf("    For %s, %s%s\n", .lvl2name(tab$l2[i]), G$b, substr(lab, 1, 2))); prev2 <- tab$l2[i]
     }
@@ -116,6 +132,7 @@ print.hlm_fit <- function(x, ...) { print(summary(x), ...); invisible(x) }
     cat(sprintf("%-34s %12s %12s %9s %8d %8s\n", left, .fmt(tab$coefficient[i]), .fmt(tab$se[i]),
                 formatC(tab$t[i], format = "f", digits = 3), as.integer(tab$df[i]), .fmt_p(tab$p[i])))
   }
+  if (any(endsWith(tab$effect, " *"))) cat('The "*" gammas have been constrained (each set is shown under its first member).\n')
 }
 
 #' @export
