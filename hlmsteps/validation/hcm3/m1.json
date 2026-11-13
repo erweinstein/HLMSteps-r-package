@@ -1,3 +1,0 @@
-{"c3m1":[["level1:Y=INTRCPT1+YEAR+TRT+RANDOM","rowcol:INTRCPT1=theta+randomb+randomc","clus:theta=ICPTCLUS+randomd",
- "rowcol:YEAR=theta+randomb+randomc","clus:theta=ICPTCLUS+randomd","rowcol:TRT=theta","clus:theta=ICPTCLUS"],
- ["fixtau:3","fixdelta1:3","fixdelta2:3","deflection:independent"]]}
