@@ -1,0 +1,387 @@
+# Steps 2-4: build the model one choice at a time, as in HLM's model window.
+#
+# Two-level notation (Raudenbush & Bryk):
+#   level 1:  Y_ij  = b0j + b1j*X1_ij + ... + r_ij
+#   level 2:  bpj   = g_p0 + g_p1*W1_j + ... + u_pj
+# Three-level notation:
+#   level 1:  Y_ijk = p0jk + p1jk*a1_ijk + ... + e_ijk
+#   level 2:  ppjk  = b_p0k + b_p1k*X1_jk + ... + r_pjk
+#   level 3:  bpqk  = g_pq0 + g_pq1*W1_k + ... + u_pqk
+
+.centers <- c("none", "group", "grand")
+
+.coef_key <- function(spec, coef) {
+  if (is.null(coef) || tolower(coef) %in% c("intercept", "intrcpt", "intrcpt1", "(intercept)")) return("INTRCPT")
+  v <- toupper(coef)
+  if (!v %in% toupper(spec$l1$var)) stop("'", coef, "' is not a level-1 predictor yet; add it with level1() first")
+  v
+}
+
+#' Start a model: choose the outcome (step 2)
+#' @param data an object from [hlm_data()].
+#' @param outcome name of the level-1 outcome variable.
+#' @export
+hlm_model <- function(data, outcome) {
+  stopifnot(inherits(data, "hlm_data"))
+  if (!outcome %in% data$l1vars) stop("outcome must be a level-1 variable")
+  three <- data$levels == 3
+  spec <- list(data = data, outcome = outcome, levels = data$levels,
+               l1 = data.frame(var = character(0), center = character(0), stringsAsFactors = FALSE),
+               l2 = list(), l3 = list(),
+               settings = list(method = if (three) "ML" else "REML", tau = "unstructured", compat = FALSE, family = "normal"))
+  # HLM's defaults: the intercept varies randomly at every level above 1
+  spec$l2[["INTRCPT"]] <- list(preds = character(0), center = character(0), random = TRUE)
+  if (three) spec$l3[["INTRCPT/INTRCPT"]] <- list(preds = character(0), center = character(0), random = TRUE)
+  class(spec) <- "hlm_spec"
+  spec
+}
+
+#' Add level-1 predictors (step 3)
+#'
+#' Each new level-1 coefficient starts out, as in HLM, with an intercept-only
+#' level-2 equation and no random effect; change that with [level2()].
+#' @param spec model so far.
+#' @param vars level-1 variable name(s).
+#' @param center "none" (uncentered), "group" (centered on the level-2 unit's mean)
+#'   or "grand" (centered on the mean of all level-1 units).
+#' @export
+level1 <- function(spec, vars, center = "none") {
+  stopifnot(inherits(spec, "hlm_spec"))
+  center <- match.arg(center, .centers)
+  for (v in vars) {
+    if (!v %in% spec$data$l1vars) stop("'", v, "' is not a level-1 variable")
+    if (v == spec$outcome) stop("the outcome can't also be a predictor")
+    key <- toupper(v)
+    if (key %in% toupper(spec$l1$var)) {
+      spec$l1$center[toupper(spec$l1$var) == key] <- center
+    } else {
+      spec$l1 <- rbind(spec$l1, data.frame(var = v, center = center, stringsAsFactors = FALSE))
+      spec$l2[[key]] <- list(preds = character(0), center = character(0), random = FALSE)
+      if (spec$levels == 3) spec$l3[[paste0(key, "/INTRCPT")]] <- list(preds = character(0), center = character(0), random = FALSE)
+    }
+  }
+  spec
+}
+
+#' Write the level-2 equation for one level-1 coefficient (step 4)
+#'
+#' @param spec model so far.
+#' @param coef which level-1 coefficient: "intercept" or a level-1 predictor's name.
+#' @param predictors level-2 variable(s) predicting it (character(0) for none).
+#' @param center centering for each predictor: "none" or "grand" (two-level
+#'   models); "none", "grand" or "group" (level-3 unit mean) in three-level models.
+#'   One value for all, or one per predictor.
+#' @param random TRUE if the coefficient varies randomly over level-2 units
+#'   (adds a random effect u), FALSE if not. NULL keeps the current choice.
+#' @param category for multinomial outcomes: the category (0 to M - 2) this
+#'   equation is for. Without it, the equation applies to every category.
+#' @export
+level2 <- function(spec, coef = "intercept", predictors = character(0), center = "none", random = NULL, category = NULL) {
+  stopifnot(inherits(spec, "hlm_spec"))
+  key <- .coef_key(spec, coef)
+  if (!is.null(category)) {
+    if (!identical(spec$settings$family, "multinomial")) stop("category = applies to multinomial outcomes (set outcome_distribution() first)")
+    M <- spec$settings$categories
+    if (!category %in% 0:(M - 2)) stop("category must be one of 0 to ", M - 2, " (category ", M - 1, " is the reference)")
+    base <- spec; base$settings$family <- "normal"; base$l2cat <- NULL
+    eqs <- .cat_spec(spec, category)$l2
+    base$l2 <- eqs
+    base <- level2(base, coef, predictors, center, random)
+    spec$l2cat[[as.character(category)]][[key]] <- base$l2[[key]]
+    return(spec)
+  }
+  for (v in predictors) if (!v %in% spec$data$l2vars) stop("'", v, "' is not a level-2 variable")
+  center <- rep_len(vapply(center, match.arg, "", .centers), length(predictors))
+  if (spec$levels == 2 && any(center == "group")) stop("level-2 predictors can be centered on the grand mean only")
+  eq <- spec$l2[[key]]
+  eq$preds <- predictors; eq$center <- stats::setNames(center, predictors)
+  if (!is.null(random)) eq$random <- isTRUE(random)
+  spec$l2[[key]] <- eq
+  # without category =, a multinomial equation applies to every category
+  for (m in names(spec$l2cat)) spec$l2cat[[m]][[key]] <- NULL
+  if (spec$levels == 3) {
+    keep <- c(paste0(key, "/INTRCPT"), paste0(key, "/", toupper(predictors)))
+    old <- spec$l3
+    for (nm in names(old)) if (startsWith(nm, paste0(key, "/")) && !nm %in% keep) spec$l3[[nm]] <- NULL
+    for (nm in keep) if (is.null(spec$l3[[nm]]))
+      spec$l3[[nm]] <- list(preds = character(0), center = character(0), random = FALSE)
+  }
+  spec
+}
+
+#' Write the level-3 equation for one level-2 coefficient (three-level models)
+#'
+#' @param coef level-1 coefficient ("intercept" or a level-1 predictor).
+#' @param l2coef which coefficient in that level-2 equation: "intercept" or a
+#'   level-2 predictor in it.
+#' @inheritParams level2
+#' @export
+level3 <- function(spec, coef = "intercept", l2coef = "intercept", predictors = character(0),
+                   center = "none", random = NULL) {
+  stopifnot(inherits(spec, "hlm_spec"), spec$levels == 3)
+  key <- .coef_key(spec, coef)
+  k2 <- if (tolower(l2coef) %in% c("intercept", "intrcpt", "intrcpt2")) "INTRCPT" else toupper(l2coef)
+  if (k2 != "INTRCPT" && !k2 %in% toupper(spec$l2[[key]]$preds))
+    stop("'", l2coef, "' is not in the level-2 equation for ", coef)
+  for (v in predictors) if (!v %in% spec$data$l3vars) stop("'", v, "' is not a level-3 variable")
+  center <- rep_len(vapply(center, match.arg, "", c("none", "grand")), length(predictors))
+  nm <- paste0(key, "/", k2)
+  eq <- spec$l3[[nm]]
+  eq$preds <- predictors; eq$center <- stats::setNames(center, predictors)
+  if (!is.null(random)) eq$random <- isTRUE(random)
+  spec$l3[[nm]] <- eq
+  spec
+}
+
+#' Estimation settings (step 5)
+#'
+#' @param spec model so far.
+#' @param points number of adaptive quadrature points per random effect (Bernoulli models).
+#' @param method "REML" (restricted maximum likelihood; HLM's default for
+#'   two-level models) or "ML" (full maximum likelihood; the only choice in
+#'   HLM's three-level program). For Bernoulli, binomial and Poisson outcomes:
+#'   "PQL" (HLM's default), "AGQ" (adaptive Gauss-Hermite quadrature), "Laplace"
+#'   (first-order Laplace) or "Laplace6" (HLM's sixth-order Laplace
+#'   approximation; Bernoulli outcomes only).
+#' @param tau "unstructured" (all variances and covariances of the random
+#'   effects estimated) or "diagonal" (covariances fixed at 0).
+#' @param compat TRUE to print p-values and deviances the way HLM does
+#'   (Wilson-Hilferty chi-square p-values, ">.500", deviance computed with
+#'   HLM's integer-division constant). FALSE (default) uses exact values.
+#' @export
+estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = NULL) {
+  if (!is.null(points)) spec$settings$agq_points <- as.integer(points)
+  if (!is.null(method)) {
+    if (isTRUE(spec$settings$family %in% c("bernoulli", "binomial", "poisson"))) {
+      spec$settings$method <- match.arg(method, c("PQL", "AGQ", "Laplace", "Laplace6"))
+    } else spec$settings$method <- match.arg(toupper(method), c("REML", "ML"))
+  }
+  if (spec$levels == 3 && identical(spec$settings$method, "REML")) {
+    message("Note: HLM's three-level program uses full ML only; REML is used here as asked.")
+  }
+  if (!is.null(tau)) spec$settings$tau <- match.arg(tau, c("unstructured", "diagonal"))
+  if (!is.null(compat)) spec$settings$compat <- isTRUE(compat)
+  spec
+}
+
+# ---------------------------------------------------------------- equations
+
+.greek <- function() {
+  if (isTRUE(getOption("hlmsteps.ascii"))) list(b = "b", g = "g", p = "pi", e = "e", r = "r", u = "u", s = "sigma^2", t = "tau", d = "delta")
+  else list(b = "\u03b2", g = "\u03b3", p = "\u03c0", e = "e", r = "r", u = "u", s = "\u03c3\u00b2", t = "\u03c4", d = "\u03b4")
+}
+
+.cname <- function(v, center, lev, sub = "") {
+  V <- toupper(v)
+  grp <- c("", "", "j", "k")[lev + 1]
+  switch(center, none = paste0(V, sub),
+         group = paste0("(", V, sub, " - mean_", if (lev == 1) "j" else "k", "(", V, "))"),
+         grand = paste0("(", V, sub, " - mean(", V, "))"))
+}
+
+# Describe the coefficients: returns a list with labels used everywhere.
+.structure <- function(spec) {
+  three <- spec$levels == 3
+  P <- c("INTRCPT", toupper(spec$l1$var))
+  rows <- list()
+  for (p in seq_along(P) - 1) {
+    key <- P[p + 1]; eq2 <- spec$l2[[key]]
+    if (!three) {
+      for (s in c(0, seq_along(eq2$preds))) {
+        rows[[length(rows) + 1]] <- data.frame(p = p, q = s, s = NA, l1 = key,
+          l2 = if (s == 0) "INTRCPT" else toupper(eq2$preds[s]), l3 = NA_character_,
+          label = paste0(p, s), stringsAsFactors = FALSE)
+      }
+    } else {
+      l2terms <- c("INTRCPT", toupper(eq2$preds))
+      for (q in seq_along(l2terms) - 1) {
+        eq3 <- spec$l3[[paste0(key, "/", l2terms[q + 1])]]
+        for (s in c(0, seq_along(eq3$preds))) {
+          rows[[length(rows) + 1]] <- data.frame(p = p, q = q, s = s, l1 = key, l2 = l2terms[q + 1],
+            l3 = if (s == 0) "INTRCPT" else toupper(eq3$preds[s]),
+            label = paste0(p, q, s), stringsAsFactors = FALSE)
+        }
+      }
+    }
+  }
+  do.call(rbind, rows)
+}
+
+.equations <- function(spec) {
+  G <- .greek(); three <- spec$levels == 3
+  lv1 <- spec$l1
+  sub1 <- if (three) "ijk" else "ij"
+  out <- character(0)
+  Y <- paste0(toupper(spec$outcome), "_", sub1)
+  coefsym <- if (three) G$p else G$b
+  unit2 <- if (three) "jk" else "j"
+  terms <- paste0(coefsym, "0", unit2)
+  for (i in seq_len(nrow(lv1))) terms <- c(terms, paste0(coefsym, i, unit2, "*", .cname(lv1$var[i], lv1$center[i], 1, paste0("_", sub1))))
+  bern <- isTRUE(spec$settings$family %in% c("bernoulli", "binomial", "poisson", "multinomial", "ordinal"))
+  if (isTRUE(spec$settings$family %in% c("multinomial", "ordinal"))) {
+    M <- spec$settings$categories
+    if (spec$settings$family == "multinomial") {
+      out <- c(out, "Level-1 model",
+               paste0("    Prob[", Y, " = m | ", coefsym, "_", unit2, "] = phi_m", sub1, ",  m = 0, ..., ", M - 1),
+               paste0("    log[phi_m", sub1, "/phi_", M - 1, sub1, "] = eta_m", sub1, ",  m = 0, ..., ", M - 2,
+                      " (category ", M - 1, " is the reference)"),
+               paste0("    eta_m", sub1, " = ", paste(sub(paste0("([0-9]+)(", unit2, ")"), "\\1\\2(m)", terms), collapse = " + ")),
+               "    (each category m has its own coefficients, level-2 equations and random effects)")
+    } else {
+      th <- if (M > 2) paste0(" + ", G$d, "_m") else ""
+      out <- c(out, "Level-1 model",
+               paste0("    phi*_m", sub1, " = Prob[", Y, " <= m | ", coefsym, "_", unit2, "],  m = 0, ..., ", M - 2),
+               paste0("    log[phi*_m", sub1, "/(1 - phi*_m", sub1, ")] = eta_", sub1, th),
+               paste0("    eta_", sub1, " = ", paste(terms, collapse = " + ")),
+               paste0("    ", G$d, "_0 = 0; thresholds ", G$d, "_1, ..., ", G$d, "_", M - 2, " are fixed effects"))
+    }
+  } else if (isTRUE(spec$settings$family %in% c("bernoulli", "binomial"))) {
+    nn <- if (identical(spec$settings$family, "binomial")) paste0("    ", Y, " | ", coefsym, "_", unit2, " ~ Binomial(", toupper(spec$settings$trials), "_", sub1, ", phi_", sub1, ")") else NULL
+    out <- c(out, "Level-1 model", nn,
+             paste0("    Prob(", Y, " = 1 | ", coefsym, "_", unit2, ") = phi_", sub1),
+             paste0("    log[phi_", sub1, "/(1 - phi_", sub1, ")] = eta_", sub1),
+             paste0("    eta_", sub1, " = ", paste(terms, collapse = " + ")))
+  } else if (identical(spec$settings$family, "poisson")) {
+    ex <- spec$settings$exposure
+    out <- c(out, "Level-1 model",
+             paste0("    E(", Y, " | ", coefsym, "_", unit2, ") = ", if (!is.null(ex)) paste0(toupper(ex), "_", sub1, "*") else "", "lambda_", sub1),
+             paste0("    log[lambda_", sub1, "] = eta_", sub1),
+             paste0("    eta_", sub1, " = ", paste(terms, collapse = " + ")))
+  } else out <- c(out, "Level-1 model", paste0("    ", Y, " = ", paste(terms, collapse = " + "), " + ", if (three) "e" else "r", "_", sub1))
+  out <- c(out, "Level-2 model")
+  P <- c("INTRCPT", toupper(lv1$var))
+  comb_fixed <- character(0); comb_rand <- character(0)
+  x1 <- c("", paste0("*", toupper(lv1$var), "_", sub1))
+  for (p in seq_along(P) - 1) {
+    eq <- spec$l2[[P[p + 1]]]
+    if (!three) {
+      rhs <- paste0(G$g, p, "0")
+      for (s in seq_along(eq$preds)) rhs <- c(rhs, paste0(G$g, p, s, "*", .cname(eq$preds[s], eq$center[s], 2, "_j")))
+      if (eq$random) rhs <- c(rhs, paste0("u", p, "j"))
+      out <- c(out, paste0("    ", coefsym, p, "j = ", paste(rhs, collapse = " + ")))
+      comb_fixed <- c(comb_fixed, paste0(G$g, p, "0", x1[p + 1]))
+      for (s in seq_along(eq$preds)) comb_fixed <- c(comb_fixed, paste0(G$g, p, s, "*", toupper(eq$preds[s]), "_j", x1[p + 1]))
+      if (eq$random) comb_rand <- c(comb_rand, paste0("u", p, "j", x1[p + 1]))
+    } else {
+      rhs <- paste0(G$b, p, "0k")
+      for (q in seq_along(eq$preds)) rhs <- c(rhs, paste0(G$b, p, q, "k*", .cname(eq$preds[q], eq$center[q], 2, "_jk")))
+      if (eq$random) rhs <- c(rhs, paste0("r", p, "jk"))
+      out <- c(out, paste0("    ", G$p, p, "jk = ", paste(rhs, collapse = " + ")))
+      if (eq$random) comb_rand <- c(comb_rand, paste0("r", p, "jk", x1[p + 1]))
+    }
+  }
+  if (three) {
+    out <- c(out, "Level-3 model")
+    for (p in seq_along(P) - 1) {
+      eq2 <- spec$l2[[P[p + 1]]]; l2t <- c("INTRCPT", toupper(eq2$preds))
+      x2 <- c("", paste0("*", toupper(eq2$preds), "_jk"))
+      for (q in seq_along(l2t) - 1) {
+        eq3 <- spec$l3[[paste0(P[p + 1], "/", l2t[q + 1])]]
+        rhs <- paste0(G$g, p, q, "0")
+        for (s in seq_along(eq3$preds)) rhs <- c(rhs, paste0(G$g, p, q, s, "*", .cname(eq3$preds[s], eq3$center[s], 3, "_k")))
+        if (eq3$random) rhs <- c(rhs, paste0("u", p, q, "k"))
+        out <- c(out, paste0("    ", G$b, p, q, "k = ", paste(rhs, collapse = " + ")))
+        comb_fixed <- c(comb_fixed, paste0(G$g, p, q, "0", x2[q + 1], x1[p + 1]))
+        for (s in seq_along(eq3$preds)) comb_fixed <- c(comb_fixed, paste0(G$g, p, q, s, "*", toupper(eq3$preds[s]), "_k", x2[q + 1], x1[p + 1]))
+        if (eq3$random) comb_rand <- c(comb_rand, paste0("u", p, q, "k", x2[q + 1], x1[p + 1]))
+      }
+    }
+  }
+  comb <- paste0("    ", if (bern) paste0("eta_", sub1) else Y, " = ", paste(comb_fixed, collapse = " + "))
+  comb <- paste0(comb, if (length(comb_rand)) paste0(" + ", paste(comb_rand, collapse = " + ")) else "",
+                 if (bern) "" else paste0(" + ", if (three) "e" else "r", "_", sub1))
+  out <- c(out, "Combined model", .wrap(comb))
+  if (identical(spec$settings$family, "multinomial")) {
+    k <- which(out == "Level-2 model"):length(out)
+    pat <- paste0("((", G$b, "|", G$g, ")[0-9]+j?|u[0-9]+j)")
+    if (length(spec$l2cat)) {
+      # category-specific level-2 equations: show each category's model
+      blocks <- unlist(lapply(0:(spec$settings$categories - 2), function(m) {
+        e <- .equations(.cat_spec(spec, m)); a <- which(e == "Level-2 model"); z <- which(startsWith(e, "    ") | e %in% c("Level-2 model", "Combined model"))
+        body <- e[(a + 1):(length(e))]; body <- body[!grepl("has been centered", body)]
+        body <- gsub("(m)", paste0("(", m, ")"), body, fixed = TRUE)
+        body <- sub(paste0("eta_m", sub1), paste0("eta_", m, sub1), body, fixed = TRUE)
+        c(paste0("  Category ", m, ":"), sub("^Combined model$", "  Combined model", body))
+      }))
+      out <- c(out[seq_len(k[1])], blocks, out[k[length(k)]][grepl("has been centered", out[k[length(k)]])])
+    } else {
+      out[k] <- gsub(pat, "\\1(m)", out[k])
+      out[k] <- sub(paste0("eta_", sub1), paste0("eta_m", sub1), out[k], fixed = TRUE)
+    }
+  }
+  notes <- character(0)
+  for (i in seq_len(nrow(lv1))) if (lv1$center[i] != "none")
+    notes <- c(notes, paste0(toupper(lv1$var[i]), " has been centered around the ", if (lv1$center[i] == "group") "group mean." else "grand mean."))
+  for (p in P) { eq <- spec$l2[[p]]; for (v in eq$preds) if (eq$center[[v]] != "none")
+    notes <- c(notes, paste0(toupper(v), " has been centered around the ", if (eq$center[[v]] == "group") "group mean." else "grand mean.")) }
+  if (three) for (nm in names(spec$l3)) { eq <- spec$l3[[nm]]; for (v in eq$preds) if (eq$center[[v]] != "none")
+    notes <- c(notes, paste0(toupper(v), " has been centered around the grand mean.")) }
+  c(out, unique(notes))
+}
+
+.wrap <- function(s, width = 78, indent = "        ") {
+  if (nchar(s) <= width) return(s)
+  parts <- strsplit(s, " \\+ ")[[1]]
+  lines <- character(0); cur <- parts[1]
+  for (p in parts[-1]) {
+    if (nchar(cur) + nchar(p) + 3 > width) { lines <- c(lines, paste0(cur, " +")); cur <- paste0(indent, p) }
+    else cur <- paste0(cur, " + ", p)
+  }
+  c(lines, cur)
+}
+
+#' @export
+print.hlm_spec <- function(x, ...) {
+  d <- x$data
+  cat("Outcome:", toupper(x$outcome), "  |  ", nrow(d$l1), "level-1 units,", nrow(d$l2), "level-2 units")
+  if (x$levels == 3) cat(",", nrow(d$l3), "level-3 units")
+  cat("\nEstimation:", .method_label(x$settings))
+  if (x$settings$tau == "diagonal") cat(", diagonal tau")
+  if (x$settings$compat) cat(", HLM-compatible p-values and deviance")
+  cat("\n\n"); cat(.equations(x), sep = "\n"); cat("\n")
+  invisible(x)
+}
+
+.method_label <- function(st) {
+  fam <- switch(if (is.null(st$family)) "normal" else st$family, poisson = "Poisson outcome, log link", binomial = "binomial outcome, logit link",
+                multinomial = paste0("multinomial outcome (", st$categories, " categories), baseline-category logits"),
+                ordinal = paste0("ordinal outcome (", st$categories, " categories), cumulative logits"), "Bernoulli outcome, logit link")
+  lab <- switch(st$method, REML = "restricted maximum likelihood (REML)", ML = "full maximum likelihood (ML)",
+         AGQ = paste0("full maximum likelihood, adaptive Gauss-Hermite quadrature (", if (is.null(st$agq_points)) "default number of" else st$agq_points, " points per random effect); Bernoulli outcome, logit link"),
+         Laplace = "full maximum likelihood, first-order Laplace approximation; Bernoulli outcome, logit link",
+         Laplace6 = "full maximum likelihood, HLM's sixth-order Laplace approximation (Laplace-6); Bernoulli outcome, logit link",
+         PQL = "penalized quasi-likelihood (PQL, full ML on the working model, as in HLM); Bernoulli outcome, logit link")
+  sub("Bernoulli outcome, logit link", fam, lab, fixed = TRUE)
+}
+
+#' Sampling (design) weights, as in HLM
+#'
+#' Level-1 and level-2 weights, used the way HLM 8 uses them (`level1weight:`
+#' and `level2weight:`), as far as that has been worked out: each weight is
+#' normalized to a mean of 1 (level-1 weights over all level-1 units, level-2
+#' weights over the level-2 units); when both are given, the level-1 weight is
+#' first multiplied by the unit's level-2 weight. The level-1 weight acts as a
+#' precision weight (level-1 variance sigma^2 / w), and the level-2 weight
+#' scales the covariance of the unit's random effects to T / w.
+#'
+#' On three test runs (HSB with random weights at level 1, level 2 and both)
+#' the estimates agree with HLM's to about 10^-4, with HLM's sigma^2 0.03\%
+#' higher, and HLM's deviance formula is reproduced. HLM's exact rule for
+#' sigma^2 under weighting has not been found, so treat the last digits as
+#' approximate. HLM prints only robust standard errors for weighted runs;
+#' [run_model()] gives both. Two-level models only, normal outcomes.
+#' @param spec model specification.
+#' @param level1 name of the level-1 weight variable (or NULL).
+#' @param level2 name of the level-2 weight variable (or NULL).
+#' @param normalize normalize the weights as HLM does (TRUE, the default; FALSE
+#'   corresponds to HLM's `OVERRIDE_NORMALIZATION:y`).
+#' @export
+sampling_weights <- function(spec, level1 = NULL, level2 = NULL, normalize = TRUE) {
+  stopifnot(inherits(spec, "hlm_spec"))
+  if (spec$levels != 2) stop("sampling weights are implemented for two-level models")
+  if (!is.null(spec$settings$family) && spec$settings$family != "normal") stop("sampling weights are implemented for normal outcomes")
+  if (!is.null(level1) && !level1 %in% spec$data$l1vars) stop("'", level1, "' is not a level-1 variable")
+  if (!is.null(level2) && !level2 %in% spec$data$l2vars) stop("'", level2, "' is not a level-2 variable")
+  spec$settings$weights <- if (is.null(level1) && is.null(level2)) NULL else list(level1 = level1, level2 = level2, normalize = normalize)
+  spec
+}

@@ -1,0 +1,218 @@
+# HLM-style output.
+
+.lvl1name <- function(k, three) if (k == "INTRCPT") "INTRCPT1" else paste(k, "slope")
+.lvl2name <- function(k) if (k == "INTRCPT") "INTRCPT2" else k
+.lvl3name <- function(k) if (k == "INTRCPT") "INTRCPT3" else k
+
+#' Deviance as reported (exact, or HLM's value when compat = TRUE)
+#' @param object fitted model.
+#' @param compat TRUE for HLM's printed value (see [estimation()]).
+#' @param ... unused.
+#' @export
+deviance.hlm_fit <- function(object, compat = object$spec$settings$compat, ...) {
+  d <- object$deviance
+  if (compat && isTRUE(object$family %in% c("bernoulli", "binomial", "poisson"))) {
+    # HLM adds a normal-likelihood constant and, for binomial outcomes, leaves out log C(n, y)
+    extra <- if (identical(object$family, "binomial")) 2 * sum(lchoose(.trials(object$spec, object$build), object$build$y)) else 0
+    return(d + 2 * floor(object$n / 2) * log(2 * pi) + extra)
+  }
+  if (compat) {
+    nn <- if (object$method == "REML") object$n - length(object$gamma) else object$n
+    if (nn %% 2 == 1) d <- d - log(2 * pi)
+  }
+  d
+}
+
+#' @export
+logLik.hlm_fit <- function(object, ...) {
+  structure(-object$deviance / 2, df = object$npar, nobs = object$n, class = "logLik")
+}
+
+#' Fixed-effects table
+#' @param fit fitted model.
+#' @param robust TRUE for robust (sandwich) standard errors.
+#' @export
+fixed_effects <- function(fit, robust = FALSE) {
+  V <- if (robust) fit$vcov_robust else fit$vcov
+  se <- sqrt(diag(V)); t <- fit$gamma / se
+  st <- fit$build$st; G <- .greek()
+  data.frame(l1 = st$l1, l2 = st$l2, l3 = st$l3,
+             effect = if (fit$spec$levels == 2) paste0(G$g, st$label) else paste0(G$g, st$label),
+             coefficient = unname(fit$gamma), se = unname(se), t = unname(t), df = unname(fit$df),
+             p = p_t(unname(t), unname(fit$df)), stringsAsFactors = FALSE)
+}
+
+#' @export
+coef.hlm_fit <- function(object, ...) object$gamma
+#' @export
+vcov.hlm_fit <- function(object, robust = FALSE, ...) if (robust) object$vcov_robust else object$vcov
+
+#' Variance-component estimates and tests
+#' @param fit fitted model.
+#' @export
+variance_components <- function(fit) {
+  compat <- fit$spec$settings$compat
+  G <- .greek()
+  nonnormal <- isTRUE(fit$family %in% c("bernoulli", "binomial", "poisson"))
+  if (fit$spec$levels == 2) {
+    u <- fit$unit_ols; rand <- colnames(fit$build$Z2)
+    tau <- diag(fit$tau2)
+    out <- data.frame(effect = paste0(vapply(rand, .lvl1name, "", FALSE), ", u", match(rand, c("INTRCPT", toupper(fit$spec$l1$var))) - 1),
+                      sd = sqrt(tau), variance = tau, df = if (!is.null(u)) u$chisq_df else NA,
+                      chisq = if (!is.null(u)) u$chisq else NA, stringsAsFactors = FALSE)
+    out$p <- ifelse(is.na(out$chisq), NA, p_chisq(out$chisq, out$df, compat))
+    if (!nonnormal) out <- rbind(out, data.frame(effect = "level-1, r", sd = sqrt(fit$sigma2), variance = fit$sigma2,
+                                 df = NA, chisq = NA, p = NA))
+  } else {
+    t2 <- diag(fit$tau2); t3 <- diag(fit$tau3)
+    P <- c("INTRCPT", toupper(fit$spec$l1$var))
+    lab2 <- colnames(fit$build$Z2); lab3 <- colnames(fit$build$Z3)
+    u <- fit$unit_ols
+    out <- data.frame(level = 2, effect = paste0(vapply(lab2, .lvl1name, "", TRUE), ", r", match(lab2, P) - 1),
+                      sd = sqrt(t2), variance = t2,
+                      df = if (!is.null(u)) u$chisq_df2 else NA, chisq = if (!is.null(u)) u$chisq2 else NA,
+                      stringsAsFactors = FALSE)
+    if (!nonnormal) out <- rbind(out, data.frame(level = 1, effect = "level-1, e", sd = sqrt(fit$sigma2), variance = fit$sigma2, df = NA, chisq = NA))
+    if (length(lab3)) {
+      lab <- vapply(strsplit(lab3, "/"), function(z) paste0(if (z[1] == "INTRCPT") "INTRCPT1" else z[1], "/", if (z[2] == "INTRCPT") "INTRCPT2" else z[2]), "")
+      idx <- vapply(strsplit(lab3, "/"), function(z) {
+        p <- match(z[1], P) - 1; eq <- fit$spec$l2[[z[1]]]
+        q <- if (z[2] == "INTRCPT") 0 else match(z[2], toupper(eq$preds)); paste0(p, q) }, "")
+      out <- rbind(out, data.frame(level = 3, effect = paste0(lab, ", u", idx), sd = sqrt(t3), variance = t3,
+                                   df = if (!is.null(u)) u$chisq_df3 else NA, chisq = if (!is.null(u)) u$chisq3 else NA))
+    }
+    out$p <- ifelse(is.na(out$chisq), NA, p_chisq(out$chisq, out$df, compat))
+  }
+  rownames(out) <- NULL
+  out
+}
+
+#' @export
+summary.hlm_fit <- function(object, ...) {
+  structure(list(fit = object, fixed = fixed_effects(object), robust = if (!is.null(object$vcov_robust)) fixed_effects(object, TRUE),
+                 vc = variance_components(object), deviance = deviance(object)), class = "summary_hlm_fit")
+}
+
+#' @export
+print.hlm_fit <- function(x, ...) { print(summary(x), ...); invisible(x) }
+
+.print_fixed <- function(tab, three, title, compat) {
+  G <- .greek()
+  cat("\n", title, "\n\n", sep = "")
+  hdr <- sprintf("%-34s %12s %12s %9s %8s %8s", "Fixed Effect", "Coefficient", "Standard", "t-ratio", "Approx.", "p-value")
+  cat(hdr, "\n", sprintf("%-34s %12s %12s %9s %8s %8s", "", "", "error", "", "d.f.", ""), "\n", sep = "")
+  P <- unique(tab$l1); prev1 <- ""; prev2 <- ""
+  for (i in seq_len(nrow(tab))) {
+    p <- match(tab$l1[i], P) - 1
+    if (tab$l1[i] != prev1) {
+      cat(sprintf("For %s, %s%d\n", .lvl1name(tab$l1[i], three), if (three) G$p else G$b, p)); prev1 <- tab$l1[i]; prev2 <- ""
+    }
+    lab <- substr(sub(".*?(\\d+)$", "\\1", tab$effect[i]), 1, 10)
+    if (three && tab$l2[i] != prev2) {
+      cat(sprintf("    For %s, %s%s\n", .lvl2name(tab$l2[i]), G$b, substr(lab, 1, 2))); prev2 <- tab$l2[i]
+    }
+    name <- if (three) .lvl3name(tab$l3[i]) else .lvl2name(tab$l2[i])
+    left <- sprintf("%s%s, %s%s", if (three) "        " else "    ", name, G$g, lab)
+    cat(sprintf("%-34s %12s %12s %9s %8d %8s\n", left, .fmt(tab$coefficient[i]), .fmt(tab$se[i]),
+                formatC(tab$t[i], format = "f", digits = 3), as.integer(tab$df[i]), .fmt_p(tab$p[i])))
+  }
+}
+
+#' @export
+print.summary_hlm_fit <- function(x, ...) {
+  fit <- x$fit; spec <- fit$spec; three <- spec$levels == 3; G <- .greek()
+  compat <- spec$settings$compat
+  cat("Method of estimation:", .method_label(if (!is.null(fit$settings)) fit$settings else spec$settings), "\n")
+  cat("Level-1 units:", fit$n, "   Level-2 units:", fit$J, if (three) paste("   Level-3 units:", fit$K), "\n")
+  if (fit$build$n_dropped) cat(fit$build$n_dropped, "level-1 records with missing values were left out of this analysis.\n")
+  if (!is.null(fit$weights)) {
+    w <- fit$weights
+    cat("Weighting: level 1:", if (is.null(w$level1)) "none" else toupper(w$level1),
+        "  level 2:", if (is.null(w$level2)) "none" else toupper(w$level2),
+        "  normalized:", if (w$normalize) "yes" else "no",
+        "\n(HLM prints only the robust standard errors for weighted runs.)\n")
+  }
+  cat("\n"); cat(.equations(spec), sep = "\n")
+  if (!is.na(fit$sigma2)) cat("\n", G$s, " = ", formatC(fit$sigma2, format = "f", digits = 5), "\n", sep = "")
+  se <- fit$se_tau
+  if (!is.null(se) && isTRUE(!is.na(se$sigma2))) cat("Standard error of ", G$s, " = ", formatC(se$sigma2, format = "f", digits = 5), "\n", sep = "")
+  pt <- function(Tm, name) {
+    if (!length(Tm)) return()
+    cat("\n", name, "\n", sep = "")
+    lab <- rownames(Tm)
+    for (i in seq_len(nrow(Tm))) cat(sprintf("  %-22s", lab[i]), paste(formatC(Tm[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "")
+    if (nrow(Tm) > 1) {
+      cat("\n", name, " (as correlations)\n", sep = "")
+      Cm <- suppressWarnings(stats::cov2cor(Tm))
+      for (i in seq_len(nrow(Cm))) cat(sprintf("  %-22s", lab[i]), paste(formatC(Cm[i, ], format = "f", digits = 3, width = 8), collapse = ""), "\n", sep = "")
+    }
+  }
+  nm2 <- function(v) vapply(v, function(k) .lvl1name(k, three), "")
+  T2 <- fit$tau2; rownames(T2) <- colnames(T2) <- nm2(rownames(T2))
+  pt(T2, if (three) paste(G$t, G$p) else G$t)
+  if (!is.null(se)) { S <- se$tau2; dimnames(S) <- dimnames(T2); cat("\nStandard errors of ", if (three) paste(G$t, G$p) else G$t, "\n", sep = "")
+    for (i in seq_len(nrow(S))) cat(sprintf("  %-22s", rownames(S)[i]), paste(formatC(S[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "") }
+  lab3 <- function(v) vapply(strsplit(v, "/"), function(z) paste0(if (z[1] == "INTRCPT") "INTRCPT1" else z[1], "/", if (z[2] == "INTRCPT") "INTRCPT2" else z[2]), "")
+  if (three) { T3 <- fit$tau3; rownames(T3) <- colnames(T3) <- lab3(rownames(T3)); pt(T3, paste(G$t, G$b))
+    if (!is.null(se) && length(se$tau3)) { S <- se$tau3; dimnames(S) <- dimnames(T3); cat("\nStandard errors of ", G$t, " ", G$b, "\n", sep = "")
+      for (i in seq_len(nrow(S))) cat(sprintf("  %-22s", rownames(S)[i]), paste(formatC(S[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "") } }
+  u <- fit$unit_ols
+  if (three && !is.null(u)) {
+    cat("\nRandom level-1 coefficient   Reliability estimate\n")
+    for (k in names(u$reliability2)) cat(sprintf("  %-28s %8.3f\n", nm2(k), u$reliability2[[k]]))
+    if (length(u$reliability3)) {
+      cat("\nRandom level-2 coefficient   Reliability estimate\n")
+      for (k in names(u$reliability3)) cat(sprintf("  %-28s %8.3f\n", lab3(k), u$reliability3[[k]]))
+    }
+  }
+  if (!three && !is.null(u)) {
+    cat("\nRandom level-1 coefficient   Reliability estimate\n")
+    for (k in names(u$reliability)) cat(sprintf("  %-28s %8.3f\n", nm2(k), u$reliability[[k]]))
+    if (u$n_suff < fit$J) cat("  (based on the", u$n_suff, "of", fit$J, "units that had sufficient data for computation)\n")
+  }
+  if (!is.na(x$deviance)) {
+    if (!is.null(fit$hetero)) {
+    h <- fit$hetero
+    cat("\nModel for level-1 variance: log(", G$s, ") = ", paste0("a", seq_along(h$coef) - 1, c("", paste0("*", names(h$coef)[-1])), collapse = " + "), "\n", sep = "")
+    for (k in seq_along(h$coef)) cat(sprintf("  %-12s a%d  %10.5f  SE %9.6f  z %8.3f  p %s\n", names(h$coef)[k], k - 1, h$coef[k], h$se[k], h$z[k], .fmt_p(h$p[k])))
+    cat(sprintf("\nTest of homogeneity of level-1 variance\n  Homogeneous %s: deviance %.5f (%d parameters)\n  Heterogeneous %s: deviance %.5f (%d parameters)\n  chi-square = %.5f, d.f. = %d, p-value = %s\n",
+                G$s, h$deviance_hom, as.integer(h$npar_hom), G$s, x$deviance, as.integer(fit$npar), h$chisq, as.integer(h$df), .fmt_p(h$p_hom)))
+  }
+  cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\n")
+    cat("Number of estimated parameters =", fit$npar, "\n")
+  } else if (!is.null(fit$combined)) {
+    cat("\nThe averaged results for this run over", fit$combined$M, "data sets or plausible values (",
+        paste(toupper(fit$combined$outcomes), collapse = ", "), ")\n")
+    cat("(Standard errors by Rubin's rules; no deviance is given for averaged results.)\n")
+  } else cat("\n(PQL gives no deviance: its likelihood is only approximate. Use estimation(method = \"AGQ\") for deviance tests.)\n")
+  .print_fixed(x$fixed, three, "Final estimation of fixed effects:", compat)
+  if (!is.null(x$robust)) .print_fixed(x$robust, three, "Final estimation of fixed effects (with robust standard errors):", compat)
+  if (!is.null(fit$fmi)) {
+    cat("\nFraction of missing information\n")
+    for (k in seq_along(fit$fmi)) cat(sprintf("    %-10s %10.5f\n", x$fixed$effect[k], fit$fmi[k]))
+  }
+  if (!is.null(fit$population_average)) {
+    pa <- fit$population_average; tmp <- fit; tmp$gamma <- pa$gamma; tmp$vcov <- pa$vcov; tmp$vcov_robust <- pa$vcov_robust
+    .print_fixed(fixed_effects(tmp), three, "Population-average model: final estimation of fixed effects", compat)
+    .print_fixed(fixed_effects(tmp, TRUE), three, "Population-average model (with robust standard errors)", compat)
+  }
+  if (isTRUE(fit$family %in% c("bernoulli", "binomial", "poisson"))) {
+    cat(if (fit$family == "poisson") "\nEvent-rate ratios" else "\nOdds ratios", "(unit-specific model): exp(coefficient)\n")
+    or <- data.frame(effect = x$fixed$effect, odds_ratio = exp(x$fixed$coefficient),
+                     lower95 = exp(x$fixed$coefficient - stats::qt(0.975, x$fixed$df) * x$fixed$se),
+                     upper95 = exp(x$fixed$coefficient + stats::qt(0.975, x$fixed$df) * x$fixed$se))
+    for (i in seq_len(nrow(or))) cat(sprintf("    %-10s %10.6f   (%.3f, %.3f)\n", or$effect[i], or$odds_ratio[i], or$lower95[i], or$upper95[i]))
+  }
+  vc <- x$vc
+  cat("\nFinal estimation of variance components\n\n")
+  cat(sprintf("%-28s %10s %12s %7s %12s %8s\n", "Random Effect", "Standard", "Variance", "d.f.", "chi-square", "p-value"))
+  cat(sprintf("%-28s %10s %12s\n", "", "Deviation", "Component"))
+  for (i in seq_len(nrow(vc))) {
+    cat(sprintf("%-28s %10s %12s", vc$effect[i], formatC(vc$sd[i], format = "f", digits = 5), formatC(vc$variance[i], format = "f", digits = 5)))
+    if (!is.na(vc$chisq[i])) cat(sprintf(" %7d %12s %8s", as.integer(vc$df[i]), formatC(vc$chisq[i], format = "f", digits = 5),
+                                         .fmt_p(vc$p[i], vc$chisq[i], vc$df[i], compat)))
+    cat("\n")
+  }
+  if (!fit$converged) cat("\nWARNING: the optimizer reported a convergence problem.\n")
+  invisible(x)
+}

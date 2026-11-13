@@ -1,0 +1,103 @@
+# hlmsteps
+
+Step-by-step hierarchical linear models in R, in the style of the HLM program.
+
+**Status: early development (0.0.1). Not yet released; results checked against HLM 8.2 as described below.**
+
+Students using HLM make each modeling choice before anything runs: which level-1 predictors to include and how to center them; for each level-1 coefficient, what predicts it at level 2 and whether it varies randomly; and the estimation method. `hlmsteps` keeps that sequence and prints the model level by level, then as a single combined equation. Its output follows HLM's:
+- σ² and τ (as variances and as correlations);
+- reliabilities;
+- fixed effects with model-based and robust standard errors and HLM's approximate degrees of freedom;
+- variance-component chi-square tests;
+- deviance and number of parameters;
+- the level-2 residual file;
+- multivariate hypothesis tests and model comparisons.
+
+## A two-level model, one choice at a time
+
+```r
+library(hlmsteps)
+hsb <- hlm_data(level1 = read.csv(system.file("extdata", "hsb1.csv", package = "hlmsteps")),
+                level2 = read.csv(system.file("extdata", "hsb2.csv", package = "hlmsteps")),
+                id2 = "id")
+hsb                                    # descriptive statistics for each level, as in HLM's MDM step
+
+m <- hlm_model(hsb, outcome = "mathach") |>
+  level1("ses", center = "group") |>                   # SES centered on the school mean
+  level2("intercept", predictors = "sector") |>        # the intercept varies randomly (HLM's default)
+  level2("ses", predictors = "sector", random = TRUE)  # the SES slope varies too
+m                                      # prints the level-1, level-2 and combined equations
+
+fit <- run_model(m)                    # REML, as in HLM
+fit                                    # HLM-style output
+fixed_effects(fit, robust = TRUE)
+variance_components(fit)
+residuals(fit)                         # HLM's level-2 residual file (EB, OLS, fitted, posterior variances, ...)
+```
+
+```
+Level-1 model
+    MATHACH_ij = β0j + β1j*(SES_ij - mean_j(SES)) + r_ij
+Level-2 model
+    β0j = γ00 + γ01*SECTOR_j + u0j
+    β1j = γ10 + γ11*SECTOR_j + u1j
+Combined model
+    MATHACH_ij = γ00 + γ01*SECTOR_j + γ10*SES_ij + γ11*SECTOR_j*SES_ij +
+        u0j + u1j*SES_ij + r_ij
+```
+
+Other steps:
+- `level3()` writes three-level models.
+- `estimation(method = "ML")` switches to full ML.
+- `outcome_distribution("bernoulli")` fits a 0/1 outcome. PQL is the default, as in HLM; `estimation(method = "AGQ")` gives exact ML.
+- `test_fixed(fit, c("01", "11"))` runs a multivariate hypothesis test.
+- `compare_models(big, small)` runs a likelihood-ratio test.
+- `outcome_distribution("poisson", exposure = ...)` fits counts.
+- `level1_variance(spec, "female")` models a heterogeneous level-1 variance and tests homogeneity.
+- `residuals_level1(fit)` gives HLM's level-1 residual file.
+- `plot_level2(fit, "age19", at = list(logmom = "quartiles"))` draws HLM's level-2 model graphs; `plot_level1()` draws EB-based trajectories for individual units, with their data.
+- `hlm_guide(data)` asks each modeling question in turn, for students new to R.
+
+## How results compare with HLM
+
+Every number below was compared with HLM 8.2 (`hlm2.exe`, `hlm3.exe`) run to convergence (`stopval:0.0000000001`) on the same data. The comparison scripts and HLM outputs are kept with the project notes.
+
+| Model | Datasets | Agreement with HLM |
+|---|---|---|
+| Two-level linear, REML and ML; random and fixed slopes, level-2 predictors on both, all three centering options, units without enough data | Radon (16 models), High School and Beyond (10 models), Huttenlocher vocabulary (4 models) | Deviance to about 10⁻⁵. Fixed effects, model-based and robust SEs to 10⁻⁵. d.f., parameter counts and chi-square d.f. exact. σ², τ, chi-squares and reliabilities to HLM's printed precision. |
+| Level-2 residual file | HSB | EB, OLS, fitted values, EB coefficients, PV, PVC and MDIST match HLM's file, up to HLM's own convergence. CHIPCT, LNTOTVAR, OLSRSVAR and MDRSVAR (HLM's Stata files spell it MSRSVAR) identical to HLM's (three models), computed with HLM's own formulas (see `?residuals.hlm_fit`). By default LNTOTVAR and MDRSVAR are centered at the unit mean, as the HLM manual describes and its worked example shows; `residuals(fit, compat = TRUE)` gives HLM 8.2's uncentered values. |
+| Multivariate hypothesis tests | Vocabulary | Wald chi-square (model-based and robust) reproduced. |
+| Three-level linear (full ML, as in HLM3) | EG / Chicago schools (6 models) | Deviance to 10⁻⁵. Fixed effects, SEs, robust SEs and all of HLM3's d.f. rules exact. Reliabilities exact. Chi-squares within 0.1%. |
+| Two-level Bernoulli, PQL (HLM's default) | HSB (math ≥ 15) | Unit-specific coefficients, model-based and robust SEs, and τ identical to HLM. Population-average coefficients, model-based and robust SEs identical too (HLM's one-step rule, found in its code; also for Poisson, binomial and two random effects). |
+| Two-level Bernoulli, adaptive Gauss–Hermite quadrature | HSB (math ≥ 15) | Coefficients, SEs, τ, odds-ratio intervals and deviance identical to HLM's AGQ output. |
+| Two-level Poisson (log link, optional exposure), PQL and AGQ | HSB (a count made from math scores) | Coefficients, SEs, robust SEs, τ and AGQ deviance identical to HLM. |
+| Heterogeneous level-1 variance, log σ² = α0 + α1·C | HSB (FEMALE) | α and its SEs (expected information), fixed effects, robust SEs, τ, chi-square and the homogeneity test (χ² = 11.64391) identical to HLM. |
+| Standard errors of σ² and τ (full ML) | Radon, HSB, EG | Identical to HLM: inverse expected information. |
+| Diagonal τ (`estimation(tau = "diagonal")`) | HSB | Identical to HLM's `diagonalizetau`. |
+| Level-1 residual file | HSB | OLS fitted values exact; EB fitted values up to HLM's convergence. |
+| Three-level residual files (`residuals3()`) | EG | Every column of HLM3's level-2 and level-3 files to within 10⁻⁶. |
+| Cross-classified models (`hlm_data_crossed()`, `level2_crossed()`, `run_crossed()`; HLM's HCM2) | HCM2's example data (5 variants) and simulated data | Deviance, fixed effects and SEs identical to HCM2 (full ML), with HCM2's d.f. rules; identical to lme4 under REML and ML. HCM2's variance-component chi-squares and their d.f. identical too (formula found in `hcm2.exe`). |
+| Three-level Bernoulli and Poisson, PQL (HLM3's method) | EG (HI = math above 0; CNT, a count) | Coefficients, SEs, robust SEs, τ's, chi-squares (two levels) and reliabilities agree with HLM3 up to its convergence. Population-average model identical to HLM3, given its unit-specific estimates. |
+| Two-level Bernoulli, Laplace-6 (`estimation(method = "Laplace6")`, HLM's `laplace6`) | HSB (4 models) | Coefficients within 10⁻⁵, τ within 3 × 10⁻⁵, deviance within 10⁻⁴. SEs of the coefficients and of τ identical to HLM's (3 models): HLM uses the inverse of the outer product of the units' scores, not the inverse Hessian. |
+| Chi-square tests for PQL fits | HSB, EG | Identical to HLM: unit-by-unit OLS on the working variate. |
+| Ordinal outcomes (`outcome_distribution("ordinal")`; cumulative logits with thresholds, PQL) | HSB (math in 3 and 4 ordered categories) | Coefficients, thresholds, model-based and robust SEs, d.f., τ, chi-squares and reliabilities identical to HLM2. With a nearly zero slope variance, HLM's EM is still creeping toward the boundary after 5,000 iterations; `hlmsteps` gives the boundary solution it is heading for. |
+| Multinomial outcomes (`outcome_distribution("multinomial")`; baseline-category logits, PQL) | HSB (math in 3 and 4 categories) | Coefficients, SEs, robust SEs, d.f., τ (all categories), chi-squares identical to HLM2 (3 categories); 4 categories with random slopes agree to HLM's convergence. Different level-2 equations per category (`level2(..., category = m)`) also identical to HLM2. |
+| Three-level ordinal and multinomial outcomes (PQL, HLM3) | EG (math in 3 ordered categories) | Ordinal: coefficients, threshold, SEs, robust SEs, d.f., τ at both levels, chi-squares at both levels agree with HLM3 to its convergence (10⁻⁴). Multinomial: within 3 × 10⁻⁴ of HLM3, which hadn't converged after 500 iterations (τ on the boundary). The level-3 equations are the same for every category. |
+| Plausible values and multiple imputation (`hlm_combine()`) | HSB with 5 plausible values | Averages and Rubin's-rules SEs as in HLM2's `plausvals:` output; HLM keeps the single-fit d.f. |
+| Sampling weights (`sampling_weights()`; level 1, level 2 or both, normalized as HLM does) | HSB with random test weights (3 runs) | Robust SEs within 2 × 10⁻⁵, reliabilities and chi-squares to HLM's printed precision (allowing for σ²), HLM's deviance formula reproduced. Coefficients within 3 × 10⁻⁴ and σ² 0.03% below HLM's: HLM's exact σ² rule under weighting is not yet known. |
+
+**Where models fail to converge**, results can differ. When HLM's EM iterations stop before the maximum is reached, `hlmsteps` reports the true maximum instead; a singular τ, as in the vocabulary model, is one example. Its deviance is then lower than HLM's, and its estimates are the exact REML/ML values.
+
+**Exact by default; HLM's numbers on request.** HLM computes chi-square p-values with the Wilson–Hilferty approximation and prints ">.500" when χ² < d.f. When n (N under ML, N − p under REML) is odd, its deviance is log(2π) lower than the textbook value. For Bernoulli models it adds 2⌊N/2⌋·log(2π). `hlmsteps` uses exact values. `estimation(compat = TRUE)` reproduces HLM's printed values, which is how the comparisons above were made.
+
+## Not yet implemented
+
+- HLM's EM-Laplace-2 (`laplace:y`; an EM with second-order Laplace corrections comes within 4 × 10⁻⁴ but isn't exact) and Laplace-8; three-level AGQ. (Laplace-6, first-order Laplace, AGQ and PQL are available.)
+- Different level-1 predictors, or different level-3 equations, for different categories of a multinomial outcome.
+- HLM's exact σ² rule for weighted runs (estimates now agree to about 10⁻⁴); weights in three-level and non-normal models; residual files for weighted runs.
+- HCM3 and four-level models.
+- Other HLM graph types.
+
+## License
+
+GPL (≥ 3).

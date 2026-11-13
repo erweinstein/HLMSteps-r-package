@@ -1,0 +1,248 @@
+# Cross-classified models (HLM's HCM2): each level-1 unit belongs to one "row"
+# unit (e.g. a neighborhood) and one "column" unit (e.g. a school), which are
+# not nested in each other.
+#
+#   level 1:  Y_ijk = p0jk + p1jk*a1_ijk + ... + e_ijk
+#   level 2:  ppjk  = theta_p + sum_s gamma_ps*X_sj + sum_t beta_pt*W_tk + b_pj + c_pk
+# with row random effects b_j ~ N(0, T_b) and column random effects c_k ~ N(0, T_c).
+
+#' Cross-classified data (HLM's HCM2 MDM file)
+#' @param level1 data frame with one row per level-1 unit, including both IDs.
+#' @param rows data frame with one row per row unit (optional).
+#' @param cols data frame with one row per column unit (optional).
+#' @param row_id,col_id names of the row and column ID variables.
+#' @export
+hlm_data_crossed <- function(level1, rows = NULL, cols = NULL, row_id, col_id) {
+  d <- as.data.frame(level1)
+  stopifnot(row_id %in% names(d), col_id %in% names(d))
+  rv <- if (is.null(rows)) character(0) else setdiff(names(rows), row_id)
+  cv <- if (is.null(cols)) character(0) else setdiff(names(cols), col_id)
+  if (!is.null(rows)) d <- merge(d, rows, by = row_id, sort = FALSE, suffixes = c("", ".row"))
+  if (!is.null(cols)) d <- merge(d, cols, by = col_id, sort = FALSE, suffixes = c("", ".col"))
+  l1vars <- setdiff(names(level1), c(row_id, col_id))
+  structure(list(l1 = d, row_id = row_id, col_id = col_id, l1vars = l1vars, rowvars = rv, colvars = cv,
+                 levels = "crossed"), class = c("hlm_data_crossed", "hlm_data"))
+}
+
+#' Start a cross-classified model
+#' @param data object from [hlm_data_crossed()].
+#' @param outcome level-1 outcome.
+#' @export
+hlm_model_crossed <- function(data, outcome) {
+  stopifnot(inherits(data, "hlm_data_crossed"))
+  spec <- list(data = data, outcome = outcome, l1 = data.frame(var = character(0), center = character(0)),
+               eq = list(INTRCPT = list(row = character(0), col = character(0), row_random = TRUE, col_random = TRUE)),
+               settings = list(method = "REML"))
+  class(spec) <- c("hlm_spec_crossed")
+  spec
+}
+
+#' Add level-1 predictors to a cross-classified model
+#' @param spec model so far.
+#' @param vars level-1 variables.
+#' @param center "none" or "grand".
+#' @export
+level1_crossed <- function(spec, vars, center = "none") {
+  center <- match.arg(center, c("none", "grand"))
+  for (v in vars) {
+    spec$l1 <- rbind(spec$l1, data.frame(var = v, center = center))
+    spec$eq[[toupper(v)]] <- list(row = character(0), col = character(0), row_random = FALSE, col_random = FALSE)
+  }
+  spec
+}
+
+#' Level-2 equation for one coefficient in a cross-classified model
+#' @param spec model so far.
+#' @param coef "intercept" or a level-1 predictor.
+#' @param row_predictors,col_predictors predictors measured on the row and column units.
+#' @param row_random,col_random whether the coefficient varies randomly over rows / columns.
+#' @param row_predictors_random row predictors whose effects vary randomly over columns.
+#' @param col_predictors_random column predictors whose effects vary randomly over rows.
+#'   (HCM2 makes every effect random by default; here effects are fixed unless named.)
+#' @export
+level2_crossed <- function(spec, coef = "intercept", row_predictors = character(0), col_predictors = character(0),
+                           row_random = NULL, col_random = NULL,
+                           row_predictors_random = character(0), col_predictors_random = character(0)) {
+  key <- if (tolower(coef) %in% c("intercept", "intrcpt1")) "INTRCPT" else toupper(coef)
+  eq <- spec$eq[[key]]; if (is.null(eq)) stop("add ", coef, " with level1_crossed() first")
+  for (v in row_predictors) if (!v %in% spec$data$rowvars) stop(v, " is not a row variable")
+  for (v in col_predictors) if (!v %in% spec$data$colvars) stop(v, " is not a column variable")
+  eq$row <- row_predictors; eq$col <- col_predictors
+  eq$row_pr <- intersect(row_predictors_random, row_predictors); eq$col_pr <- intersect(col_predictors_random, col_predictors)
+  if (!is.null(row_random)) eq$row_random <- row_random
+  if (!is.null(col_random)) eq$col_random <- col_random
+  spec$eq[[key]] <- eq
+  spec
+}
+
+.cc_equations <- function(spec) {
+  G <- .greek(); P <- names(spec$eq); Y <- paste0(toupper(spec$outcome), "_ijk")
+  t1 <- paste0(G$p, "0jk")
+  for (i in seq_len(nrow(spec$l1))) t1 <- c(t1, paste0(G$p, i, "jk*", toupper(spec$l1$var[i]), "_ijk"))
+  out <- c("Level-1 model", paste0("    ", Y, " = ", paste(t1, collapse = " + "), " + e_ijk"),
+           "Level-2 model (j = row unit, k = column unit)")
+  for (p in seq_along(P) - 1) {
+    eq <- spec$eq[[P[p + 1]]]
+    rhs <- paste0("\u03b8", p)
+    for (s in seq_along(eq$row)) rhs <- c(rhs, paste0("(", G$g, p, s, if (eq$row[s] %in% eq$row_pr) paste0(" + c", p, s, "k"), ")*", toupper(eq$row[s]), "_j"))
+    for (s in seq_along(eq$col)) rhs <- c(rhs, paste0("(", G$b, p, s, if (eq$col[s] %in% eq$col_pr) paste0(" + b", p, s, "j"), ")*", toupper(eq$col[s]), "_k"))
+    if (eq$row_random) rhs <- c(rhs, paste0("b", p, "0j"))
+    if (eq$col_random) rhs <- c(rhs, paste0("c", p, "0k"))
+    out <- c(out, paste0("    ", G$p, p, "jk = ", paste(rhs, collapse = " + ")))
+  }
+  out
+}
+
+#' @export
+print.hlm_spec_crossed <- function(x, ...) { cat(.cc_equations(x), sep = "\n"); invisible(x) }
+
+#' Run a cross-classified model
+#' @param spec model specification.
+#' @param method "ML" (full maximum likelihood, as in HLM's HCM2; default) or "REML".
+#' @export
+run_crossed <- function(spec, method = "ML") {
+  d <- spec$data$l1; P <- names(spec$eq)
+  used <- unique(c(spec$outcome, spec$l1$var, unlist(lapply(spec$eq, `[[`, "row")), unlist(lapply(spec$eq, `[[`, "col"))))
+  d <- d[stats::complete.cases(d[, used, drop = FALSE]), , drop = FALSE]
+  y <- d[[spec$outcome]]; n <- length(y)
+  x1 <- list(INTRCPT = rep(1, n))
+  for (i in seq_len(nrow(spec$l1))) { v <- spec$l1$var[i]; x1[[toupper(v)]] <- if (spec$l1$center[i] == "grand") d[[v]] - mean(d[[v]]) else d[[v]] }
+  rid <- match(d[[spec$data$row_id]], unique(d[[spec$data$row_id]])); cid <- match(d[[spec$data$col_id]], unique(d[[spec$data$col_id]]))
+  R <- max(rid); C <- max(cid)
+  X <- NULL; lab <- character(0)
+  for (p in seq_along(P) - 1) {
+    eq <- spec$eq[[P[p + 1]]]; x <- x1[[P[p + 1]]]
+    X <- cbind(X, x); lab <- c(lab, paste0("\u03b8", p))
+    for (s in seq_along(eq$row)) { X <- cbind(X, x * d[[eq$row[s]]]); lab <- c(lab, paste0("\u03b3", p, s)) }
+    for (s in seq_along(eq$col)) { X <- cbind(X, x * d[[eq$col[s]]]); lab <- c(lab, paste0("\u03b2", p, s)) }
+  }
+  colnames(X) <- lab
+  # random-effect columns: over rows (b), over columns (c)
+  zr <- list(); zc <- list()
+  for (pp in P) {
+    eq <- spec$eq[[pp]]; x <- x1[[pp]]
+    if (eq$row_random) zr[[paste0(pp, "/ICPTROW")]] <- x
+    for (v in eq$col_pr) zr[[paste0(pp, "/", toupper(v))]] <- x * d[[v]]
+    if (eq$col_random) zc[[paste0(pp, "/ICPTCOL")]] <- x
+    for (v in eq$row_pr) zc[[paste0(pp, "/", toupper(v))]] <- x * d[[v]]
+  }
+  rr <- names(zr); cr <- names(zc); qr <- length(rr); qc <- length(cr)
+  Zr <- if (qr) do.call(cbind, lapply(seq_len(qr), function(a) { M <- matrix(0, n, R); M[cbind(seq_len(n), rid)] <- zr[[a]]; M })) else matrix(0, n, 0)
+  Zc <- if (qc) do.call(cbind, lapply(seq_len(qc), function(a) { M <- matrix(0, n, C); M[cbind(seq_len(n), cid)] <- zc[[a]]; M })) else matrix(0, n, 0)
+  Z <- cbind(Zr, Zc)
+  ZZ <- crossprod(Z); ZX <- crossprod(Z, X); Zy <- crossprod(Z, y); XX <- crossprod(X); Xy <- crossprod(X, y); yy <- sum(y^2)
+  p <- ncol(X); reml <- method == "REML"
+  nth <- qr * (qr + 1) / 2 + qc * (qc + 1) / 2
+  Lam <- function(th) {
+    Lr <- .theta_to_L(th[seq_len(qr * (qr + 1) / 2)], qr, FALSE); Lc <- .theta_to_L(th[qr * (qr + 1) / 2 + seq_len(qc * (qc + 1) / 2)], qc, FALSE)
+    # random effects ordered by (coefficient a, unit): Lambda = (Lr kron I_R) (+) (Lc kron I_C)
+    list(L = as.matrix(Matrix_bdiag(kronecker(Lr, diag(R)), kronecker(Lc, diag(C)))), Lr = Lr, Lc = Lc)
+  }
+  prof <- function(th, detail = FALSE) {
+    l <- Lam(th); L <- l$L
+    A <- diag(ncol(Z)) + t(L) %*% ZZ %*% L
+    Rc <- tryCatch(chol(A), error = function(e) NULL); if (is.null(Rc)) return(1e100)
+    W1 <- backsolve(Rc, t(L) %*% ZX, transpose = TRUE); w2 <- backsolve(Rc, t(L) %*% Zy, transpose = TRUE)
+    XMX <- XX - crossprod(W1); XMy <- drop(Xy - crossprod(W1, w2)); yMy <- yy - sum(w2^2)
+    Rx <- tryCatch(chol(XMX), error = function(e) NULL); if (is.null(Rx)) return(1e100)
+    g <- backsolve(Rx, backsolve(Rx, XMy, transpose = TRUE)); qf <- yMy - sum(g * XMy)
+    nn <- if (reml) n - p else n; s2 <- qf / nn
+    dev <- nn * log(2 * pi * s2) + 2 * sum(log(diag(Rc))) + nn + if (reml) 2 * sum(log(diag(Rx))) else 0
+    if (!detail) return(dev)
+    list(dev = dev, gamma = g, s2 = s2, Rx = Rx, Lr = l$Lr, Lc = l$Lc)
+  }
+  th0 <- c(if (qr) diag(0.5, qr)[lower.tri(diag(qr), TRUE)], if (qc) diag(0.5, qc)[lower.tri(diag(qc), TRUE)])
+  r <- nlminb(th0, prof, control = list(rel.tol = 1e-12, eval.max = 5000, iter.max = 2000))
+  r2 <- optim(r$par, prof, method = "BFGS", control = list(reltol = 1e-14, maxit = 2000))
+  if (r2$value < r$objective) r$par <- r2$par
+  fin <- prof(r$par, TRUE)
+  g <- stats::setNames(drop(fin$gamma), lab); V <- fin$s2 * chol2inv(fin$Rx); dimnames(V) <- list(lab, lab)
+  Tr <- fin$s2 * tcrossprod(fin$Lr); Tc <- fin$s2 * tcrossprod(fin$Lc)
+  dimnames(Tr) <- list(rr, rr); dimnames(Tc) <- list(cr, cr)
+  # approximate d.f., following HCM2's rules (checked on 5 models)
+  nb <- sum(vapply(spec$eq, function(e) length(e$col), 1)); ng <- sum(vapply(spec$eq, function(e) length(e$row), 1))
+  ng_fixed <- sum(vapply(spec$eq, function(e) length(setdiff(e$row, e$row_pr)), 1))
+  df_col <- C - qc - nb; df_row <- R - qr - ng
+  df <- numeric(0)
+  for (pp in P) { eq <- spec$eq[[pp]]
+    df <- c(df, min(df_col, df_row))
+    for (v in eq$row) df <- c(df, if (v %in% eq$row_pr) df_row else n - R * qr - C * qc - ng_fixed)
+    for (v in eq$col) df <- c(df, df_col) }
+  names(df) <- lab
+  zrm <- if (qr) do.call(cbind, zr) else matrix(0, n, 0); zcm <- if (qc) do.call(cbind, zc) else matrix(0, n, 0)
+  chi <- .cc_chisq(y - drop(X %*% g), fin$s2, Tr, zrm, rid, zcm, cid)
+  structure(list(spec = spec, gamma = g, vcov = V, sigma2 = fin$s2, tau_row = Tr, tau_col = Tc, deviance = fin$dev, df = df,
+                 n = n, rows = R, cols = C, method = method, chisq = chi,
+                 npar = (if (method == "ML") p else 0) + 1 + qr * (qr + 1) / 2 + qc * (qc + 1) / 2),
+            class = "hlm_crossed_fit")
+}
+
+Matrix_bdiag <- function(A, B) {
+  out <- matrix(0, nrow(A) + nrow(B), ncol(A) + ncol(B))
+  if (length(A)) out[seq_len(nrow(A)), seq_len(ncol(A))] <- A
+  if (length(B)) out[nrow(A) + seq_len(nrow(B)), ncol(A) + seq_len(ncol(B))] <- B
+  out
+}
+
+#' @export
+print.hlm_crossed_fit <- function(x, ...) {
+  G <- .greek()
+  cat("Cross-classified model,", if (x$method == "REML") "restricted maximum likelihood" else "full maximum likelihood (as in HLM's HCM2)", "\n")
+  cat("Level-1 units:", x$n, "  Row units:", x$rows, "  Column units:", x$cols, "\n\n")
+  cat(.cc_equations(x$spec), sep = "\n")
+  cat("\n", G$s, " = ", formatC(x$sigma2, format = "f", digits = 5), "\n", sep = "")
+  pr <- function(Tm, nm) { if (!length(Tm)) return(); cat("\n", nm, "\n", sep = ""); for (i in seq_len(nrow(Tm)))
+    cat(sprintf("  %-20s", rownames(Tm)[i]), paste(formatC(Tm[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "") }
+  pr(x$tau_row, paste(G$t, "(rows, b)")); pr(x$tau_col, paste(G$t, "(columns, c)"))
+  if (!is.null(x$chisq)) {
+    cat("\nVariance components (chi-square tests as in HCM2)\n")
+    cat(sprintf("  %-20s %12s %6s %12s %8s\n", "Random effect", "Variance", "d.f.", "Chi-square", "p-value"))
+    vr <- if (length(x$tau_row)) diag(x$tau_row) else numeric(0); vcl <- if (length(x$tau_col)) diag(x$tau_col) else numeric(0)
+    for (k in seq_along(vr)) cat(sprintf("  %-20s %12s %6d %12.5f %8s\n", names(vr)[k], .fmt(vr[k], 5), x$chisq$row_df, x$chisq$row[k], .fmt_p(p_chisq(x$chisq$row[k], x$chisq$row_df))))
+    for (k in seq_along(vcl)) cat(sprintf("  %-20s %12s %6d %12.5f %8s\n", names(vcl)[k], .fmt(vcl[k], 5), x$chisq$col_df, x$chisq$col[k], .fmt_p(p_chisq(x$chisq$col[k], x$chisq$col_df))))
+  }
+  cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters =", x$npar, "\n\n")
+  se <- sqrt(diag(x$vcov)); z <- x$gamma / se
+  cat(sprintf("%-14s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", "d.f.", "p-value"))
+  for (i in seq_along(x$gamma)) cat(sprintf("%-14s %12s %12s %9.3f %8d %8s\n", names(x$gamma)[i], .fmt(x$gamma[i]), .fmt(se[i]), z[i], as.integer(x$df[i]), .fmt_p(p_t(z[i], x$df[i]))))
+  invisible(x)
+}
+
+# HCM2's chi-square tests for the variance components (found by decompiling hcm2.exe
+# and checked against its output). Column units first: for column k,
+#   A = Z_k'Z_k - sum_r Z_k'Z_r M_r Z_r'Z_k,  c = Z_k'e - sum_r Z_k'Z_r M_r Z_r'e,
+# with M_r = (Z_r'Z_r + sigma2 T_row^-1)^-1 (the row effects integrated out; the
+# sum is over the rows that share cases with column k, Z_r'e over the whole row),
+# b_k = A^-1 c and chi-square_q = sum_k b_kq^2 / (sigma2 [A^-1]_qq).
+# Row units: OLS within the row of e minus the column estimates b_k, divided by
+# sigma2 (Z_r'Z_r)^-1. d.f. = number of units used (units whose matrix can be
+# inverted with condition number below 1e6 times its size).
+.cc_chisq <- function(e, s2, Tr, zr, rid, zc, cid) {
+  qr <- ncol(zr); qc <- ncol(zc); R <- max(rid); C <- max(cid)
+  good <- function(A) { k <- tryCatch(kappa(A, exact = TRUE), error = function(e) Inf); is.finite(k) && k <= 1e6 * nrow(A) }
+  bc <- matrix(0, C, qc); colchi <- numeric(qc); ncol_ok <- 0
+  Tinv <- if (qr) tryCatch(solve(Tr), error = function(e) MASS_ginv(Tr)) else NULL
+  Mr <- lapply(seq_len(R), function(r) if (qr) { i <- rid == r; solve(crossprod(zr[i, , drop = FALSE]) + s2 * Tinv) })
+  Zre <- lapply(seq_len(R), function(r) if (qr) crossprod(zr[rid == r, , drop = FALSE], e[rid == r]))
+  if (qc) for (k in seq_len(C)) {
+    i <- cid == k; A <- crossprod(zc[i, , drop = FALSE]); cv <- crossprod(zc[i, , drop = FALSE], e[i])
+    if (qr) for (r in unique(rid[i])) {
+      ik <- i & rid == r; B <- crossprod(zc[ik, , drop = FALSE], zr[ik, , drop = FALSE])
+      A <- A - B %*% Mr[[r]] %*% t(B); cv <- cv - B %*% Mr[[r]] %*% Zre[[r]]
+    }
+    if (!good(A)) next
+    Ai <- solve(A); b <- drop(Ai %*% cv); bc[k, ] <- b
+    colchi <- colchi + b^2 / (s2 * diag(Ai)); ncol_ok <- ncol_ok + 1
+  }
+  rowchi <- numeric(qr); nrow_ok <- 0
+  if (qr) {
+    ec <- e - if (qc) rowSums(zc * bc[cid, , drop = FALSE]) else 0
+    for (r in seq_len(R)) {
+      i <- rid == r; A <- crossprod(zr[i, , drop = FALSE]); if (!good(A)) next
+      Ai <- solve(A); b <- drop(Ai %*% crossprod(zr[i, , drop = FALSE], ec[i]))
+      rowchi <- rowchi + b^2 / (s2 * diag(Ai)); nrow_ok <- nrow_ok + 1
+    }
+  }
+  list(row = stats::setNames(rowchi, colnames(zr)), col = stats::setNames(colchi, colnames(zc)), row_df = nrow_ok, col_df = ncol_ok)
+}
+MASS_ginv <- function(A) { s <- svd(A); d <- ifelse(s$d > 1e-10 * max(s$d), 1 / s$d, 0); s$v %*% (d * t(s$u)) }
