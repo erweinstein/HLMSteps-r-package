@@ -202,7 +202,7 @@ print.hmlm_fit <- function(x, ...) {
     if (length(u$tau)) { cat("\n", G$t, "\n", sep = ""); pm(u$tau, labs = colnames(x$build$Z2)); cat("Standard errors of ", G$t, "\n", sep = ""); pm(se$tau, labs = colnames(x$build$Z2)) }
   }
   if (length(u$T3)) { cat("\n", G$t, " (level 3)\n", sep = ""); pm(u$T3, labs = colnames(x$build$Z3)) }
-  cat("\n", "Δ", " (implied covariance of the complete data)\n", sep = ""); pm(u$Delta)
+  cat("\n", "\u0394", " (implied covariance of the complete data)\n", sep = ""); pm(u$Delta)
   if (h$structure == "unrestricted") {
     sd <- se$Delta
     if (x$spec$levels == 3 && isTRUE(x$spec$settings$compat)) {
@@ -210,8 +210,8 @@ print.hmlm_fit <- function(x, ...) {
       # elements is filled into the upper triangle column by column (checked on HMLM2 8.2)
       v <- sd[lower.tri(sd, TRUE)]; sd <- matrix(0, nrow(sd), ncol(sd)); sd[upper.tri(sd, TRUE)] <- v; sd <- sd + t(sd) - diag(diag(sd))
     }
-    cat("Standard errors of Δ\n"); pm(sd) }
-  cat("Δ (as correlations)\n"); pm(stats::cov2cor(u$Delta), 3)
+    cat("Standard errors of \u0394\n"); pm(sd) }
+  cat("\u0394 (as correlations)\n"); pm(stats::cov2cor(u$Delta), 3)
   tab <- fixed_effects(x); .print_fixed(tab, x$spec$levels == 3, "Final estimation of fixed effects:", FALSE)
   .print_fixed(fixed_effects(x, TRUE), x$spec$levels == 3, "Final estimation of fixed effects (with robust standard errors):", FALSE)
   cat("\nDeviance = ", sprintf("%.6f", x$deviance), "\nNumber of estimated parameters = ", x$npar, "\n", sep = "")

@@ -13,6 +13,8 @@
 #' @param level3 data frame with one row per level-3 unit (three-level models only).
 #' @param id2 name of the level-2 ID variable (in `level1` and `level2`).
 #' @param id3 name of the level-3 ID variable (three-level models only; in all files).
+#' @param level4,id4 four-level models (HLM4): data frame with one row per level-4 unit, and the
+#'   level-4 ID (in the level-3 and level-4 files).
 #' @param l1vars,l2vars,l3vars variables to keep at each level (default: all others).
 #' @param missing what to do with level-1 rows that have missing values in the
 #'   kept variables: "delete now" (as HLM's "delete missing data when making MDM")

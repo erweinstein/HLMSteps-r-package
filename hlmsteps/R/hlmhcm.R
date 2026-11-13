@@ -65,17 +65,17 @@ level2_within <- function(spec, coef = "intercept", predictors = character(0), c
 
 .hh_equations <- function(spec) {
   P <- names(spec$eq); G <- .greek()
-  t1 <- "ψ0ijk"
-  for (i in seq_len(nrow(spec$l1))) t1 <- c(t1, paste0("ψ", i, "ijk*", toupper(spec$l1$var[i]), "_mijk"))
-  out <- c("Level-1 model", paste0("    ", toupper(spec$outcome), "_mijk = ", paste(t1, collapse = " + "), " + ε_mijk"), "Level-2 model")
+  t1 <- "\u03c80ijk"
+  for (i in seq_len(nrow(spec$l1))) t1 <- c(t1, paste0("\u03c8", i, "ijk*", toupper(spec$l1$var[i]), "_mijk"))
+  out <- c("Level-1 model", paste0("    ", toupper(spec$outcome), "_mijk = ", paste(t1, collapse = " + "), " + \u03b5_mijk"), "Level-2 model")
   l3 <- c("Row/column model (j = row, k = column)")
   for (p in seq_along(P) - 1) {
     eq <- spec$eq[[P[p + 1]]]
     rhs <- paste0(G$p, p, "0jk"); for (q in seq_along(eq$l2)) rhs <- c(rhs, paste0(G$p, p, q, "jk*", toupper(eq$l2[q]), "_ijk"))
     if (eq$random) rhs <- c(rhs, paste0("e", p, "ijk"))
-    out <- c(out, paste0("    ψ", p, "ijk = ", paste(rhs, collapse = " + ")))
+    out <- c(out, paste0("    \u03c8", p, "ijk = ", paste(rhs, collapse = " + ")))
     for (q in seq_along(eq$rc) - 1) {
-      rc <- eq$rc[[q + 1]]; r3 <- paste0("θ", p, q)
+      rc <- eq$rc[[q + 1]]; r3 <- paste0("\u03b8", p, q)
       for (s in seq_along(rc$row)) r3 <- c(r3, paste0("(", G$g, p, q, s, if (rc$row[s] %in% rc$row_pr) paste0(" + c", p, q, s, "k"), ")*", toupper(rc$row[s]), "_j"))
       for (s in seq_along(rc$col)) r3 <- c(r3, paste0("(", G$b, p, q, s, if (rc$col[s] %in% rc$col_pr) paste0(" + b", p, q, s, "j"), ")*", toupper(rc$col[s]), "_k"))
       if (rc$row_random) r3 <- c(r3, paste0("b", p, q, "0j")); if (rc$col_random) r3 <- c(r3, paste0("c", p, q, "0k"))
@@ -159,7 +159,7 @@ print.hlm_hlmhcm_fit <- function(x, ...) {
   cat("\n", G$s, " = ", formatC(x$sigma2, format = "f", digits = 5), "\n", sep = "")
   pr <- function(Tm, nm) { if (!length(Tm)) return(); cat("\n", nm, "\n", sep = ""); for (i in seq_len(nrow(Tm)))
     cat(sprintf("  %-28s", rownames(Tm)[i]), paste(formatC(Tm[i, ], format = "f", digits = 5, width = 12), collapse = ""), "\n", sep = "") }
-  pr(x$tau, paste0(G$t, " (level 2, e)")); pr(x$omega, "Ω (rows, b)"); pr(x$delta, "Δ (columns, c)")
+  pr(x$tau, paste0(G$t, " (level 2, e)")); pr(x$omega, "\u03a9 (rows, b)"); pr(x$delta, "\u0394 (columns, c)")
   cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters =", x$npar, "\n\n")
   se <- sqrt(diag(x$vcov)); z <- x$gamma / se
   cat(sprintf("%-28s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", "d.f.", "p-value"))

@@ -253,7 +253,7 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
 }
 
 .h4_equations <- function(spec) {
-  G <- .greek(); dl <- "δ"; out <- character(0); Y <- paste0(toupper(spec$outcome), "_tijk")
+  G <- .greek(); dl <- "\u03b4"; out <- character(0); Y <- paste0(toupper(spec$outcome), "_tijk")
   nm <- function(eq, s, lev) { v <- eq$preds[s]; if (eq$center[[v]] == "grand") paste0("(", toupper(v), " - mean(", toupper(v), "))") else toupper(v) }
   orz <- function(r) if (length(r)) paste(r, collapse = " + ") else "0"
   l1 <- if ("INTRCPT" %in% .P(spec)) paste0(G$p, "0") else character(0)
@@ -277,7 +277,7 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
 
 #' @export
 print.hlm4_fit <- function(x, ...) {
-  G <- .greek(); dl <- "δ"
+  G <- .greek(); dl <- "\u03b4"
   cat("Method of estimation: full maximum likelihood (four-level model, as HLM4)\n")
   cat("Level-1 units:", x$n, "  Level-2 units:", x$J, "  Level-3 units:", x$K, "  Level-4 units:", x$L, "\n\n")
   cat(.h4_equations(x$spec), sep = "\n")

@@ -67,13 +67,13 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
   for (p in seq_along(P) - 1) {
     eq <- spec$eq[[P[p + 1]]]; tm <- .h3_terms(eq); rhs <- character(0); ir <- 0; ic <- 0
     for (t in seq_len(nrow(tm))) {
-      if (tm$kind[t] == "theta") { lhs <- paste0("θ", p, "l"); rhs <- lhs }
+      if (tm$kind[t] == "theta") { lhs <- paste0("\u03b8", p, "l"); rhs <- lhs }
       else if (tm$kind[t] == "row") { ir <- ir + 1; lhs <- paste0(G$g, p, ir, "l")
         rhs <- c(rhs, paste0("(", lhs, if (tm$var[t] %in% eq$row_pr) paste0(" + c", p, ir, "kl"), ")*", tm$name[t], "_j")) }
       else { ic <- ic + 1; lhs <- paste0(G$b, p, ic, "l")
         rhs <- c(rhs, paste0("(", lhs, if (tm$var[t] %in% eq$col_pr) paste0(" + b", p, ic, "j"), ")*", tm$name[t], "_kl")) }
-      e3 <- .h3_l3(eq, tm$name[t]); r3 <- "δ_0"
-      for (s in seq_along(e3$preds)) r3 <- c(r3, paste0(if (e3$preds[s] %in% e3$preds_random) "(δ_s + b_sj)" else "δ_s", "*", toupper(e3$preds[s]), "_l"))
+      e3 <- .h3_l3(eq, tm$name[t]); r3 <- "\u03b4_0"
+      for (s in seq_along(e3$preds)) r3 <- c(r3, paste0(if (e3$preds[s] %in% e3$preds_random) "(\u03b4_s + b_sj)" else "\u03b4_s", "*", toupper(e3$preds[s]), "_l"))
       if (e3$random) r3 <- c(r3, "d_l")
       l3 <- c(l3, paste0("    ", lhs, " = ", paste(r3, collapse = " + ")))
     }
