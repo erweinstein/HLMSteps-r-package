@@ -185,3 +185,16 @@ test_that("the spatial dependence model matches HLM2 (HSB on a 10 x 16 grid)", {
   near(c(sp$avg_var, sp$avg_cov_hlm), c(8.555674, -0.018314), 1e-5)
   expect_output(print(f), "rho")
 })
+
+test_that("latent variable regression matches HLM2's LVR output", {
+  hsb <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+  f <- run_model(hlm_model(hsb, "mathach") |> level1("ses", "group") |> level2("intercept", "sector") |>
+                   level2("ses", "sector", random = TRUE) |> estimation("ML"))
+  lv <- latent_regression(f, "intercept", "ses")
+  near(lv$coefficients$estimate, c(1.023163, -1.779912, 0.156203), 5e-4)    # HLM's tau differs in the 5th digit
+  near(lv$coefficients$se, c(0.542761, 0.258505, 0.045813), 2e-5)
+  near(lv$coefficients$p, c(0.061, 0.000, 0.001), 1.5e-3)
+  near(lv$comparison$difference, c(1.77976, 0.43854), 5e-4)
+  near(lv$comparison$se_difference[2], 0.145563, 1e-5)
+  near(lv$residual_variance, 0.07780, 1e-4)
+})
