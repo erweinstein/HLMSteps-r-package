@@ -73,3 +73,83 @@ level1_variance <- function(spec, predictors) {
   fit$unit_ols <- .unit_ols(fit)
   fit
 }
+
+#' Known level-1 variances ("V-known", e.g. meta-analysis)
+#'
+#' HLM's `varianceknown:` option (manual sections 11.3 and 11.3.4): instead of
+#' estimating sigma^2, each level-1 record's error variance is taken as known,
+#' from a level-1 variable. The usual use is a meta-analysis with one record
+#' per study: the outcome is the study's effect size, the variable holds its
+#' squared standard error, and the level-2 equation models the true effects.
+#' Two-level linear models, REML or ML. Reproduces HLM 8.2's estimates,
+#' standard errors, chi-square test and reliability. HLM's printed deviance
+#' leaves out the known variances' sum(log v) (and has its usual parity
+#' offset); `deviance(fit, compat = TRUE)` gives HLM's number.
+#' @param spec model so far.
+#' @param variable name of the level-1 variable holding the known variances.
+#' @export
+known_variance <- function(spec, variable) {
+  if (spec$levels != 2 || !identical(spec$settings$family, "normal")) stop("for two-level linear models")
+  if (!variable %in% spec$data$l1vars) stop("'", variable, "' is not a level-1 variable")
+  spec$settings$vknown <- variable
+  spec
+}
+
+.run_vknown <- function(spec) {
+  b <- .build(spec); q <- ncol(b$Z2); p <- ncol(b$X); diag_only <- spec$settings$tau == "diagonal"
+  v <- b$d[[spec$settings$vknown]]
+  if (any(!is.finite(v)) || any(v <= 0)) stop("the known variances must be positive")
+  reml <- spec$settings$method == "REML"; s <- 1 / sqrt(v)
+  bb <- list(X = b$X * s, Z2 = b$Z2 * s, Z3 = matrix(0, length(b$y), 0), y = b$y * s, g2 = b$g2, g3 = NULL)
+  pr <- .prep(bb); nth <- .ntheta(q, diag_only)
+  dev <- function(th, detail = FALSE) {
+    L <- .theta_to_L(th, q, diag_only)
+    f <- tryCatch(.profile(pr, L, matrix(0, 0, 0), per_top = detail), error = function(e) NULL)
+    if (is.null(f)) return(1e100)
+    R <- tryCatch(chol(f$XMX), error = function(e) NULL); if (is.null(R)) return(1e100)
+    g <- backsolve(R, backsolve(R, f$XMy, transpose = TRUE))
+    D <- sum(log(v)) + f$ld + f$yMy - sum(g * f$XMy) + length(b$y) * log(2 * pi)
+    if (reml) D <- D + 2 * sum(log(diag(R))) - p * log(2 * pi)
+    if (detail) list(dev = D, gamma = g, R = R, f = f, L = L) else D
+  }
+  best <- NULL
+  for (s0 in c(0.1, 1, 10) * sqrt(stats::var(b$y))) {
+    st <- if (diag_only) rep(s0, q) else { L <- diag(s0, q); L[lower.tri(L, diag = TRUE)] }
+    r <- nlminb(st, dev, control = list(rel.tol = 1e-12, eval.max = 5000, iter.max = 2000))
+    if (is.null(best) || r$objective < best$objective) best <- r
+  }
+  fin <- dev(best$par, detail = TRUE)
+  XMXi <- chol2inv(fin$R)
+  meat <- Reduce(`+`, lapply(fin$f$tops, function(t) tcrossprod(t$XMy - t$XMX %*% fin$gamma)))
+  Tm <- tcrossprod(fin$L); dimnames(Tm) <- list(colnames(b$Z2), colnames(b$Z2))
+  g <- stats::setNames(fin$gamma, colnames(b$X))
+  V <- XMXi; Vr <- XMXi %*% meat %*% XMXi; dimnames(V) <- dimnames(Vr) <- list(names(g), names(g))
+  fit <- list(spec = spec, build = b, gamma = g, vcov = V, vcov_robust = Vr, sigma2 = NA, tau2 = Tm, tau3 = matrix(0, 0, 0),
+              deviance = fin$dev, n = length(b$y), J = max(b$g2), K = NA, method = spec$settings$method, converged = best$convergence == 0,
+              npar = (if (reml) 0 else p) + (if (diag_only) q else q * (q + 1) / 2), vknown = spec$settings$vknown,
+              vknown_logdet = sum(log(v)))
+  fit$df <- .fixed_df(fit)
+  # the unit regressions use the known variances (sigma^2 = 1 after scaling)
+  f2 <- fit; f2$hetero <- list(sigma2_i = v); fit$unit_ols <- .unit_ols(f2)
+  if (!reml) {
+    # SEs of tau: expected information, as for other ML fits
+    fit$se_tau <- tryCatch({ f3 <- fit; f3$build <- list(Z2 = bb$Z2, Z3 = bb$Z3, y = bb$y, g2 = b$g2, g3 = NULL); f3$sigma2 <- 1
+      se <- .se_varcomp_known(f3); se }, error = function(e) NULL)
+  }
+  class(fit) <- "hlm_fit"
+  fit
+}
+
+# Expected-information SEs of tau when the level-1 variances are known (data scaled to unit variance)
+.se_varcomp_known <- function(fit) {
+  b <- fit$build; T2 <- fit$tau2; q2 <- ncol(b$Z2)
+  idx <- which(lower.tri(T2, diag = TRUE), arr.ind = TRUE); np <- nrow(idx); I <- matrix(0, np, np)
+  for (i in split(seq_along(b$y), b$g2)) {
+    n <- length(i); Z <- b$Z2[i, , drop = FALSE]; Vi <- solve(diag(1, n) + Z %*% T2 %*% t(Z))
+    A <- lapply(seq_len(np), function(k) { E <- matrix(0, q2, q2); E[idx[k, 1], idx[k, 2]] <- E[idx[k, 2], idx[k, 1]] <- 1; Vi %*% (Z %*% E %*% t(Z)) })
+    for (u in seq_len(np)) for (w in seq_len(u)) { val <- 0.5 * sum(A[[u]] * t(A[[w]])); I[u, w] <- I[u, w] + val; if (u != w) I[w, u] <- I[w, u] + val }
+  }
+  se <- sqrt(diag(solve(I))); S <- matrix(0, q2, q2, dimnames = dimnames(T2))
+  S[idx] <- se; S[idx[, 2:1, drop = FALSE]] <- se
+  list(sigma2 = NA, tau2 = S, tau3 = matrix(0, 0, 0))
+}
