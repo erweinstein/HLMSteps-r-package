@@ -259,6 +259,7 @@ run_model <- function(spec, tol = 1e-12) {
   if (spec$settings$family %in% c("bernoulli", "binomial", "poisson")) return(.run_bernoulli(spec))
   if (!is.null(spec$settings$hetero)) return(.run_hetero(spec))
   if (!is.null(spec$settings$vknown)) return(.run_vknown(spec))
+  if (!is.null(spec$settings$hmlm)) return(.run_hmlm(spec))
   if (!is.null(spec$settings$spatial)) return(.run_spatial(spec))
   b <- .build(spec)
   if (isTRUE(spec$settings$firc)) { b <- .firc_transform(b); spec$settings$method <- "ML" }
