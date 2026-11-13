@@ -10,7 +10,8 @@ level3(
   l2coef = "intercept",
   predictors = character(0),
   center = "none",
-  random = NULL
+  random = NULL,
+  intercept = NULL
 )
 }
 \arguments{
@@ -29,6 +30,9 @@ One value for all, or one per predictor.}
 
 \item{random}{TRUE if the coefficient varies randomly over level-2 units
 (adds a random effect u), FALSE if not. NULL keeps the current choice.}
+
+\item{intercept}{FALSE to leave out the equation's intercept (gamma_pq0).
+NULL keeps the current choice.}
 }
 \description{
 Write the level-3 equation for one level-2 coefficient (three-level models)

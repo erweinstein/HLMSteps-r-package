@@ -10,7 +10,8 @@ level2(
   predictors = character(0),
   center = "none",
   random = NULL,
-  category = NULL
+  category = NULL,
+  intercept = NULL
 )
 }
 \arguments{
@@ -29,6 +30,10 @@ One value for all, or one per predictor.}
 
 \item{category}{for multinomial outcomes: the category (0 to M - 2) this
 equation is for. Without it, the equation applies to every category.}
+
+\item{intercept}{FALSE to leave out the equation's intercept (the fixed
+effect gamma_p0), e.g. for a coefficient with a random effect but no fixed
+effect (HLM: delete INTRCPT2 from the equation). NULL keeps the current choice.}
 }
 \description{
 Write the level-2 equation for one level-1 coefficient (step 4)

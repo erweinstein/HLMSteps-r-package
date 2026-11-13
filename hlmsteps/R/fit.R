@@ -252,10 +252,16 @@
 #' @export
 run_model <- function(spec, tol = 1e-12) {
   stopifnot(inherits(spec, "hlm_spec"))
+  if (length(spec$settings$constraints) && (spec$settings$family != "normal" || !is.null(spec$settings$hetero)))
+    stop("constraints on fixed effects are available for linear models with homogeneous level-1 variance only, as yet")
   if (spec$settings$family %in% c("multinomial", "ordinal")) return(.run_pql_cat(spec))
   if (spec$settings$family %in% c("bernoulli", "binomial", "poisson")) return(.run_bernoulli(spec))
   if (!is.null(spec$settings$hetero)) return(.run_hetero(spec))
-  b <- .build(spec); pr <- .prep(b)
+  b <- .build(spec)
+  # equality constraints on fixed effects: fit with X C, then report gamma = C gamma_free
+  C <- .constraint_matrix(spec$settings$constraints, colnames(b$X)); bfull <- b
+  if (!is.null(C)) { b$X <- b$X %*% C }
+  pr <- .prep(b)
   reml <- spec$settings$method == "REML"; diag_only <- spec$settings$tau == "diagonal"
   if (pr$q2 + pr$q3 == 0) stop("the model has no random effects above level 1")
   obj <- function(th) .deviance(th, pr, reml, diag_only)
@@ -279,7 +285,11 @@ run_model <- function(spec, tol = 1e-12) {
   Vrob <- XMXi %*% meat %*% XMXi
   gam <- stats::setNames(fin$gamma, colnames(b$X))
   dimnames(V) <- dimnames(Vrob) <- list(colnames(b$X), colnames(b$X))
-  fit <- list(spec = spec, build = b, prep = pr, gamma = gam, vcov = V, vcov_robust = Vrob,
+  if (!is.null(C)) {
+    gam <- stats::setNames(drop(C %*% gam), rownames(C)); V <- C %*% V %*% t(C); Vrob <- C %*% Vrob %*% t(C)
+    b <- bfull
+  }
+  fit <- list(spec = spec, build = b, prep = pr, gamma = gam, vcov = V, vcov_robust = Vrob, constraint = C,
               sigma2 = s2, tau2 = T2, tau3 = T3, deviance = fin$dev,
               n = pr$n, J = length(unique(b$g2)), K = if (!is.null(b$g3)) length(unique(b$g3)) else NA,
               method = spec$settings$method, theta = best$par, converged = isTRUE(best$conv_ok),
@@ -306,13 +316,20 @@ run_model <- function(spec, tol = 1e-12) {
   spec <- fit$spec; st <- fit$build$st; three <- spec$levels == 3
   N <- fit$n; J <- fit$J
   df <- numeric(nrow(st))
+  # with equality constraints, only the fixed effects still shown count
+  shown <- .shown(fit)
   if (!three) {
     R <- sum(vapply(spec$l2, `[[`, TRUE, "random"))
     nonrand <- vapply(st$l1, function(k) !spec$l2[[k]]$random, TRUE)
-    F <- sum(nonrand)
+    F <- sum(nonrand & shown)
     for (k in seq_len(nrow(st))) {
       eq <- spec$l2[[st$l1[k]]]
-      df[k] <- if (eq$random) J - length(eq$preds) - .has_int(eq) else N - J * R - F
+      df[k] <- if (eq$random) J - sum(shown & st$l1 == st$l1[k]) else N - J * R - F
+    }
+    if (!is.null(fit$constraint)) {
+      # a dropped member of a set takes its set's d.f.
+      C <- fit$constraint; rep1 <- match(colnames(C)[apply(C, 1, which.max)], st$label)
+      df <- df[rep1]
     }
   } else {
     K <- fit$K
