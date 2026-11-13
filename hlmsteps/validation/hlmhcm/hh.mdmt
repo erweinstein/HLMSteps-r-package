@@ -1,0 +1,30 @@
+#HLMHCM MDM CREATION TEMPLATE
+mdmtype:0
+rawdattype:other
+l1fname:C:\data\hh1.txt /delim
+l2fname:C:\data\hh2.txt /delim
+rowfname:C:\data\hhrow.txt /delim
+colfname:C:\data\hhcol.txt /delim
+l1missing:n
+timeofdeletion:now
+mdmname:hh.mdm
+*begin l1vars
+level2id:studid
+age8
+math
+*end l1vars
+*begin l2vars
+level2id:studid
+rowid:schid
+colid:nid
+female
+black
+*end l2vars
+*begin rowvars
+rowid:schid
+schpov
+*end rowvars
+*begin colvars
+colid:nid
+disadv
+*end colvars

@@ -145,8 +145,13 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
   facs <- list(row = list(Z = .h3_zfac(m(b$zr), b$rid, b$R, b$rid, ord, FALSE), q = length(b$zr), U = b$R),
                col = list(Z = .h3_zfac(m(b$zc), b$cid, b$C, b$rid, ord, cumulative), q = length(b$zc), U = b$C),
                clus = list(Z = .h3_zfac(m(b$zd), b$lid, b$L, b$rid, ord, cumulative), q = length(b$zd), U = b$L))
-  dg <- c(row = "row" %in% diagonal, col = "col" %in% diagonal, clus = "cluster" %in% diagonal)
-  Z <- do.call(cbind, lapply(facs, `[[`, "Z")); X <- b$X; y <- b$y; n <- b$n
+  .xc_fit(b$y, b$X, facs, c("row" %in% diagonal, "col" %in% diagonal, "cluster" %in% diagonal))
+}
+
+# ML fit of y = X g + sum_f Z_f u_f + e with u_f ~ N(0, T_f (x) I_Uf) for crossed or nested
+# factors f (sparse Cholesky; sigma2 and g profiled out)
+.xc_fit <- function(y, X, facs, dg) {
+  Z <- do.call(cbind, lapply(facs, `[[`, "Z")); n <- length(y)
   ZZ <- Matrix::crossprod(Z); ZX <- Matrix::crossprod(Z, X); Zy <- Matrix::crossprod(Z, y)
   XX <- crossprod(X); Xy <- crossprod(X, y); yy <- sum(y^2)
   qs <- vapply(facs, `[[`, 1, "q"); Us <- vapply(facs, `[[`, 1, "U"); nth <- mapply(.ntheta, qs, dg)

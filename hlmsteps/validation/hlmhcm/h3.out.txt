@@ -1,0 +1,174 @@
+ 
+ 
+ 
+
+ 
+ Module:      HLM-HCM (8.20) 
+ Date:        Nov 13, 2026 
+ Time:        04:52:06 
+
+ 
+ Specifications for this HLM-HCM run   Problem Title: hh
+
+ 
+ 
+  The data source for this run  = hh.mdm 
+  The command file for this run = h3.hlm 
+  Output file name              = C:\data\h3.html 
+  The maximum number of level-1 units = 1437 
+  The maximum number of level-2 units = 420 
+  The maximum number of row units     = 30 
+  The maximum number of column units  = 25 
+  The maximum number of iterations = 100000 
+  Method of estimation: full maximum likelihood 
+ 
+  The outcome variable is MATH 
+ Summary of the model specified 
+ Level-1 Model 
+     MATH    mijk    =  ψ   0 ijk    +  ψ   1 ijk   *( AGE8    mijk   ) +  ε    mijk   
+ Level-2 Model 
+     ψ    0ijk    =  π    00jk    +  π    01jk   *( BLACK    jk   ) +  e    0jk    
+     ψ    1ijk    =  π    10jk    +  π    11jk   *( BLACK    jk   ) +  e    1jk    
+ Row/Column Model 
+     π    00jk    = θ   00    +  b    000k    +  c    000j    
+                   +  SCHPOV    j   *( γ    001   ) 
+                   +  DISADV    k   *( β    002    +  b    001j   ) 
+     π    01jk    = θ   01    
+     π    10jk    = θ   10    +  b    100k    
+                   +  DISADV    k   *( β    101   ) 
+     π    11jk    = θ   11    
+ Mixed Model 
+     MATH    mijk    = θ   00    +  γ    001   * SCHPOV    j    +  β    002   * DISADV    k    + θ   01   * BLACK    ijk    
+    + θ   10   * AGE8    mijk    +  β    101   * AGE8    mijk   * DISADV    k    + θ   11   * AGE8    mijk   * BLACK    ijk    
+    +  e    0jk     +  e    1jk     +  b    000j     +  b    001j    * DISADV    k    +  b    100j    * AGE8    mijk    +  c    000k     +  ε    mijk    
+ 
+For starting values, data from 1437 level-1, 420 level-2, 29 rows, and 25 column records were used 
+ Final Results - iteration 99190 
+ Iterations stopped due to small change in likelihood function   
+ 
+ σ  2   =      0.15509 
+τ      INTRCPT1	       AGE8		
+    INTRCPT2, e    0jk   	   INTRCPT2, e    1jk   		
+       0.24072	       0.06709		
+       0.06709	       0.03046		
+  
+τ (as correlations)      1.000	   0.784	     0.784	   1.000	   
+ 
+Ω      INTRCPT1	   INTRCPT1	       AGE8		
+    INTRCPT2	   INTRCPT2	   INTRCPT2		
+     ICPTROW, b    000   	     DISADV, b    001   	    ICPTROW, b    100   		
+       0.07017	      -0.02471	      -0.00830		
+      -0.02471	       0.00871	       0.00295		
+      -0.00830	       0.00295	       0.00644		
+  
+Ω (as correlations)      1.000	  -1.000	  -0.391	    -1.000	   1.000	   0.394	    -0.391	   0.394	   1.000	   
+ 
+Δ      INTRCPT1		
+    INTRCPT2		
+     ICPTCOL, c    000   		
+       0.02019		
+  The value of the log-likelihood function at iteration 99190 = -1.327132E+03 
+  Final estimation of fixed effects: 
+  
+ 
+ Fixed Effect	
+  Coefficient	
+  Standard  error	
+   t -ratio	
+  Approx.  d.f. 	
+   p -value	
+	
+ 
+   For INTRCPT1,  π    0   		
+      INTRCPT2, 	      INTERCEPT, θ   00   	      2.299772	
+   0.067028	
+   34.311	
+ 486	
+ <0.001	
+	        SCHPOV,  γ    001   	      0.201730	
+   0.057804	
+    3.490	
+ 28	
+ 0.002	
+	        DISADV,  β    002   	     -0.068931	
+   0.041118	
+   -1.676	
+ 23	
+ 0.107	
+	         BLACK, 	      INTERCEPT, θ   01   	     -0.279596	
+   0.063697	
+   -4.389	
+ 486	
+ <0.001	
+	   For     AGE8,  π    1   		
+      INTRCPT2, 	      INTERCEPT, θ   10   	      0.921460	
+   0.020051	
+   45.957	
+ 486	
+ <0.001	
+	        DISADV,  β    101   	     -0.035479	
+   0.010806	
+   -3.283	
+ 315	
+ 0.001	
+	         BLACK, 	      INTERCEPT, θ   11   	     -0.088123	
+   0.024727	
+   -3.564	
+ 486	
+ <0.001	
+	  
+ 
+ 
+ Final estimation of level-1 and level-2 variance components  
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  INTRCPT1,   e   0jk  	      0.49063	      0.24072	  379	   4261.68160	 <0.001		
+      AGE8,   e   1jk  	      0.17451	      0.03046	  379	   1323.82848	 <0.001		
+  σ 2 , ε 	      0.39381	      0.15509	  	  	  		  
+ 
+Note: The chi-square statistics reported above are based on only 223 of 420 
+units that had sufficient data for computation.  Fixed effects and variance 
+components are based on all the data. 
+ 
+  Final estimation of row level variance components  
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  INTRCPT1/
+INTRCPT2/ ICPTROW, b   000  	      0.26490	      0.07017	   15	    591.10189	 <0.001		
+  INTRCPT1/
+INTRCPT2/  DISADV, b   001  	      0.09330	      0.00871	   15	    321.13157	 <0.001		
+      AGE8/
+INTRCPT2/ ICPTROW, b   100  	      0.08023	      0.00644	   15	    382.38501	 <0.001		
+  
+ 
+Note: The chi-square statistics reported above are based on only 15 of 30 
+units that had sufficient data for computation.  Fixed effects and variance 
+components are based on all the data. 
+ 
+  Final estimation of column level variance components  
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  INTRCPT1/INTRCPT2/ ICPTCOL, c   000  	      0.14209	      0.02019	   24	    101.36898	 <0.001		
+  
+ Statistics for the current model 
+ Deviance                       = 2654.263420 
+ Number of estimated parameters = 18 
+  

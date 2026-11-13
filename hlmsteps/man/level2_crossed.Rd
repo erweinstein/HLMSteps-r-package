@@ -12,7 +12,8 @@ level2_crossed(
   row_random = NULL,
   col_random = NULL,
   row_predictors_random = character(0),
-  col_predictors_random = character(0)
+  col_predictors_random = character(0),
+  l2coef = NULL
 )
 }
 \arguments{
@@ -28,6 +29,9 @@ level2_crossed(
 
 \item{col_predictors_random}{column predictors whose effects vary randomly over rows.
 (HCM2 makes every effect random by default; here effects are fixed unless named.)}
+
+\item{l2coef}{HLMHCM models only: the level-2 coefficient whose row/column equation this is
+("intercept" or a level-2 predictor added with [level2_within()]).}
 }
 \description{
 Level-2 equation for one coefficient in a cross-classified model

@@ -1,0 +1,31 @@
+#HCM3 MDM CREATION TEMPLATE
+mdmtype:0
+rawdattype:other
+l1fname:C:\data\c3l1.txt /delim
+rowfname:C:\data\c3row.txt /delim
+colfname:C:\data\c3col.txt /delim
+clusfname:C:\data\c3clus.txt /delim
+l1missing:n
+timeofdeletion:now
+mdmname:c3.mdm
+*begin l1vars
+rowid:studid
+colid:tid
+clusid:schid
+y
+year
+trt
+*end l1vars
+*begin rowvars
+rowid:studid
+female
+*end rowvars
+*begin colvars
+colid:tid
+clusid:schid
+exper
+*end colvars
+*begin clusvars
+clusid:schid
+sector
+*end clusvars

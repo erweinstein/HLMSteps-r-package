@@ -313,3 +313,27 @@ test_that("three-level cross-classified models match HCM3 (estimates, deviance, 
   near(g2$deviance, 7275.299418, 1e-4); expect_equal(unname(g2$df), c(11, 59, 935, 35))
   expect_output(print(g2), "Three-level cross-classified")
 })
+
+test_that("HLM with cross-classified random effects matches HLMHCM", {
+  r <- function(k) read.csv(x(paste0("sim_hlmhcm_", k, ".csv")))
+  d <- hlm_data_crossed(r("l1"), r("rows"), r("cols"), row_id = "schid", col_id = "nid", level2 = r("l2"), id2 = "studid")
+  b <- hlm_model_crossed(d, "math") |> level1_crossed("age8")
+  h1 <- run_crossed(b |> level2_within("age8", random = TRUE) |> level2_crossed("age8", row_random = TRUE, col_random = TRUE))
+  near(h1$deviance, 2680.218924, 1e-5); near(h1$gamma, c(2.253382, 0.899888), 2e-6); near(sqrt(diag(h1$vcov)), c(0.076139, 0.025511), 2e-6)
+  near(c(h1$sigma2, h1$tau[1, 1], h1$omega[1, 1], h1$delta[2, 2]), c(0.15592, 0.25525, 0.09707, 0.00827), 1e-5)
+  expect_equal(unname(h1$df), c(483, 483)); expect_equal(h1$npar, 12)
+  h3 <- run_crossed(b |> level2_within("intercept", "black") |> level2_within("age8", "black", random = TRUE) |>
+                      level2_crossed("intercept", row_predictors = "schpov", col_predictors = "disadv", col_predictors_random = "disadv") |>
+                      level2_crossed("age8", col_predictors = "disadv", row_random = TRUE, col_random = FALSE))
+  near(h3$deviance, 2654.263420, 1e-5)
+  near(h3$gamma, c(2.299772, 0.201730, -0.068931, -0.279596, 0.921460, -0.035479, -0.088123), 1e-5)
+  expect_equal(unname(h3$df), c(486, 28, 23, 486, 486, 315, 486)); expect_equal(h3$npar, 18)
+  h4 <- run_crossed(b |> level2_within("intercept", c("female", "black")) |> level2_within("age8", random = TRUE) |>
+                      level2_crossed("intercept", row_predictors = "schpov", row_predictors_random = "schpov") |>
+                      level2_crossed("intercept", row_predictors = "schpov", col_predictors = "disadv", l2coef = "black"))
+  near(h4$deviance, 2710.268234, 1e-5); expect_equal(unname(h4$df), c(506, 28, 506, 506, 28, 23, 506))
+  h6 <- run_crossed(b |> level2_within("age8", random = TRUE) |> level2_crossed("intercept", row_predictors = "schpov", row_random = FALSE, col_random = TRUE) |>
+                      level2_crossed("age8", row_random = TRUE, col_random = TRUE))
+  near(h6$deviance, 2716.261691, 1e-5); expect_equal(unname(h6$df), c(508, 335, 508))
+  expect_output(print(h6), "HLMHCM")
+})
