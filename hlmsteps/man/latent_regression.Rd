@@ -9,9 +9,12 @@ latent_regression(fit, predictor = "intercept", outcome)
 \arguments{
 \item{fit}{a two-level linear model fitted by full ML.}
 
-\item{predictor}{random coefficient(s) used as predictors ("intercept" or level-1 names).}
+\item{predictor}{random coefficient(s) used as predictors ("intercept" or
+level-1 names). In three-level models these are level-2 coefficients that
+vary randomly at level 3, as in HLM3's LVR-BETA: "year" or "year/intercept"
+for beta_10, "intercept/lowinc" for a level-2 predictor's coefficient.}
 
-\item{outcome}{the random coefficient used as the outcome.}
+\item{outcome}{the random coefficient used as the outcome (same form).}
 }
 \value{
 a list with `coefficients` (estimate, SE, t, p), `comparison`
@@ -25,7 +28,10 @@ gamma*_o = gamma_o - alpha gamma_p (a level-2 predictor missing from the
 predictor's equation counts as 0 there), and residual variance
 T_oo - T_op T_pp^-1 T_po. Standard errors by the delta method from the
 covariance of the fixed effects and the inverse information for the
-variance components (full ML, as HLM requires). Matches HLM2's
-"Latent Variable Regression Results" (HSB; see the package tests), except
-that HLM's SE of the intercept's "difference" is not reproduced.
+variance components (full ML, as HLM requires). Matches HLM2's and HLM3's
+"Latent Variable Regression Results" (see the package tests). For the
+intercept's "difference" HLM prints the SE of gamma_o0 + alpha gamma_p0
+rather than of alpha gamma_p0; that value is in `se_difference_hlm` and is
+printed when the model was set up with `compat = TRUE`. p-values use the outcome
+equation's d.f., as HLM's do.
 }

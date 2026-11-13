@@ -196,5 +196,34 @@ test_that("latent variable regression matches HLM2's LVR output", {
   near(lv$coefficients$p, c(0.061, 0.000, 0.001), 1.5e-3)
   near(lv$comparison$difference, c(1.77976, 0.43854), 5e-4)
   near(lv$comparison$se_difference[2], 0.145563, 1e-5)
+  near(lv$comparison$se_difference_hlm, c(0.549419, 0.145563), 1e-5)
   near(lv$residual_variance, 0.07780, 1e-4)
+})
+
+test_that("three-level AGQ matches HLM3's 20-point runs (EG; slow)", {
+  skip_on_cran()
+  skip_if_not(nzchar(Sys.getenv("HLMSTEPS_SLOW")), "set HLMSTEPS_SLOW=1 to run (about 5 minutes)")
+  e1 <- read.csv(x("eg1.csv.gz"))   # HI = math above 0
+  eg <- hlm_data(e1, read.csv(x("eg2.csv.gz")), read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
+  s <- hlm_model(eg, "hi") |> outcome_distribution("bernoulli") |> level1("year") |> level2("intercept", random = TRUE) |>
+    level3("intercept", "intercept", "lowinc", "grand", random = TRUE)
+  f <- run_model(estimation(s, "AGQ"))
+  near(coef(f), c(-2.693443, -0.040393, 2.523114), 5e-5)
+  near(sqrt(diag(vcov(f))), c(0.188561, 0.006194, 0.092541), 5e-6)
+  near(c(f$tau2, f$tau3), c(9.68921, 0.96945), 2e-4)
+  near(c(f$se_tau$tau2, f$se_tau$tau3), c(0.92231, 0.28815), 5e-5)
+  near(deviance(f, compat = TRUE), 18657.702696, 1e-3)
+})
+
+test_that("three-level latent variable regression matches HLM3's LVR-BETA", {
+  eg <- hlm_data(read.csv(x("eg1.csv.gz")), read.csv(x("eg2.csv.gz")), read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
+  f <- run_model(hlm_model(eg, "math") |> level1("year") |> level2("intercept", random = TRUE) |> level2("year", random = TRUE) |>
+                   level3("intercept", "intercept", "lowinc", "grand", random = TRUE) |> level3("year", "intercept", "lowinc", "grand", random = TRUE))
+  lv <- latent_regression(f, "intercept", "year/intercept")
+  near(lv$coefficients$estimate, c(0.799664, -0.000988, 0.047247), 2e-6)
+  near(lv$coefficients$se, c(0.048104, 0.000837, 0.059184), 2e-6)
+  near(lv$coefficients$p, c(0.000, 0.243, 0.428), 1e-3)
+  near(lv$comparison$difference, c(-0.036757, -0.000529), 2e-6)
+  near(lv$comparison$se_difference_hlm, c(0.04827, 0.00067), 1e-5)
+  near(lv$residual_variance, 0.00881, 1e-5)
 })

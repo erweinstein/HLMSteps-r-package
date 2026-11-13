@@ -15,10 +15,10 @@
 # than rowsum() inside the likelihood. 'g' is a list with the group ends.
 .rs <- function(x, g, n) {
   if (is.null(dim(x))) { cs <- cumsum(x)[g$ends]; return(cs - c(0, cs[-length(cs)])) }
-  cs <- apply(x, 2, cumsum)[g$ends, , drop = FALSE]
-  cs - rbind(0, cs[-nrow(cs), , drop = FALSE])
+  as.matrix(g$S %*% x)    # sparse indicator matrix: much faster than column cumsums for wide matrices
 }
-.grp <- function(g) list(ends = c(which(diff(g) != 0), length(g)), g = g)
+.grp <- function(g) list(ends = c(which(diff(g) != 0), length(g)), g = g,
+                         S = Matrix::sparseMatrix(i = g, j = seq_along(g), x = 1, dims = c(max(g), length(g))))
 
 # inner modes r_j (q2 = 1) given eta0 (fixed part + level-3 part); vectorised
 .inner_modes <- function(eta0, z2, y, g2, G2, J, t2, fam, nt, r0) {
@@ -113,11 +113,17 @@
   # Points: the outer (level-3) integral converges quickly; the inner one can
   # be far from normal (binary outcomes, few level-1 units per level-2 unit,
   # large level-2 variance), so it gets at least 30 points, re-centred once at
-  # the posterior mean. The outer integral gets 20 points by default: fewer
-  # gave the right deviance but inaccurate second derivatives (SEs) on EG data.
-  n <- if (!is.null(spec$settings$agq_points)) spec$settings$agq_points else 20
+  # the posterior mean. The outer integral gets 20 points by default with one
+  # level-3 random effect (fewer gave the right deviance but inaccurate second
+  # derivatives, i.e. SEs, on EG data), 10 per dimension with two, 6 with three.
+  n <- if (!is.null(spec$settings$agq_points)) spec$settings$agq_points else c(20, 10, 6)[min(q3, 3)]
   g1 <- .gh(n); gh2 <- .gh(max(n, 30))
-  gh3 <- list(x = as.matrix(expand.grid(rep(list(g1$x), q3))), w = apply(as.matrix(expand.grid(rep(list(g1$w), q3))), 1, prod))
+  grid <- function(g) {
+    G <- list(x = as.matrix(expand.grid(rep(list(g$x), q3))), w = apply(as.matrix(expand.grid(rep(list(g$w), q3))), 1, prod))
+    keep <- G$w * exp(rowSums(G$x^2) - max(rowSums(G$x^2))) > 0 & G$w > 1e-14 * max(G$w)   # drop negligible product-rule nodes
+    list(x = G$x[keep, , drop = FALSE], w = G$w[keep])
+  }
+  gh3 <- grid(g1)
   fam <- .family(spec$settings$family); off <- .offset(spec, b)[o]; nt <- .trials(spec, b); if (length(nt) > 1) nt <- nt[o]
   # start from PQL
   sp <- spec; sp$settings$method <- "PQL"
@@ -126,8 +132,7 @@
     c(.glm_start(b, fam, off, nt), 0.5, .start_theta(list(Z2 = b$Z3, Z3 = matrix(0, length(b$y), 0)), NULL, diag_only))
   mk <- function(g2_, g3_) function(par) -.agq3_loglik(par, bs, p, q3, g2_, g3_, diag_only, fam, off, nt)
   # stage 1: fewer points, to get close quickly; stage 2: the full rule from there
-  g1s <- .gh(min(n, 10))
-  f1 <- mk(.gh(20), list(x = as.matrix(expand.grid(rep(list(g1s$x), q3))), w = apply(as.matrix(expand.grid(rep(list(g1s$w), q3))), 1, prod)))
+  f1 <- mk(.gh(20), grid(.gh(min(n, if (q3 == 1) 10 else 6))))
   r1 <- nlminb(par0, f1, control = list(rel.tol = 1e-9, eval.max = 2000, iter.max = 500))
   f <- mk(gh2, gh3)
   r <- nlminb(r1$par, f, control = list(rel.tol = 1e-12, eval.max = 2000, iter.max = 500))
