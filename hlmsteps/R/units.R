@@ -9,7 +9,7 @@
 .unit_ols <- function(fit) {
   b <- fit$build; spec <- fit$spec; st <- b$st
   P <- .P(spec)
-  rand <- P[vapply(P, function(p) spec$l2[[p]]$random, TRUE)]
+  rand <- colnames(b$Z2)
   nonr_cols <- st$l1 %in% setdiff(P, rand)
   ystar <- b$y - if (any(nonr_cols)) drop(b$X[, nonr_cols, drop = FALSE] %*% fit$gamma[nonr_cols]) else 0
   Z <- b$Z2; q <- ncol(Z)

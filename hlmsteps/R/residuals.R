@@ -37,6 +37,7 @@
 #' @export
 residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compat), ...) {
   if (!is.null(object$weights)) stop("residual files are not yet available for weighted runs")
+  if (isTRUE(object$build$firc)) stop("residual files are not yet available for FIRC models")
   fit <- object
   if (fit$spec$levels != 2) stop("residual files are implemented for two-level models")
   b <- fit$build; spec <- fit$spec; st <- b$st

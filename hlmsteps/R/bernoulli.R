@@ -128,7 +128,10 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
 
 .run_bernoulli <- function(spec) {
   if (spec$settings$method == "PQL") return(.run_pql(spec))
-  if (spec$levels == 3) stop("three-level non-normal models are estimated by PQL (HLM3's default); AGQ/Laplace are for two-level models")
+  if (spec$levels == 3) {
+    if (spec$settings$method == "AGQ") return(.run_agq3(spec, .build(spec)))
+    stop("three-level non-normal models can be estimated by PQL (HLM3's default) or AGQ; the Laplace methods are for two-level models")
+  }
   b <- .build(spec); diag_only <- spec$settings$tau == "diagonal"
   q <- ncol(b$Z2); p <- ncol(b$X)
   if (q == 0) stop("the model has no random effects")

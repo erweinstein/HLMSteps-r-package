@@ -212,6 +212,61 @@ constrain_fixed <- function(spec, ...) {
   C
 }
 
+#' Fixed intercepts with random coefficients (FIRC)
+#'
+#' HLM's FIRC option (manual chapter 19; Bloom, Raudenbush, Weiss & Porter,
+#' 2017): each level-2 unit gets its own fixed intercept, treated as a random
+#' effect with infinite variance, while the other coefficients can still vary
+#' randomly. The level-2 equation for the intercept becomes beta_0j = u_0j
+#' with no fixed effects. Two-level linear models.
+#'
+#' Computation: the unit intercepts are removed by projecting each unit's data
+#' onto the space orthogonal to a constant (n_j - 1 rows per unit), and the
+#' rest of the model is fitted by full maximum likelihood on the projected
+#' data, which is the limit of the likelihood as the intercept variance grows
+#' without bound. As in HLM, REML and ML give the same results.
+#' @param spec model so far.
+#' @param on TRUE to use fixed intercepts, FALSE to go back to a random intercept.
+#' @export
+firc <- function(spec, on = TRUE) {
+  stopifnot(inherits(spec, "hlm_spec"))
+  if (spec$levels != 2) stop("FIRC is implemented for two-level models")
+  if (is.null(spec$l2[["INTRCPT"]])) stop("FIRC needs the level-1 intercept")
+  if (isTRUE(on)) {
+    if (length(spec$l2$INTRCPT$preds)) stop("with fixed intercepts the intercept's equation can't have level-2 predictors")
+    spec$l2$INTRCPT$int <- FALSE; spec$l2$INTRCPT$random <- TRUE; spec$settings$firc <- TRUE
+  } else { spec$l2$INTRCPT$int <- TRUE; spec$settings$firc <- NULL }
+  spec
+}
+
+# Project each level-2 unit's data onto the complement of a constant: removes
+# the fixed unit intercepts (FIRC).
+.firc_transform <- function(b) {
+  idx <- split(seq_along(b$y), b$g2)
+  rows <- list(); Q <- list()
+  keep <- colnames(b$Z2) != "INTRCPT"
+  Xn <- list(); yn <- list(); Zn <- list(); gn <- list(); cst <- 0
+  for (j in seq_along(idx)) {
+    i <- idx[[j]]; n <- length(i); if (n < 2) next
+    Qj <- qr.Q(qr(matrix(1, n, 1)), complete = TRUE)[, -1, drop = FALSE]
+    Xn[[j]] <- crossprod(Qj, b$X[i, , drop = FALSE]); yn[[j]] <- drop(crossprod(Qj, b$y[i]))
+    Zj <- crossprod(Qj, b$Z2[i, keep, drop = FALSE])
+    # a predictor that doesn't vary within the unit projects to (numerically) zero
+    Zj[, sqrt(colSums(Zj^2)) < 1e-8 * pmax(1, sqrt(colSums(b$Z2[i, keep, drop = FALSE]^2)))] <- 0
+    Zn[[j]] <- Zj; gn[[j]] <- rep(j, n - 1); cst <- cst + log(2 * pi * n)
+  }
+  b2 <- b
+  b2$X <- do.call(rbind, Xn); b2$y <- unlist(yn); b2$Z2 <- do.call(rbind, Zn); colnames(b2$Z2) <- colnames(b$Z2)[keep]
+  b2$Z3 <- matrix(0, length(b2$y), 0); g <- unlist(gn); b2$g2 <- match(g, unique(g))
+  b2$firc <- TRUE; b2$n_original <- length(b$y)
+  # deviance of the projected data + sum log(2 pi n_j): the likelihood with the
+  # unit intercepts integrated out under a flat prior, with one log(2 pi) per
+  # unit as for an ordinary random intercept. (HLM's printed FIRC deviance is
+  # 1.6 to 1.8 below this in the two models checked; that rest isn't explained.)
+  b2$firc_const <- cst
+  b2
+}
+
 #' Estimation settings (step 5)
 #'
 #' @param spec model so far.

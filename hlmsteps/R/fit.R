@@ -258,6 +258,7 @@ run_model <- function(spec, tol = 1e-12) {
   if (spec$settings$family %in% c("bernoulli", "binomial", "poisson")) return(.run_bernoulli(spec))
   if (!is.null(spec$settings$hetero)) return(.run_hetero(spec))
   b <- .build(spec)
+  if (isTRUE(spec$settings$firc)) { b <- .firc_transform(b); spec$settings$method <- "ML" }
   # equality constraints on fixed effects: fit with X C, then report gamma = C gamma_free
   C <- .constraint_matrix(spec$settings$constraints, colnames(b$X)); bfull <- b
   if (!is.null(C)) { b$X <- b$X %*% C }
@@ -291,11 +292,12 @@ run_model <- function(spec, tol = 1e-12) {
   }
   fit <- list(spec = spec, build = b, prep = pr, gamma = gam, vcov = V, vcov_robust = Vrob, constraint = C,
               sigma2 = s2, tau2 = T2, tau3 = T3, deviance = fin$dev,
-              n = pr$n, J = length(unique(b$g2)), K = if (!is.null(b$g3)) length(unique(b$g3)) else NA,
+              n = if (!is.null(b$n_original)) b$n_original else pr$n, J = length(unique(b$g2)), K = if (!is.null(b$g3)) length(unique(b$g3)) else NA,
               method = spec$settings$method, theta = best$par, converged = isTRUE(best$conv_ok),
               optimizer = best)
   fit$npar <- (if (fit$method == "ML") pr$p else 0) + 1 +
     (if (diag_only) pr$q2 + pr$q3 else pr$q2 * (pr$q2 + 1) / 2 + pr$q3 * (pr$q3 + 1) / 2)
+  if (isTRUE(b$firc)) fit$deviance <- fit$deviance + b$firc_const
   fit$df <- .fixed_df(fit)
   fit$se_tau <- tryCatch(.se_varcomp(fit), error = function(e) NULL)
   if (spec$levels == 2) fit$unit_ols <- .unit_ols(fit)
