@@ -11,7 +11,8 @@ level2(
   center = "none",
   random = NULL,
   category = NULL,
-  intercept = NULL
+  intercept = NULL,
+  explore = NULL
 )
 }
 \arguments{
@@ -34,6 +35,10 @@ equation is for. Without it, the equation applies to every category.}
 \item{intercept}{FALSE to leave out the equation's intercept (the fixed
 effect gamma_p0), e.g. for a coefficient with a random effect but no fixed
 effect (HLM: delete INTRCPT2 from the equation). NULL keeps the current choice.}
+
+\item{explore}{level-2 variables to try as candidates for this equation in
+HLM's exploratory analysis ("t-to-enter" statistics, printed with the
+results; see [exploratory()]). NULL keeps the current choice.}
 }
 \description{
 Write the level-2 equation for one level-1 coefficient (step 4)

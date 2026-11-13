@@ -103,13 +103,22 @@ variance_components <- function(fit) {
 }
 
 #' @export
-summary.hlm_fit <- function(object, ...) {
+summary.hlm_fit <- function(object, full = FALSE, ...) {
+  two_lin <- object$spec$levels == 2 && identical(object$spec$settings$family, "normal") && is.null(object$hetero) && is.null(object$weights)
+  ex <- if (object$spec$levels == 2 && any(vapply(object$spec$l2, function(eq) length(eq$explore) > 0, TRUE)))
+    tryCatch(exploratory(object), error = function(e) NULL)
   structure(list(fit = object, fixed = fixed_effects(object), robust = if (!is.null(object$vcov_robust)) fixed_effects(object, TRUE),
-                 vc = variance_components(object), deviance = deviance(object)), class = "summary_hlm_fit")
+                 vc = variance_components(object), deviance = deviance(object),
+                 least_squares = if (full && two_lin) least_squares(object), exploratory = ex, full = full), class = "summary_hlm_fit")
 }
 
+#' Print a fitted model in HLM's layout
+#' @param x fitted model.
+#' @param full TRUE to add what HLM prints with full output: the first units'
+#'   OLS regressions and the least-squares tables (two-level linear models).
+#' @param ... unused.
 #' @export
-print.hlm_fit <- function(x, ...) { print(summary(x), ...); invisible(x) }
+print.hlm_fit <- function(x, full = FALSE, ...) { print(summary(x, full = full), ...); invisible(x) }
 
 .print_fixed <- function(tab, three, title, compat) {
   G <- .greek()
@@ -150,6 +159,14 @@ print.summary_hlm_fit <- function(x, ...) {
         "\n(HLM prints only the robust standard errors for weighted runs.)\n")
   }
   cat("\n"); cat(.equations(spec), sep = "\n")
+  if (!is.null(x$least_squares)) {
+    u <- fit$unit_ols; n10 <- min(10, nrow(u$beta))
+    cat("\nLevel-1 OLS regressions (first ", n10, " level-2 units)\n", sprintf("%-14s", "Level-2 Unit"),
+        paste(sprintf("%14s", vapply(colnames(u$beta), .lvl1name, "", FALSE)), collapse = ""), "\n", sep = "")
+    ids <- fit$build$u2[[spec$data$id2]]
+    for (j in seq_len(n10)) cat(sprintf("%-14s", ids[j]), paste(sprintf("%14.5f", u$beta[j, ]), collapse = ""), "\n", sep = "")
+    cat("\n"); print(x$least_squares)
+  }
   if (!is.na(fit$sigma2)) cat("\n", G$s, " = ", formatC(fit$sigma2, format = "f", digits = 5), "\n", sep = "")
   se <- fit$se_tau
   if (!is.null(se) && isTRUE(!is.na(se$sigma2))) cat("Standard error of ", G$s, " = ", formatC(se$sigma2, format = "f", digits = 5), "\n", sep = "")
@@ -230,6 +247,7 @@ print.summary_hlm_fit <- function(x, ...) {
                                          .fmt_p(vc$p[i], vc$chisq[i], vc$df[i], compat)))
     cat("\n")
   }
+  if (!is.null(x$exploratory)) print(x$exploratory)
   if (!fit$converged) cat("\nWARNING: the optimizer reported a convergence problem.\n")
   invisible(x)
 }

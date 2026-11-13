@@ -107,9 +107,12 @@ level1 <- function(spec, vars = character(0), center = "none", intercept = NULL)
 #' @param intercept FALSE to leave out the equation's intercept (the fixed
 #'   effect gamma_p0), e.g. for a coefficient with a random effect but no fixed
 #'   effect (HLM: delete INTRCPT2 from the equation). NULL keeps the current choice.
+#' @param explore level-2 variables to try as candidates for this equation in
+#'   HLM's exploratory analysis ("t-to-enter" statistics, printed with the
+#'   results; see [exploratory()]). NULL keeps the current choice.
 #' @export
 level2 <- function(spec, coef = "intercept", predictors = character(0), center = "none", random = NULL, category = NULL,
-                   intercept = NULL) {
+                   intercept = NULL, explore = NULL) {
   stopifnot(inherits(spec, "hlm_spec"))
   key <- .coef_key(spec, coef)
   if (!is.null(category)) {
@@ -130,6 +133,7 @@ level2 <- function(spec, coef = "intercept", predictors = character(0), center =
   eq$preds <- predictors; eq$center <- stats::setNames(center, predictors)
   if (!is.null(random)) eq$random <- isTRUE(random)
   if (!is.null(intercept)) eq$int <- isTRUE(intercept)
+  if (!is.null(explore)) { for (v in explore) if (!v %in% spec$data$l2vars) stop("'", v, "' is not a level-2 variable"); eq$explore <- explore }
   spec$l2[[key]] <- eq
   # without category =, a multinomial equation applies to every category
   for (m in names(spec$l2cat)) spec$l2cat[[m]][[key]] <- NULL

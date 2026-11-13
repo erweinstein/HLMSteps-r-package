@@ -98,3 +98,28 @@ test_that("equality constraints on fixed effects match HLM2's CONSTRAIN", {
   s3 <- hlm_model(hb, "hiach") |> level1("ses") |> level2("intercept", "sector") |> outcome_distribution("bernoulli") |> constrain_fixed(c("00", "01"))
   expect_error(run_model(s3), "linear models")
 })
+
+test_that("least-squares tables and exploratory t-to-enter match HLM2's full output", {
+  hsb <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+  cand <- c("size", "pracad", "disclim", "himinty")
+  s <- hlm_model(hsb, "mathach") |> level1("ses", "group") |> level2("intercept", c("sector", "meanses"), explore = cand) |>
+    level2("ses", c("sector", "meanses"), random = TRUE, explore = cand)
+  f <- run_model(s); ls <- least_squares(f)
+  near(ls$sigma2, 39.03409, 1e-5)
+  near(ls$fixed$coefficient, c(12.084805, 1.280341, 5.163791, 2.935860, -1.642102, 1.044120), 1e-6)
+  near(ls$fixed$se, c(0.106898, 0.157845, 0.190834, 0.155284, 0.240178, 0.299885), 1e-6)
+  near(ls$robust$se, c(0.169517, 0.299077, 0.334078, 0.147580, 0.237223, 0.332897), 1e-6)
+  expect_equal(unique(ls$fixed$df), 7179)
+  near(ls$deviance, 46724.22267, 1e-4); expect_equal(ls$npar, 1)
+  near(ls$average_ols, c(12.62075, 2.20164), 1e-5)
+  lsm <- least_squares(run_model(estimation(s, "ML")))
+  near(lsm$sigma2, 39.00149, 1e-5); near(lsm$fixed$se[1], 0.106854, 1e-6)
+  near(lsm$deviance, 46713.11171, 1e-4); expect_equal(lsm$npar, 7)
+  ex <- exploratory(f)
+  near(ex$estimate[1:4], c(0.00026, 0.690, -0.161, -0.543), 6e-4)
+  near(ex$se[2:4], c(0.404, 0.106, 0.229), 6e-4)
+  near(ex$t, c(1.569, 1.707, -1.514, -2.372, 1.446, 1.181, -0.766, -2.472), 0.01)   # SES: HLM stopped short of the REML maximum
+  expect_output(print(f, full = TRUE), "Least-squares estimates of fixed effects")
+  expect_output(print(f), "Exploratory Analysis")
+  expect_equal(nrow(exploratory(f, list(intercept = "himinty"))), 1)
+})
