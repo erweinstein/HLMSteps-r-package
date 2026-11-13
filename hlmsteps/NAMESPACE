@@ -50,6 +50,7 @@ export(residuals_level1)
 export(run_crossed)
 export(run_model)
 export(sampling_weights)
+export(spatial)
 export(test_fixed)
 export(variance_components)
 importFrom(stats,

@@ -170,3 +170,18 @@ test_that("known level-1 variances (V-known) match HLM2", {
   fk <- run_model(hlm_model(hlm_data(vk, w, id2 = "id"), "effsize") |> level2("intercept", "weeks") |> known_variance("vareff"))
   near(coef(fk), c(0.408559, -0.157957), 1e-5); near(fk$unit_ols$chisq, 16.53614, 1e-4)
 })
+
+test_that("the spatial dependence model matches HLM2 (HSB on a 10 x 16 grid)", {
+  h2 <- read.csv(x("hsb2.csv")); hsb <- hlm_data(read.csv(x("hsb1.csv")), h2, id2 = "id")
+  ids <- sort(h2$id); pos <- data.frame(id = ids, r = (seq_along(ids) - 1) %/% 16, c = (seq_along(ids) - 1) %% 16)
+  nb <- t(vapply(seq_along(ids), function(k) {
+    m <- pos$id[(abs(pos$r - pos$r[k]) + abs(pos$c - pos$c[k])) == 1]
+    c(ids[k], m[order(match(m, ids))], rep(0, 4 - length(m)))[1:5] }, numeric(5)))
+  nb <- as.data.frame(nb); names(nb) <- c("id", paste0("n", 1:4))
+  f <- run_model(hlm_model(hsb, "mathach") |> spatial(nb)); sp <- f$spatial
+  near(c(sp$sigma2, sp$tau, sp$rho), c(39.14823, 8.49307, -0.09377), 1e-4)
+  near(sp$gamma, 12.636164, 2e-4); near(sqrt(diag(sp$vcov)), 0.224185, 1e-6)
+  near(sp$deviance - log(2 * pi), 47113.342138, 1e-4); near(sp$chisq, 0.63020, 1e-4)
+  near(c(sp$avg_var, sp$avg_cov_hlm), c(8.555674, -0.018314), 1e-5)
+  expect_output(print(f), "rho")
+})

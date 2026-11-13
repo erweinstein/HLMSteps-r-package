@@ -248,6 +248,20 @@ print.summary_hlm_fit <- function(x, ...) {
                                          .fmt_p(vc$p[i], vc$chisq[i], vc$df[i], compat)))
     cat("\n")
   }
+  if (!is.null(fit$spatial)) {
+    spf <- fit$spatial; tmp <- fit; tmp$gamma <- spf$gamma; tmp$vcov <- spf$vcov; tmp$constraint <- NULL
+    cat("\nHLM with spatial dependence (b0 = rho W b0 + u, W row-standardized)\n\n")
+    cat(G$s, " = ", formatC(spf$sigma2, format = "f", digits = 5), "\n", G$t, " (INTRCPT1) = ", formatC(spf$tau, format = "f", digits = 5),
+        "\nrho (INTRCPT1) = ", formatC(spf$rho, format = "f", digits = 5), "\n", sep = "")
+    .print_fixed(fixed_effects(tmp), FALSE, "Final estimation of fixed effects (spatial model):", compat)
+    dsp <- spf$deviance; if (compat && fit$n %% 2 == 1) dsp <- dsp - log(2 * pi)
+    cat("\nDeviance = ", formatC(dsp, format = "f", digits = 6), "\nNumber of estimated parameters = ", spf$npar, "\n", sep = "")
+    cat("\nRegular HLM vs. HLM with spatial dependence: chi-square = ", formatC(spf$chisq, format = "f", digits = 5),
+        ", d.f. = 1, p = ", .fmt_p(spf$p, spf$chisq, 1, compat), "\n", sep = "")
+    cat("Average level-2 variance = ", formatC(spf$avg_var, format = "f", digits = 6), "\nAverage level-2 covariance = ",
+        formatC(if (compat) spf$avg_cov_hlm else spf$avg_cov, format = "f", digits = 6),
+        if (!compat) " (HLM prints twice this)" else "", "\n", sep = "")
+  }
   if (!is.null(x$exploratory)) print(x$exploratory)
   if (!fit$converged) cat("\nWARNING: the optimizer reported a convergence problem.\n")
   invisible(x)

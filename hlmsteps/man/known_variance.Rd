@@ -18,5 +18,7 @@ from a level-1 variable. The usual use is a meta-analysis with one record
 per study: the outcome is the study's effect size, the variable holds its
 squared standard error, and the level-2 equation models the true effects.
 Two-level linear models, REML or ML. Reproduces HLM 8.2's estimates,
-standard errors, chi-square test, reliability and deviance.
+standard errors, chi-square test and reliability. HLM's printed deviance
+leaves out the known variances' sum(log v) (and has its usual parity
+offset); `deviance(fit, compat = TRUE)` gives HLM's number.
 }
