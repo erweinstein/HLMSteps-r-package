@@ -1,0 +1,129 @@
+ 
+ 
+ 
+
+ 
+ Module:      HCM3 (8.20) 
+ Date:        Nov 13, 2026 
+ Time:        04:32:22 
+
+ 
+ 
+ Specifications for this HCM3 run 
+  Problem Title: c3
+
+ 
+ 
+  The data source for this run  = c3.mdm 
+  The command file for this run = c3m3.hlm 
+  Output file name              = C:\data\c3m3.html 
+  The maximum number of level-1 units = 936 
+  The maximum number of row units     = 336 
+  The maximum number of column units  = 72 
+  The maximum number of cluster units = 12 
+  The maximum number of iterations = 5000 
+  Method of estimation: full maximum likelihood 
+  Z-structure: cumulative across columns and clusters 
+  Data design: row by (column within clusters) 
+   
+  The outcome variable is        Y     
+ 
+ 
+ Summary of the model specified 
+ Level-1 Model 
+     Y    ijkl    =  π   0 jkl    +  π   1 jkl   *( YEAR    ijkl   ) +  π   2 jkl   *( TRT    ijkl   ) +  e    ijkl   
+ Level-2 Model 
+     π    0jkl    = θ   0l    +  b    00j    +  c    00kl    
+     π    1jkl    = θ   1l    +  b    10j    +  c    10kl    
+     π    2jkl    = θ   2l    
+ 
+ Level-3 Model 
+    θ   0l    =  δ    000    +  d    00l    
+    θ   1l    =  δ    100    +  d    10l    
+    θ   2l    =  δ    200    
+ Mixed Model 
+     Y    ijkl    =  δ    000    +  δ    100   * YEAR    ijkl    +  δ    200   * TRT    ijkl   +  b    00j    +  b    10j   * YEAR    ijkl    +  c    00kl    +  c    10kl    *YEAR    ijkl    +  d    00l    +  d    10l    *YEAR    ijkl    +  e    ijkl    
+ 
+For starting values, data from 936 level-1 records, 336 rows, 0 columns, 
+and 12 cluster records were used 
+ Final Results - iteration 5000 
+ WARNING: the iterations were stopped prior to convergence. 
+You may want to re-run the analysis with a higher number of iterations.  
+ 
+ σ  2   =     87.52938 
+ 
+τ  π                     	        YEAR    		
+     θ   0   , b    00   	    θ   1   , b    10   		
+       69.66473	     -10.67918		
+      -10.67918	       6.04578		
+  
+τ  π   (as correlations)      1.000	  -0.520	    -0.520	   1.000	   
+ 
+τ  β                    	       YEAR    		
+    θ   0   , c    00   	   θ   1   , c    10   		
+        6.73006	       5.47590		
+       5.47590	       4.51282		
+  
+τ  β   (as correlations)      1.000	   0.994	     0.994	   1.000	   
+ 
+τ  γ                     	        YEAR    		
+     θ   0   , d    00   	    θ   1   , d    10   		
+        4.09346	      -0.15943		
+       -0.15943	      14.42890		
+  
+τ  γ   (as correlations)      1.000	  -0.021	    -0.021	   1.000	   
+The value of the log-likelihood function at iteration 5000 = -3.671113E+03 
+  Final estimation of fixed effects: 
+  
+ 
+ Fixed Effect	
+  Coefficient	
+  Standard  error	
+   t -ratio	
+  Approx.  d.f. 	
+   p -value	
+	
+ 
+   For INTRCPT1    		
+     For INTERCEPT		
+      θ   0   , δ    000   	    604.914262	
+   1.373244	
+  440.500	
+ 11	
+ <0.001	
+	   For     YEAR    		
+     For INTERCEPT		
+      θ   1   , δ    100   	     20.983886	
+   0.893142	
+   23.494	
+ 11	
+ <0.001	
+	   For      TRT    		
+     For INTERCEPT		
+      θ   2   , δ    200   	      4.732791	
+   0.951755	
+    4.973	
+ 95	
+ <0.001	
+	  
+ 
+ 
+The row-level chi-squares are not computable 
+ 
+The column-level chi-squares are not computable 
+ Final estimation of cluster level variance components: 
+ 
+ 
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  θ   0   , d    00   	      2.02323	      4.09346	 11	     34.27354	 <0.001		  YEAR/θ   1   , d    10   	      3.79854	     14.42890	 11	     39.85800	 <0.001		  
+ Statistics for the current model 
+ Deviance                       = 7342.225444 
+ Number of estimated parameters = 13 
+  

@@ -1,0 +1,10 @@
+{"c3m2":[["level1:Y=INTRCPT1+YEAR+TRT+RANDOM","rowcol:INTRCPT1=theta+randomb+randomc","clus:theta=ICPTCLUS+randomd",
+ "rowcol:YEAR=theta+randomb","clus:theta=ICPTCLUS+randomd","rowcol:TRT=theta","clus:theta=ICPTCLUS"],
+ ["fixtau:3","fixdelta1:3","fixdelta2:3","deflection:cumulative"]],
+"c3m3":[["level1:Y=INTRCPT1+YEAR+TRT+RANDOM","rowcol:INTRCPT1=theta+randomb+randomc","clus:theta=ICPTCLUS+randomd",
+ "rowcol:YEAR=theta+randomb+randomc","clus:theta=ICPTCLUS+randomd","rowcol:TRT=theta","clus:theta=ICPTCLUS"],
+ ["fixtau:3","fixdelta1:3","fixdelta2:3","deflection:cumulative"]],
+"c3m4":[["level1:Y=INTRCPT1+YEAR+TRT+RANDOM","rowcol:INTRCPT1=theta+FEMALE(fixed)+EXPER(random)+randomb+randomc","clus:theta=ICPTCLUS+SECTOR(random)+randomd",
+ "clus:FEMALE=theta+SECTOR(fixed)","clus:EXPER=theta+randomd",
+ "rowcol:YEAR=theta+randomb+randomc","clus:theta=ICPTCLUS+SECTOR(fixed)+randomd","rowcol:TRT=theta","clus:theta=ICPTCLUS"],
+ ["fixtau:3","fixdelta1:3","fixdelta2:3","deflection:independent"]]}

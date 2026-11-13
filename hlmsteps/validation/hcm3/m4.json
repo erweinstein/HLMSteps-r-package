@@ -1,0 +1,8 @@
+{"c3m4":[["level1:Y=INTRCPT1+YEAR+TRT+RANDOM","rowcol:INTRCPT1=theta+FEMALE(fixed)+EXPER(random)+randomb+randomc","clus:theta=ICPTCLUS+SECTOR(random)+randomd",
+ "clus:FEMALE=ICPTCLUS+SECTOR(fixed)","clus:EXPER=ICPTCLUS+randomd",
+ "rowcol:YEAR=theta+randomb+randomc","clus:theta=ICPTCLUS+SECTOR(fixed)+randomd","rowcol:TRT=theta","clus:theta=ICPTCLUS"],
+ ["fixtau:3","fixdelta1:3","fixdelta2:3","deflection:independent"]],
+"c3m5":[["level1:Y=INTRCPT1+YEAR+TRT+RANDOM","rowcol:INTRCPT1=theta+FEMALE(random)+EXPER(fixed)+randomb+randomc","clus:theta=ICPTCLUS+SECTOR(fixed)+randomd",
+ "clus:FEMALE=ICPTCLUS+randomd","clus:EXPER=ICPTCLUS",
+ "rowcol:YEAR=theta+randomb","clus:theta=ICPTCLUS+randomd","rowcol:TRT=theta","clus:theta=ICPTCLUS+SECTOR(fixed)"],
+ ["fixtau:3","fixdelta1:3","fixdelta2:3","deflection:independent"]]}

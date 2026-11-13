@@ -1,0 +1,145 @@
+ 
+ 
+ 
+
+ 
+ Module:      HCM3 (8.20) 
+ Date:        Nov 13, 2026 
+ Time:        04:37:28 
+
+ 
+ 
+ Specifications for this HCM3 run 
+  Problem Title: c3
+
+ 
+ 
+  The data source for this run  = c3.mdm 
+  The command file for this run = c3f2.hlm 
+  Output file name              = C:\data\c3f2.html 
+  The maximum number of level-1 units = 936 
+  The maximum number of row units     = 336 
+  The maximum number of column units  = 72 
+  The maximum number of cluster units = 12 
+  The maximum number of iterations = 5000 
+  Method of estimation: full maximum likelihood 
+  Z-structure: independent 
+  Data design: row by (column within clusters) 
+   
+  The outcome variable is        Y     
+ 
+ 
+ Summary of the model specified 
+ Level-1 Model 
+     Y    ijkl    =  π   0 jkl    +  π   1 jkl   *( YEAR    ijkl   ) +  e    ijkl   
+ Level-2 Model 
+     π    0jkl    = θ   0l    +  b    00j    +  c    00kl    
+          + ( γ    01l    +  c    01kl   )* FEMALE    j    
+     π    1jkl    = θ   1l    +  b    10j    
+ 
+ Level-3 Model 
+    θ   0l    =  δ    000    +  d    00l    
+     γ    01l    =  δ    010    
+    θ   1l    =  δ    100    
+ Mixed Model 
+     Y    ijkl    =  δ    000    +  δ    010    * FEMALE   j    +  δ    100   * YEAR    ijkl   +  b    00j    +  b    10j   * YEAR    ijkl    +  c    00kl    +  c    01kl   *FEMALE   j    +  d    00l    +  e    ijkl    
+ 
+For starting values, data from 936 level-1 records, 336 rows, 71 columns, 
+and 12 cluster records were used 
+ Final Results - iteration 623 
+Iterations stopped due to small change in likelihood function
+ 
+ 
+ σ  2   =     72.29296 
+ 
+τ  π                     	        YEAR    		
+     θ   0   , b    00   	    θ   1   , b    10   		
+       69.37876	      -8.33239		
+       -8.33239	       7.11927		
+  
+τ  π   (as correlations)      1.000	  -0.375	    -0.375	   1.000	   
+ 
+τ  β                    	   INTRCPT1    		
+    θ   0   , c    00   	     FEMALE    , c    01   		
+       29.51128	      -4.81209		
+      -4.81209	       6.52210		
+  
+τ  β   (as correlations)      1.000	  -0.347	    -0.347	   1.000	   
+ 
+τ  γ         θ   0   , d    00   		
+       29.15736		
+  The value of the log-likelihood function at iteration 623 = -3.639953E+03 
+  Final estimation of fixed effects: 
+  
+ 
+ Fixed Effect	
+  Coefficient	
+  Standard  error	
+   t -ratio	
+  Approx.  d.f. 	
+   p -value	
+	
+ 
+   For INTRCPT1    		
+     For INTERCEPT		
+      θ   0   , δ    000   	    606.211524	
+   1.843490	
+  328.839	
+ 11	
+ <0.001	
+	     For FEMALE		
+      ICPTCLUS, δ    010   	      2.168036	
+   1.128576	
+    1.921	
+ 59	
+ 0.060	
+	   For     YEAR    		
+     For INTERCEPT		
+      θ   1   , δ    100   	     21.597011	
+   0.838464	
+   25.758	
+ 322	
+ <0.001	
+	  
+ 
+ Final estimation of row and level-1 variance components: 
+ 
+ 
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  θ   0   , b    00   	      8.32939	     69.37876	 335	   1096.86329	 <0.001		  YEAR/θ   1   , b    10   	      2.66820	      7.11927	 335	    325.01858	 >0.500		  level-1,  e 	      8.50253	     72.29296	  	  	  		
+  
+ Final estimation of column level variance components: 
+ 
+ 
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  θ   0   , c    00   	      5.43243	     29.51128	 59	    156.13657	 <0.001		  INTRCPT1/FEMALE	      2.55384	      6.52210	 59	     78.50206	 0.045		  
+ Final estimation of cluster level variance components: 
+ 
+ 
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  θ   0   , d    00   	      5.39976	     29.15736	 11	     58.55110	 <0.001		  
+ Statistics for the current model 
+ Deviance                       = 7279.905904 
+ Number of estimated parameters = 11 
+  

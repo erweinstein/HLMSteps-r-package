@@ -1,0 +1,151 @@
+ 
+ 
+ 
+
+ 
+ Module:      HCM3 (8.20) 
+ Date:        Nov 13, 2026 
+ Time:        04:37:52 
+
+ 
+ 
+ Specifications for this HCM3 run 
+  Problem Title: c3
+
+ 
+ 
+  The data source for this run  = c3.mdm 
+  The command file for this run = c3f6.hlm 
+  Output file name              = C:\data\c3f6.html 
+  The maximum number of level-1 units = 936 
+  The maximum number of row units     = 336 
+  The maximum number of column units  = 72 
+  The maximum number of cluster units = 12 
+  The maximum number of iterations = 5000 
+  Method of estimation: full maximum likelihood 
+  Z-structure: independent 
+  Data design: row by (column within clusters) 
+   
+  The outcome variable is        Y     
+ 
+ 
+ Summary of the model specified 
+ Level-1 Model 
+     Y    ijkl    =  π   0 jkl    +  π   1 jkl   *( YEAR    ijkl   ) +  e    ijkl   
+ Level-2 Model 
+     π    0jkl    = θ   0l    +  b    00j    +  c    00kl    
+          + ( γ    01l   )* FEMALE    j    
+          + ( β    01l   )* EXPER    kl    
+     π    1jkl    = θ   1l    +  b    10j    +  c    10kl    
+ 
+ Level-3 Model 
+    θ   0l    =  δ    000    + ( δ    001   )* SECTOR    l    +  d    00l    
+     γ    01l    =  δ    010    
+     β    01l    =  δ    020    + ( δ    021   )* SECTOR    l    
+    θ   1l    =  δ    100    + ( δ    101   )* SECTOR    l    
+ Mixed Model 
+     Y    ijkl    =  δ    000    +  δ    001    * SECTOR   kl    +  δ    010    * FEMALE   j    +  δ    020    * EXPER   j    
+    +  δ    021    * EXPER   j    * SECTOR   kl    +  δ    100   * YEAR    ijkl    +  δ    101   * YEAR    ijkl    * SECTOR   kl    
+    +  b    00j    +  b    10j   * YEAR    ijkl     
+    +  c    00kl    +  c    10kl    *YEAR    ijkl    +  d    00l    +  e    ijkl    
+ 
+For starting values, data from 936 level-1 records, 336 rows, 0 columns, 
+and 12 cluster records were used 
+ Final Results - iteration 5000 
+ WARNING: the iterations were stopped prior to convergence. 
+You may want to re-run the analysis with a higher number of iterations.  
+ 
+ σ  2   =     73.62554 
+ 
+τ  π                     	        YEAR    		
+     θ   0   , b    00   	    θ   1   , b    10   		
+       69.48642	      -7.69246		
+       -7.69246	       7.39296		
+  
+τ  π   (as correlations)      1.000	  -0.339	    -0.339	   1.000	   
+ 
+τ  β                    	       YEAR    		
+    θ   0   , c    00   	   θ   1   , c    10   		
+       17.61781	      -4.90414		
+      -4.90414	       1.79530		
+  
+τ  β   (as correlations)      1.000	  -0.872	    -0.872	   1.000	   
+ 
+τ  γ         θ   0   , d    00   		
+       19.05997		
+  The value of the log-likelihood function at iteration 5000 = -3.629831E+03 
+  Final estimation of fixed effects: 
+  
+ 
+ Fixed Effect	
+  Coefficient	
+  Standard  error	
+   t -ratio	
+  Approx.  d.f. 	
+   p -value	
+	
+ 
+   For INTRCPT1    		
+     For INTERCEPT		
+      θ   0   , δ    000   	    599.992397	
+   2.293786	
+  261.573	
+ 10	
+ <0.001	
+	      SECTOR, δ    001   	      7.967783	
+   3.465900	
+    2.299	
+ 10	
+ 0.044	
+	     For FEMALE		
+      ICPTCLUS, δ    010   	      2.077142	
+   1.085640	
+    1.913	
+ 105	
+ 0.055	
+	     For EXPER		
+      ICPTCLUS, δ    020   	      0.458149	
+   0.141863	
+    3.230	
+ 105	
+ 0.002	
+	      SECTOR, δ    021   	     -0.274502	
+   0.215589	
+   -1.273	
+ 933	
+ 0.203#	
+	   For     YEAR    		
+     For INTERCEPT		
+      θ   1   , δ    100   	     20.093915	
+   0.963462	
+   20.856	
+ 105	
+ <0.001	
+	      SECTOR, δ    101   	      3.726604	
+   1.483877	
+    2.511	
+ 933	
+ 0.012#	
+	  
+ The p-vals above marked with a "#" should be regarded as a rough approximation. 
+ 
+ 
+The row-level chi-squares are not computable 
+ 
+The column-level chi-squares are not computable 
+ Final estimation of cluster level variance components: 
+ 
+ 
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  θ   0   , d    00   	      4.36577	     19.05997	 10	     52.34437	 <0.001		  
+ Statistics for the current model 
+ Deviance                       = 7259.662503 
+ Number of estimated parameters = 15 
+  

@@ -4,7 +4,15 @@
 \alias{hlm_data_crossed}
 \title{Cross-classified data (HLM's HCM2 MDM file)}
 \usage{
-hlm_data_crossed(level1, rows = NULL, cols = NULL, row_id, col_id)
+hlm_data_crossed(
+  level1,
+  rows = NULL,
+  cols = NULL,
+  row_id,
+  col_id,
+  clusters = NULL,
+  cluster_id = NULL
+)
 }
 \arguments{
 \item{level1}{data frame with one row per level-1 unit, including both IDs.}
@@ -14,6 +22,12 @@ hlm_data_crossed(level1, rows = NULL, cols = NULL, row_id, col_id)
 \item{cols}{data frame with one row per column unit (optional).}
 
 \item{row_id, col_id}{names of the row and column ID variables.}
+
+\item{clusters}{data frame with one row per cluster (optional), for HLM's HCM3:
+columns nested in clusters, rows crossed with both.}
+
+\item{cluster_id}{name of the cluster ID variable (in the column file, or in the
+level-1 file). Giving it makes a three-level cross-classified (HCM3) data set.}
 }
 \description{
 Cross-classified data (HLM's HCM2 MDM file)
