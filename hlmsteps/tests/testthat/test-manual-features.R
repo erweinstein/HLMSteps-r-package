@@ -1,0 +1,69 @@
+# Features described in the HLM 8 manual, checked against HLM 8.2 runs (Nov 12, 2026).
+x <- function(f) system.file("extdata", f, package = "hlmsteps")
+near <- function(a, b, tol) testthat::expect_lt(max(abs(unname(a) - unname(b))), tol)
+
+test_that("a random effect with no fixed effect matches HLM2 (REML and ML)", {
+  hsb <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+  s <- hlm_model(hsb, "mathach") |> level1("ses", "group") |> level2("intercept", "sector") |>
+    level2("ses", random = TRUE, intercept = FALSE)
+  expect_output(print(s), "1j = u1j", fixed = TRUE)
+  f <- run_model(s)
+  near(coef(f), c(10.199594, 3.358081), 2e-4)
+  near(sqrt(diag(vcov(f))), c(0.285159, 0.427267), 2e-6)
+  near(sqrt(diag(vcov(f, robust = TRUE))), c(0.275769, 0.427317), 2e-6)
+  expect_equal(unname(f$df), c(158, 158))
+  near(deviance(f, compat = TRUE), 46832.467238, 1e-4)
+  near(f$tau2[c(1, 2, 4)], c(7.72406, 3.23115, 5.49572), 2e-4)
+  expect_equal(unname(f$unit_ols$chisq_df), c(158, 160))
+  near(f$unit_ols$chisq, c(1553.24673, 623.26972), 0.05)
+  fm <- run_model(estimation(s, "ML"))
+  near(coef(fm), c(10.198442, 3.358518), 3e-4)
+  near(deviance(fm, compat = TRUE), 46831.330273, 1e-4)
+})
+
+test_that("a model without a level-1 intercept matches HLM2", {
+  h1 <- read.csv(x("hsb1.csv")); h1$male <- 1 - h1$female
+  hsb <- hlm_data(h1, read.csv(x("hsb2.csv")), id2 = "id")
+  s <- hlm_model(hsb, "mathach") |> level1(c("female", "ses", "male"), intercept = FALSE) |> level1("ses", "group") |>
+    level2("female", "sector", "grand", random = TRUE) |> level2("ses", "sector", "grand", random = TRUE) |>
+    level2("male", "meanses", random = TRUE, intercept = FALSE)
+  expect_error(level2(s, "intercept", random = TRUE), "left out")
+  expect_output(print(s), "3j = .*31\\*MEANSES_j \\+ u3j")
+  f <- run_model(s)
+  expect_equal(names(coef(f)), c("10", "11", "20", "21", "31"))
+  near(coef(f), c(7.020253, 1.205563, 1.277114, -1.601751, -6.843492), 5e-4)
+  near(sqrt(diag(vcov(f, robust = TRUE))), c(0.157460, 0.382519, 0.110135, 0.222338, 0.959473), 2e-5)
+  expect_equal(unname(f$df), c(158, 158, 158, 158, 159))
+  near(deviance(f, compat = TRUE), 47022.138731, 1e-4)
+  expect_equal(unname(f$unit_ols$chisq_df), c(121, 121, 122))
+  expect_output(print(f), "For MALE slope, \\S*3\\s")
+})
+
+test_that("HLM centers a level-2 variable in every equation when compat = TRUE", {
+  hsb <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+  s <- hlm_model(hsb, "mathach") |> level1("ses", "group") |> level2("intercept", "sector", "grand") |> level2("ses", "sector", random = TRUE)
+  expect_message(f <- run_model(s), "centered in some level-2 equations")
+  fc <- run_model(estimation(s, compat = TRUE))
+  near(coef(fc), c(12.622102, 2.807465, 2.215921, -1.340634), 1e-3)   # HLM, default convergence
+  near(coef(f)[3], 2.802449, 1e-3)
+})
+
+test_that("three-level models without a level-2 or level-3 intercept match HLM3", {
+  eg <- hlm_data(read.csv(x("eg1.csv.gz")), read.csv(x("eg2.csv.gz")), read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
+  a <- hlm_model(eg, "math") |> level1("year") |> level2("intercept", random = TRUE) |> level2("year", random = TRUE) |>
+    level3("intercept", "intercept", "lowinc", "grand", random = TRUE) |>
+    level3("year", "intercept", "lowinc", "grand", random = TRUE, intercept = FALSE)
+  fa <- run_model(a)
+  near(coef(fa), c(-1.118234, -0.010940, -0.001175), 5e-4)
+  expect_equal(unname(fa$df), c(58, 58, 59))
+  near(deviance(fa), 16518.872304, 1e-3)
+  near(fa$unit_ols$chisq3, c(509.62286, 17184.98123), 1)
+  b <- hlm_model(eg, "math") |> level1("year") |> level2("intercept", random = TRUE) |> level2("year", random = TRUE, intercept = FALSE) |>
+    level3("intercept", "intercept", "lowinc", "grand", random = TRUE)
+  fb <- run_model(b)
+  near(coef(fb), c(-1.167310, -0.010461), 5e-5)
+  near(deviance(fb), 20157.661846, 1e-3)
+  expect_equal(unname(fb$unit_ols$chisq_df2), c(1661, 1721))
+  near(fb$unit_ols$chisq2, c(16998.27262, 24216.40654), 1)
+  near(fb$unit_ols$chisq3, 255.15359, 0.01)
+})

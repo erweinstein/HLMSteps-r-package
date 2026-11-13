@@ -10,8 +10,25 @@
 
 .centers <- c("none", "group", "grand")
 
+# Level-1 coefficients in the model (the intercept can be left out) and their
+# numbers as HLM prints them: the intercept is 0 and the k-th level-1 predictor
+# is k, whether or not the intercept is in the model.
+.P <- function(spec) c(if (!is.null(spec$l2[["INTRCPT"]])) "INTRCPT", toupper(spec$l1$var))
+.slash <- function(a, b) if (length(b)) paste0(a, "/", b) else character(0)
+.pnum <- function(spec, key) match(key, c("INTRCPT", toupper(spec$l1$var))) - 1
+# Does an equation have its intercept (gamma_p0, or beta_p0k / gamma_pq0)?
+.has_int <- function(eq) !isFALSE(eq$int)
+# The terms of an equation, intercept first, with their numbers (0 = intercept)
+.eq_terms <- function(eq) {
+  t <- c(if (.has_int(eq)) "INTRCPT", toupper(eq$preds))
+  stats::setNames(c(if (.has_int(eq)) 0, seq_along(eq$preds)), t)
+}
+
 .coef_key <- function(spec, coef) {
-  if (is.null(coef) || tolower(coef) %in% c("intercept", "intrcpt", "intrcpt1", "(intercept)")) return("INTRCPT")
+  if (is.null(coef) || tolower(coef) %in% c("intercept", "intrcpt", "intrcpt1", "(intercept)")) {
+    if (is.null(spec$l2[["INTRCPT"]])) stop("the level-1 intercept has been left out of this model (level1(intercept = FALSE))")
+    return("INTRCPT")
+  }
   v <- toupper(coef)
   if (!v %in% toupper(spec$l1$var)) stop("'", coef, "' is not a level-1 predictor yet; add it with level1() first")
   v
@@ -44,10 +61,22 @@ hlm_model <- function(data, outcome) {
 #' @param vars level-1 variable name(s).
 #' @param center "none" (uncentered), "group" (centered on the level-2 unit's mean)
 #'   or "grand" (centered on the mean of all level-1 units).
+#' @param intercept FALSE to leave the level-1 intercept out of the model (as when
+#'   the level-1 predictors are indicators for every group, or a growth model
+#'   that starts at zero); TRUE to put it back. NULL (the default) keeps the
+#'   current choice. HLM keeps the numbering: without an intercept the first
+#'   predictor's coefficient is still beta_1.
 #' @export
-level1 <- function(spec, vars, center = "none") {
+level1 <- function(spec, vars = character(0), center = "none", intercept = NULL) {
   stopifnot(inherits(spec, "hlm_spec"))
   center <- match.arg(center, .centers)
+  if (isFALSE(intercept)) {
+    spec$l2[["INTRCPT"]] <- NULL
+    if (spec$levels == 3) for (nm in names(spec$l3)) if (startsWith(nm, "INTRCPT/")) spec$l3[[nm]] <- NULL
+  } else if (isTRUE(intercept) && is.null(spec$l2[["INTRCPT"]])) {
+    spec$l2 <- c(list(INTRCPT = list(preds = character(0), center = character(0), random = TRUE)), spec$l2)
+    if (spec$levels == 3) spec$l3 <- c(stats::setNames(list(list(preds = character(0), center = character(0), random = TRUE)), "INTRCPT/INTRCPT"), spec$l3)
+  }
   for (v in vars) {
     if (!v %in% spec$data$l1vars) stop("'", v, "' is not a level-1 variable")
     if (v == spec$outcome) stop("the outcome can't also be a predictor")
@@ -75,8 +104,12 @@ level1 <- function(spec, vars, center = "none") {
 #'   (adds a random effect u), FALSE if not. NULL keeps the current choice.
 #' @param category for multinomial outcomes: the category (0 to M - 2) this
 #'   equation is for. Without it, the equation applies to every category.
+#' @param intercept FALSE to leave out the equation's intercept (the fixed
+#'   effect gamma_p0), e.g. for a coefficient with a random effect but no fixed
+#'   effect (HLM: delete INTRCPT2 from the equation). NULL keeps the current choice.
 #' @export
-level2 <- function(spec, coef = "intercept", predictors = character(0), center = "none", random = NULL, category = NULL) {
+level2 <- function(spec, coef = "intercept", predictors = character(0), center = "none", random = NULL, category = NULL,
+                   intercept = NULL) {
   stopifnot(inherits(spec, "hlm_spec"))
   key <- .coef_key(spec, coef)
   if (!is.null(category)) {
@@ -86,7 +119,7 @@ level2 <- function(spec, coef = "intercept", predictors = character(0), center =
     base <- spec; base$settings$family <- "normal"; base$l2cat <- NULL
     eqs <- .cat_spec(spec, category)$l2
     base$l2 <- eqs
-    base <- level2(base, coef, predictors, center, random)
+    base <- level2(base, coef, predictors, center, random, intercept = intercept)
     spec$l2cat[[as.character(category)]][[key]] <- base$l2[[key]]
     return(spec)
   }
@@ -96,11 +129,12 @@ level2 <- function(spec, coef = "intercept", predictors = character(0), center =
   eq <- spec$l2[[key]]
   eq$preds <- predictors; eq$center <- stats::setNames(center, predictors)
   if (!is.null(random)) eq$random <- isTRUE(random)
+  if (!is.null(intercept)) eq$int <- isTRUE(intercept)
   spec$l2[[key]] <- eq
   # without category =, a multinomial equation applies to every category
   for (m in names(spec$l2cat)) spec$l2cat[[m]][[key]] <- NULL
   if (spec$levels == 3) {
-    keep <- c(paste0(key, "/INTRCPT"), paste0(key, "/", toupper(predictors)))
+    keep <- .slash(key, names(.eq_terms(eq)))
     old <- spec$l3
     for (nm in names(old)) if (startsWith(nm, paste0(key, "/")) && !nm %in% keep) spec$l3[[nm]] <- NULL
     for (nm in keep) if (is.null(spec$l3[[nm]]))
@@ -114,14 +148,16 @@ level2 <- function(spec, coef = "intercept", predictors = character(0), center =
 #' @param coef level-1 coefficient ("intercept" or a level-1 predictor).
 #' @param l2coef which coefficient in that level-2 equation: "intercept" or a
 #'   level-2 predictor in it.
+#' @param intercept FALSE to leave out the equation's intercept (gamma_pq0).
+#'   NULL keeps the current choice.
 #' @inheritParams level2
 #' @export
 level3 <- function(spec, coef = "intercept", l2coef = "intercept", predictors = character(0),
-                   center = "none", random = NULL) {
+                   center = "none", random = NULL, intercept = NULL) {
   stopifnot(inherits(spec, "hlm_spec"), spec$levels == 3)
   key <- .coef_key(spec, coef)
   k2 <- if (tolower(l2coef) %in% c("intercept", "intrcpt", "intrcpt2")) "INTRCPT" else toupper(l2coef)
-  if (k2 != "INTRCPT" && !k2 %in% toupper(spec$l2[[key]]$preds))
+  if (!k2 %in% names(.eq_terms(spec$l2[[key]])))
     stop("'", l2coef, "' is not in the level-2 equation for ", coef)
   for (v in predictors) if (!v %in% spec$data$l3vars) stop("'", v, "' is not a level-3 variable")
   center <- rep_len(vapply(center, match.arg, "", c("none", "grand")), length(predictors))
@@ -129,6 +165,7 @@ level3 <- function(spec, coef = "intercept", l2coef = "intercept", predictors = 
   eq <- spec$l3[[nm]]
   eq$preds <- predictors; eq$center <- stats::setNames(center, predictors)
   if (!is.null(random)) eq$random <- isTRUE(random)
+  if (!is.null(intercept)) eq$int <- isTRUE(intercept)
   spec$l3[[nm]] <- eq
   spec
 }
@@ -182,28 +219,29 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
 # Describe the coefficients: returns a list with labels used everywhere.
 .structure <- function(spec) {
   three <- spec$levels == 3
-  P <- c("INTRCPT", toupper(spec$l1$var))
   rows <- list()
-  for (p in seq_along(P) - 1) {
-    key <- P[p + 1]; eq2 <- spec$l2[[key]]
+  for (key in .P(spec)) {
+    p <- .pnum(spec, key); eq2 <- spec$l2[[key]]
     if (!three) {
-      for (s in c(0, seq_along(eq2$preds))) {
+      for (s in .eq_terms(eq2)) {
         rows[[length(rows) + 1]] <- data.frame(p = p, q = s, s = NA, l1 = key,
           l2 = if (s == 0) "INTRCPT" else toupper(eq2$preds[s]), l3 = NA_character_,
           label = paste0(p, s), stringsAsFactors = FALSE)
       }
     } else {
-      l2terms <- c("INTRCPT", toupper(eq2$preds))
-      for (q in seq_along(l2terms) - 1) {
-        eq3 <- spec$l3[[paste0(key, "/", l2terms[q + 1])]]
-        for (s in c(0, seq_along(eq3$preds))) {
-          rows[[length(rows) + 1]] <- data.frame(p = p, q = q, s = s, l1 = key, l2 = l2terms[q + 1],
+      t2 <- .eq_terms(eq2)
+      for (k2 in seq_along(t2)) {
+        q <- t2[[k2]]; eq3 <- spec$l3[[paste0(key, "/", names(t2)[k2])]]
+        for (s in .eq_terms(eq3)) {
+          rows[[length(rows) + 1]] <- data.frame(p = p, q = q, s = s, l1 = key, l2 = names(t2)[k2],
             l3 = if (s == 0) "INTRCPT" else toupper(eq3$preds[s]),
             label = paste0(p, q, s), stringsAsFactors = FALSE)
         }
       }
     }
   }
+  if (!length(rows)) return(data.frame(p = integer(0), q = integer(0), s = integer(0), l1 = character(0), l2 = character(0),
+                                       l3 = character(0), label = character(0), stringsAsFactors = FALSE))
   do.call(rbind, rows)
 }
 
@@ -215,7 +253,7 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
   Y <- paste0(toupper(spec$outcome), "_", sub1)
   coefsym <- if (three) G$p else G$b
   unit2 <- if (three) "jk" else "j"
-  terms <- paste0(coefsym, "0", unit2)
+  terms <- if ("INTRCPT" %in% .P(spec)) paste0(coefsym, "0", unit2) else character(0)
   for (i in seq_len(nrow(lv1))) terms <- c(terms, paste0(coefsym, i, unit2, "*", .cname(lv1$var[i], lv1$center[i], 1, paste0("_", sub1))))
   bern <- isTRUE(spec$settings$family %in% c("bernoulli", "binomial", "poisson", "multinomial", "ordinal"))
   if (isTRUE(spec$settings$family %in% c("multinomial", "ordinal"))) {
@@ -249,47 +287,47 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
              paste0("    eta_", sub1, " = ", paste(terms, collapse = " + ")))
   } else out <- c(out, "Level-1 model", paste0("    ", Y, " = ", paste(terms, collapse = " + "), " + ", if (three) "e" else "r", "_", sub1))
   out <- c(out, "Level-2 model")
-  P <- c("INTRCPT", toupper(lv1$var))
   comb_fixed <- character(0); comb_rand <- character(0)
   x1 <- c("", paste0("*", toupper(lv1$var), "_", sub1))
-  for (p in seq_along(P) - 1) {
-    eq <- spec$l2[[P[p + 1]]]
+  orz <- function(rhs) if (length(rhs)) paste(rhs, collapse = " + ") else "0"
+  for (key in .P(spec)) {
+    p <- .pnum(spec, key); eq <- spec$l2[[key]]
     if (!three) {
-      rhs <- paste0(G$g, p, "0")
+      rhs <- if (.has_int(eq)) paste0(G$g, p, "0") else character(0)
       for (s in seq_along(eq$preds)) rhs <- c(rhs, paste0(G$g, p, s, "*", .cname(eq$preds[s], eq$center[s], 2, "_j")))
       if (eq$random) rhs <- c(rhs, paste0("u", p, "j"))
-      out <- c(out, paste0("    ", coefsym, p, "j = ", paste(rhs, collapse = " + ")))
-      comb_fixed <- c(comb_fixed, paste0(G$g, p, "0", x1[p + 1]))
+      out <- c(out, paste0("    ", coefsym, p, "j = ", orz(rhs)))
+      if (.has_int(eq)) comb_fixed <- c(comb_fixed, paste0(G$g, p, "0", x1[p + 1]))
       for (s in seq_along(eq$preds)) comb_fixed <- c(comb_fixed, paste0(G$g, p, s, "*", toupper(eq$preds[s]), "_j", x1[p + 1]))
       if (eq$random) comb_rand <- c(comb_rand, paste0("u", p, "j", x1[p + 1]))
     } else {
-      rhs <- paste0(G$b, p, "0k")
+      rhs <- if (.has_int(eq)) paste0(G$b, p, "0k") else character(0)
       for (q in seq_along(eq$preds)) rhs <- c(rhs, paste0(G$b, p, q, "k*", .cname(eq$preds[q], eq$center[q], 2, "_jk")))
       if (eq$random) rhs <- c(rhs, paste0("r", p, "jk"))
-      out <- c(out, paste0("    ", G$p, p, "jk = ", paste(rhs, collapse = " + ")))
+      out <- c(out, paste0("    ", G$p, p, "jk = ", orz(rhs)))
       if (eq$random) comb_rand <- c(comb_rand, paste0("r", p, "jk", x1[p + 1]))
     }
   }
   if (three) {
     out <- c(out, "Level-3 model")
-    for (p in seq_along(P) - 1) {
-      eq2 <- spec$l2[[P[p + 1]]]; l2t <- c("INTRCPT", toupper(eq2$preds))
+    for (key in .P(spec)) {
+      p <- .pnum(spec, key); eq2 <- spec$l2[[key]]; t2 <- .eq_terms(eq2)
       x2 <- c("", paste0("*", toupper(eq2$preds), "_jk"))
-      for (q in seq_along(l2t) - 1) {
-        eq3 <- spec$l3[[paste0(P[p + 1], "/", l2t[q + 1])]]
-        rhs <- paste0(G$g, p, q, "0")
+      for (k2 in seq_along(t2)) {
+        q <- t2[[k2]]
+        eq3 <- spec$l3[[paste0(key, "/", names(t2)[k2])]]
+        rhs <- if (.has_int(eq3)) paste0(G$g, p, q, "0") else character(0)
         for (s in seq_along(eq3$preds)) rhs <- c(rhs, paste0(G$g, p, q, s, "*", .cname(eq3$preds[s], eq3$center[s], 3, "_k")))
         if (eq3$random) rhs <- c(rhs, paste0("u", p, q, "k"))
-        out <- c(out, paste0("    ", G$b, p, q, "k = ", paste(rhs, collapse = " + ")))
-        comb_fixed <- c(comb_fixed, paste0(G$g, p, q, "0", x2[q + 1], x1[p + 1]))
+        out <- c(out, paste0("    ", G$b, p, q, "k = ", orz(rhs)))
+        if (.has_int(eq3)) comb_fixed <- c(comb_fixed, paste0(G$g, p, q, "0", x2[q + 1], x1[p + 1]))
         for (s in seq_along(eq3$preds)) comb_fixed <- c(comb_fixed, paste0(G$g, p, q, s, "*", toupper(eq3$preds[s]), "_k", x2[q + 1], x1[p + 1]))
         if (eq3$random) comb_rand <- c(comb_rand, paste0("u", p, q, "k", x2[q + 1], x1[p + 1]))
       }
     }
   }
-  comb <- paste0("    ", if (bern) paste0("eta_", sub1) else Y, " = ", paste(comb_fixed, collapse = " + "))
-  comb <- paste0(comb, if (length(comb_rand)) paste0(" + ", paste(comb_rand, collapse = " + ")) else "",
-                 if (bern) "" else paste0(" + ", if (three) "e" else "r", "_", sub1))
+  comb <- paste0("    ", if (bern) paste0("eta_", sub1) else Y, " = ",
+                 paste(c(comb_fixed, comb_rand, if (!bern) paste0(if (three) "e" else "r", "_", sub1)), collapse = " + "))
   out <- c(out, "Combined model", .wrap(comb))
   if (identical(spec$settings$family, "multinomial")) {
     k <- which(out == "Level-2 model"):length(out)
@@ -312,7 +350,7 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
   notes <- character(0)
   for (i in seq_len(nrow(lv1))) if (lv1$center[i] != "none")
     notes <- c(notes, paste0(toupper(lv1$var[i]), " has been centered around the ", if (lv1$center[i] == "group") "group mean." else "grand mean."))
-  for (p in P) { eq <- spec$l2[[p]]; for (v in eq$preds) if (eq$center[[v]] != "none")
+  for (p in .P(spec)) { eq <- spec$l2[[p]]; for (v in eq$preds) if (eq$center[[v]] != "none")
     notes <- c(notes, paste0(toupper(v), " has been centered around the ", if (eq$center[[v]] == "group") "group mean." else "grand mean.")) }
   if (three) for (nm in names(spec$l3)) { eq <- spec$l3[[nm]]; for (v in eq$preds) if (eq$center[[v]] != "none")
     notes <- c(notes, paste0(toupper(v), " has been centered around the grand mean.")) }

@@ -42,6 +42,17 @@
     x1[[toupper(v)]] <- .center_vec(d[[v]], spec$l1$center[i], g2)
   }
   # centered level-2 predictors (as values per level-1 row)
+  # HLM centers a level-2 variable in every equation if it is centered in any
+  # (checked on HLM2 8.2, Nov 12). hlmsteps follows the specification, and
+  # follows HLM when compat = TRUE.
+  cv <- unlist(lapply(spec$l2, function(eq) unname(eq$center))); vn <- unlist(lapply(spec$l2, function(eq) names(eq$center)))
+  mixed <- unique(vn[vn %in% vn[cv != "none"] & cv == "none"])
+  if (length(mixed) && !three) {
+    if (isTRUE(spec$settings$compat)) {
+      for (k in names(spec$l2)) for (v in intersect(mixed, spec$l2[[k]]$preds)) spec$l2[[k]]$center[[v]] <- "grand"
+    } else message("Note: ", paste(mixed, collapse = ", "), " is centered in some level-2 equations but not others. ",
+                   "HLM would center it in all of them; use estimation(compat = TRUE) to do the same.")
+  }
   c2 <- function(v, center) {
     val <- u2[[v]]
     m <- switch(center, none = 0, grand = mean(val),
@@ -54,7 +65,7 @@
   }
   X <- matrix(0, nrow(d), nrow(st)); colnames(X) <- st$label
   Z2 <- NULL; Z3 <- NULL; z2lab <- character(0); z3lab <- character(0)
-  P <- c("INTRCPT", toupper(spec$l1$var))
+  P <- .P(spec)
   for (k in seq_len(nrow(st))) {
     key <- st$l1[k]; eq2 <- spec$l2[[key]]
     col <- x1[[key]]
@@ -73,7 +84,7 @@
     eq <- spec$l2[[p]]
     W <- matrix(1, sum(first2), 1 + length(eq$preds))
     for (s in seq_along(eq$preds)) W[, s + 1] <- c2(eq$preds[s], eq$center[[eq$preds[s]]])[first2]
-    W
+    W[, c(.has_int(eq), rep(TRUE, length(eq$preds))), drop = FALSE]
   })
   if (three) for (nm in names(spec$l3)) if (spec$l3[[nm]]$random) {
     parts <- strsplit(nm, "/")[[1]]; eq2 <- spec$l2[[parts[1]]]
@@ -301,7 +312,7 @@ run_model <- function(spec, tol = 1e-12) {
     F <- sum(nonrand)
     for (k in seq_len(nrow(st))) {
       eq <- spec$l2[[st$l1[k]]]
-      df[k] <- if (eq$random) J - length(eq$preds) - 1 else N - J * R - F
+      df[k] <- if (eq$random) J - length(eq$preds) - .has_int(eq) else N - J * R - F
     }
   } else {
     K <- fit$K
@@ -313,7 +324,7 @@ run_model <- function(spec, tol = 1e-12) {
     F3 <- sum(nonr3 & !nonr2); F2 <- sum(nonr2)
     for (k in seq_len(nrow(st))) {
       eq3 <- spec$l3[[key3[k]]]
-      df[k] <- if (eq3$random) K - length(eq3$preds) - 1
+      df[k] <- if (eq3$random) K - length(eq3$preds) - .has_int(eq3)
                else if (!nonr2[k]) J - K * R3 - F3
                else N - J * R2 - K * R3 - F2
     }
