@@ -187,6 +187,20 @@ print.summary_hlm_fit <- function(x, ...) {
   pt(T2, if (three) paste(G$t, G$p) else G$t)
   if (!is.null(se)) { S <- se$tau2; dimnames(S) <- dimnames(T2); cat("\nStandard errors of ", if (three) paste(G$t, G$p) else G$t, "\n", sep = "")
     for (i in seq_len(nrow(S))) cat(sprintf("  %-22s", rownames(S)[i]), paste(formatC(S[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "") }
+  ci <- if (!three) tryCatch(.tau_ci(fit, isTRUE(spec$settings$compat)), error = function(e) NULL) else NULL
+  if (!is.null(ci)) {
+    cat("\nApproximate confidence intervals of tau variances\n")
+    v <- ci$variance
+    for (i in seq_len(nrow(v))) {
+      nm <- if (v$effect[i] == "INTRCPT") "INTRCPT1" else v$effect[i]
+      if (v$ns[i]) cat(" ", nm, ": NS\n", sep = "") else if (!is.na(v$lower[i])) cat(sprintf(" %s: (%.3f,%.3f)\n", nm, v$lower[i], v$upper[i]))
+    }
+    if (nrow(v) > 1) {
+      cat("\nConfidence intervals of ", G$t, " correlations\n", sep = "")
+      for (i in seq_len(nrow(v))) cat(sprintf("  %-22s", nm2(v$effect[i])),
+        paste(sprintf("(%6.3f,%6.3f)", ci$cor_lower[i, ], ci$cor_upper[i, ]), collapse = " "), "\n", sep = "")
+    }
+  }
   lab3 <- function(v) vapply(strsplit(v, "/"), function(z) paste0(if (z[1] == "INTRCPT") "INTRCPT1" else z[1], "/", if (z[2] == "INTRCPT") "INTRCPT2" else z[2]), "")
   if (three) { T3 <- fit$tau3; rownames(T3) <- colnames(T3) <- lab3(rownames(T3)); pt(T3, paste(G$t, G$b))
     if (!is.null(se) && length(se$tau3)) { S <- se$tau3; dimnames(S) <- dimnames(T3); cat("\nStandard errors of ", G$t, " ", G$b, "\n", sep = "")

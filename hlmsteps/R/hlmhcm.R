@@ -146,7 +146,7 @@ level2_within <- function(spec, coef = "intercept", predictors = character(0), c
   dimnames(T2) <- list(names(b$ze), names(b$ze)); dimnames(Om) <- list(names(b$zb), names(b$zb)); dimnames(De) <- list(names(b$zc), names(b$zc))
   structure(list(spec = spec, gamma = g, vcov = V, sigma2 = f$s2, tau = T2, omega = Om, delta = De, deviance = f$dev,
                  df = stats::setNames(.hh_df(b), lab), n = b$n, n2 = b$J2, rows = b$R, cols = b$C, method = "ML",
-                 npar = length(g) + 1 + f$npar_tau),
+                 npar = length(g) + 1 + f$npar_tau, build = b, fin = f),
             class = c("hlm_hlmhcm_fit", "hlm_crossed_fit"))
 }
 

@@ -39,7 +39,10 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
     if (any(y > m, na.rm = TRUE) || any(y < 0, na.rm = TRUE)) stop("the outcome must be between 0 and the number of trials")
   }
   if (family != "normal") {
-    if (spec$levels != 2 && !family %in% c("bernoulli", "binomial", "poisson")) stop("not implemented for three-level models")
+    if (inherits(spec, "hlm_spec_crossed")) {
+      if (!family %in% c("bernoulli", "binomial", "poisson")) stop("cross-classified models: Bernoulli, binomial and Poisson outcomes only")
+      if (!identical(spec$data$levels, "crossed")) stop("non-normal outcomes are implemented for two-way cross-classified (HCM2) models only")
+    } else if (spec$levels != 2 && !family %in% c("bernoulli", "binomial", "poisson")) stop("not implemented for three-level models")
     spec$settings$method <- "PQL"; spec$settings$agq_points <- NULL
   } else spec$settings$method <- "REML"
   spec$settings$family <- family; spec$settings$exposure <- exposure; spec$settings$trials <- trials

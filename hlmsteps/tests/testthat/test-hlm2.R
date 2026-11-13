@@ -240,7 +240,7 @@ test_that("cross-classified model matches HLM's HCM2 (full ML), including d.f.",
   near(f$deviance, 5964.731655, 1e-3)
   near(f$gamma, c(1.106798, -0.332961, 0.376425, 0.577947, 0.046412), 2e-6)
   near(sqrt(diag(f$vcov)), c(0.173490, 0.081078, 0.138022, 0.048391, 0.023139), 2e-6)
-  expect_equal(unname(f$df), c(12, 1908, 12, 12, 1908))
+  expect_equal(unname(f$df), c(1910, 58, 12, 1910, 58))  # HCM2 batch/Windows mode (interactive mode printed 12, 1908, 12, 12, 1908)
   # HCM2's variance-component chi-squares (V5), d.f. = numbers of rows and columns
   near(f$chisq$row, 828.48518, 2e-3); near(f$chisq$col, c(681.86102, 59.12300), 2e-3)
   expect_equal(c(f$chisq$row_df, f$chisq$col_df), c(60, 15))

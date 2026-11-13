@@ -98,6 +98,9 @@ Every number below was compared with HLM 8.2 (`hlm2.exe`, `hlm3.exe`) run to con
 | Multivariate models from incomplete data (`level1_covariance()`; HMLM and HMLM2) | Simulated growth data, 5 occasions with missing waves, two and three levels | Unrestricted, homogeneous, heterogeneous and log-linear level-1 covariance: Δ and its SEs, σ²_t, α, τ, fixed effects, model-based and robust SEs, d.f., deviances and the model-comparison table identical to HMLM/HMLM2. AR(1): `hlmsteps` reaches a higher likelihood than HLM (its Fisher scoring stopped near the boundary). HMLM2 prints its SEs of Δ in the wrong cells; `compat = TRUE` copies that layout. |
 | Three-level cross-classified models (`hlm_data_crossed(..., clusters =, cluster_id =)`, `level3_crossed()`, `run_crossed(cumulative =)`; HCM3) | Simulated students × teachers within schools, with school changers (15 models) | Deviance, parameter count and HCM3's d.f. rules identical in all 15; estimates within about 10⁻⁴ where HCM3 converged. The cumulative Z-structure (teacher and school effects that persist) reproduces HCM3's deviance exactly. |
 | Hierarchical models with cross-classified random effects (`hlm_data_crossed(..., level2 =, id2 =)`, `level2_within()`; HLMHCM) | Simulated growth data, students within schools × neighborhoods (6 models) | Deviance, fixed effects, SEs, σ², τ, Ω, Δ, d.f. and parameter counts identical to HLMHCM. |
+| Confidence intervals for variance components (`tau_confint()`, printed under ML) | HSB (3 models) | HLM2's "Approximate confidence intervals of tau variances" and correlation intervals identical with `compat = TRUE`, including HLM's cap on every upper limit (from the first random coefficient), "NS" and its faulty delta method for correlations. By default the correct versions: a log-scale interval and a delta-method Fisher-z interval. |
+| Non-normal outcomes in cross-classified models (`outcome_distribution()` on an HCM2 model; PQL) | Simulated students × neighborhoods × schools (Bernoulli and Poisson, 3 models) | Coefficients, SEs, d.f., τ's and chi-squares identical to HCM2. |
+| Residual files for HCM2, HCM3, HLMHCM (`residuals(fit, level)`), HLM4 (`residuals(fit, 1:4)`) and HMLM2 (`residuals(fit)`) | The simulated data above | HCM2 every column identical; HLMHCM to 5 × 10⁻⁵; HCM3 to its convergence; HLM4 every EB and the level-3 and level-4 posterior variances identical (HLM4's level-2 PV not reproduced); HMLM2 identical with `compat = TRUE` (HMLM2 writes the unrestricted model's residuals, with EC = 0). |
 
 **Where models fail to converge**, results can differ. When HLM's EM iterations stop before the maximum is reached, `hlmsteps` reports the true maximum instead; a singular τ, as in the vocabulary model, is one example. Its deviance is then lower than HLM's, and its estimates are the exact REML/ML values.
 
@@ -110,7 +113,7 @@ Every number below was compared with HLM 8.2 (`hlm2.exe`, `hlm3.exe`) run to con
 - Equality constraints and FIRC for non-normal or three-level models; residual files for FIRC models.
 - Different level-1 predictors, or different level-3 equations, for different categories of a multinomial outcome.
 - HLM's exact σ² rule for weighted runs (estimates now agree to about 10⁻⁴); weights in three-level and non-normal models; residual files for weighted runs.
-- Variance-component chi-squares and reliabilities for four-level, HCM3 and HLMHCM models; robust SEs for HCM3 and HLMHCM; non-normal outcomes in HLM4, HMLM, HCM3 and HLMHCM.
+- Variance-component chi-squares and reliabilities for four-level, HCM3 and HLMHCM models; robust SEs for HCM3 and HLMHCM; non-normal outcomes in HLM4, HMLM, HCM3 and HLMHCM; HLM4's level-2 posterior variances in its residual file.
 - Other HLM graph types.
 
 ## License
