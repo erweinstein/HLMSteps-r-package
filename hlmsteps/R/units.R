@@ -8,7 +8,7 @@
 
 .unit_ols <- function(fit) {
   b <- fit$build; spec <- fit$spec; st <- b$st
-  P <- c("INTRCPT", toupper(spec$l1$var))
+  P <- .P(spec)
   rand <- P[vapply(P, function(p) spec$l2[[p]]$random, TRUE)]
   nonr_cols <- st$l1 %in% setdiff(P, rand)
   ystar <- b$y - if (any(nonr_cols)) drop(b$X[, nonr_cols, drop = FALSE] %*% fit$gamma[nonr_cols]) else 0
@@ -45,7 +45,7 @@
   tau <- diag(fit$tau2)
   rel <- vapply(seq_len(q), function(k) mean(tau[k] / (tau[k] + w2[suff] * Vdiag[suff, k])), 1)
   chi <- vapply(seq_len(q), function(k) sum((beta[suff, k] - fitted[suff, k])^2 / Vdiag[suff, k]), 1)
-  chidf <- vapply(rand, function(p) sum(suff) - length(spec$l2[[p]]$preds) - 1, 1)
+  chidf <- vapply(rand, function(p) sum(suff) - length(spec$l2[[p]]$preds) - .has_int(spec$l2[[p]]), 1)
   list(beta = beta, fitted = fitted, V = Vfull, Vdiag = Vdiag, suff = suff, nj = nj, ssr = ssr,
        reliability = stats::setNames(rel, rand), chisq = stats::setNames(chi, rand),
        chisq_df = stats::setNames(chidf, rand), n_suff = sum(suff))
@@ -60,7 +60,6 @@
 # reliabilities exactly and its chi-square statistics to within about 0.1%.
 .unit_ols3 <- function(fit) {
   b <- fit$build; spec <- fit$spec; st <- b$st
-  P <- c("INTRCPT", toupper(spec$l1$var))
   rand <- colnames(b$Z2); q <- length(rand)
   if (!q) return(NULL)
   nonr_cols <- !(st$l1 %in% rand)
@@ -89,8 +88,8 @@
     eq <- spec$l2[[p]]
     cols <- matrix(1, J, 1 + length(eq$preds))
     for (s in seq_along(eq$preds)) cols[, s + 1] <- cen2(eq$preds[s], eq$center[[eq$preds[s]]])
-    Xrow[[p]] <- cols
-    blabs <- c(blabs, paste0(p, "/", c("INTRCPT", toupper(eq$preds))))
+    Xrow[[p]] <- cols[, c(.has_int(eq), rep(TRUE, length(eq$preds))), drop = FALSE]
+    blabs <- c(blabs, .slash(p, names(.eq_terms(eq))))
   }
   nb <- length(blabs)
   Dj <- function(j) {
@@ -99,7 +98,9 @@
     D
   }
   bk <- matrix(NA, K, nb, dimnames = list(NULL, blabs)); Vk <- vector("list", K); fit2 <- matrix(NA, J, q)
+  if (!nb) fit2[suff, ] <- 0
   for (k in seq_len(K)) {
+    if (!nb) break
     js <- which(sch == k & suff); if (!length(js)) next
     A <- matrix(0, nb, nb); r <- numeric(nb)
     for (j in js) { D <- Dj(j); W <- solve(Tp + V[[j]]); A <- A + t(D) %*% W %*% D; r <- r + t(D) %*% W %*% pih[j, ] }
@@ -110,21 +111,22 @@
   vdiag <- t(vapply(seq_len(J), function(j) if (suff[j]) diag(V[[j]]) else rep(NA_real_, q), numeric(q)))
   if (q == 1) vdiag <- matrix(vdiag, ncol = 1)
   chi2 <- colSums((pih - fit2)^2 / vdiag, na.rm = TRUE)
-  npred2 <- vapply(rand, function(p) 1 + length(spec$l2[[p]]$preds), 1)
+  npred2 <- vapply(rand, function(p) .has_int(spec$l2[[p]]) + length(spec$l2[[p]]$preds), 1)
   df2 <- sum(suff) - K * npred2
   rel2 <- vapply(seq_len(q), function(k) mean(Tp[k, k] / (Tp[k, k] + vdiag[suff, k])), 1)
   # level 3
   r3 <- colnames(b$Z3); chi3 <- df3 <- rel3 <- stats::setNames(rep(NA_real_, length(r3)), r3)
-  okk <- !is.na(bk[, 1])
+  okk <- if (nb) !is.na(bk[, 1]) else rep(FALSE, K)
   for (nm in r3) {
     k <- match(nm, blabs); if (is.na(k)) next
     parts <- strsplit(nm, "/")[[1]]; eq3 <- spec$l3[[nm]]
     cols <- which(st$l1 == parts[1] & st$l2 == parts[2])
     W <- matrix(1, K, 1 + length(eq3$preds))
     for (s in seq_along(eq3$preds)) { w <- b$u3[[eq3$preds[s]]]; W[, s + 1] <- if (eq3$center[[eq3$preds[s]]] == "grand") w - mean(w) else w }
+    W <- W[, c(.has_int(eq3), rep(TRUE, length(eq3$preds))), drop = FALSE]
     fv <- drop(W %*% fit$gamma[cols])
     vk <- vapply(seq_len(K), function(i) if (okk[i]) Vk[[i]][k, k] else NA_real_, 1)
-    chi3[nm] <- sum((bk[okk, k] - fv[okk])^2 / vk[okk]); df3[nm] <- sum(okk) - length(eq3$preds) - 1
+    chi3[nm] <- sum((bk[okk, k] - fv[okk])^2 / vk[okk]); df3[nm] <- sum(okk) - length(eq3$preds) - .has_int(eq3)
     t3 <- fit$tau3[nm, nm]; rel3[nm] <- mean(t3 / (t3 + vk[okk]))
   }
   list(bk = bk, chisq2 = stats::setNames(chi2, rand), chisq_df2 = stats::setNames(df2, rand), reliability2 = stats::setNames(rel2, rand),

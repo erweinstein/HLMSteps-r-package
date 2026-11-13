@@ -112,7 +112,7 @@ plot_level1 <- function(fit, x, units = NULL, also = list(), points = TRUE, plot
   ids <- b$u2[[id]]
   if (is.null(units)) units <- if (length(ids) > 12) sample(ids, 12) else ids
   rand <- colnames(b$Z2); r2 <- residuals(fit)
-  P <- c("INTRCPT", toupper(spec$l1$var))
+  P <- .P(spec)
   xs <- seq(min(b$d[[x]]), max(b$d[[x]]), length.out = 50)
   out <- list()
   for (u in units) {
@@ -126,11 +126,11 @@ plot_level1 <- function(fit, x, units = NULL, also = list(), points = TRUE, plot
     rows <- b$g2 == j
     nd <- data.frame(xs); names(nd) <- x
     for (v in names(also)) nd[[v]] <- also[[v]](xs)
-    yhat <- coef[1]
+    yhat <- if ("INTRCPT" %in% P) coef[["INTRCPT"]] else 0
     for (i in seq_len(nrow(spec$l1))) {
       v <- spec$l1$var[i]; val <- if (v %in% names(nd)) nd[[v]] else 0
       m <- switch(spec$l1$center[i], none = 0, grand = mean(b$d[[v]]), group = mean(b$d[[v]][rows]))
-      yhat <- yhat + coef[i + 1] * (val - m)
+      yhat <- yhat + coef[[toupper(v)]] * (val - m)
     }
     out[[length(out) + 1]] <- data.frame(unit = u, x = xs, fitted = yhat)
   }

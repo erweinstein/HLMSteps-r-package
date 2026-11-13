@@ -101,9 +101,9 @@ print.hlm_fit <- function(x, ...) { print(summary(x), ...); invisible(x) }
   cat("\n", title, "\n\n", sep = "")
   hdr <- sprintf("%-34s %12s %12s %9s %8s %8s", "Fixed Effect", "Coefficient", "Standard", "t-ratio", "Approx.", "p-value")
   cat(hdr, "\n", sprintf("%-34s %12s %12s %9s %8s %8s", "", "", "error", "", "d.f.", ""), "\n", sep = "")
-  P <- unique(tab$l1); prev1 <- ""; prev2 <- ""
+  prev1 <- ""; prev2 <- ""
   for (i in seq_len(nrow(tab))) {
-    p <- match(tab$l1[i], P) - 1
+    p <- as.integer(substr(sub(".*?(\\d+)$", "\\1", tab$effect[i]), 1, 1))
     if (tab$l1[i] != prev1) {
       cat(sprintf("For %s, %s%d\n", .lvl1name(tab$l1[i], three), if (three) G$p else G$b, p)); prev1 <- tab$l1[i]; prev2 <- ""
     }

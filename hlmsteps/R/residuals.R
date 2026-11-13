@@ -172,6 +172,8 @@ residuals3 <- function(fit) {
     cols <- which(st$l1 == parts[1] & st$l2 == parts[2])
     W <- matrix(1, K, 1 + length(eq3$preds))
     for (s in seq_along(eq3$preds)) { w <- b$u3[[eq3$preds[s]]]; W[, s + 1] <- if (eq3$center[[eq3$preds[s]]] == "grand") w - mean(w) else w }
+    W <- W[, c(.has_int(eq3), rep(TRUE, length(eq3$preds))), drop = FALSE]
+    if (!ncol(W)) return(rep(0, K))
     drop(W %*% g[cols])
   })
   if (is.null(dim(fv3))) fv3 <- matrix(fv3, nrow = K, dimnames = list(NULL, unique(paste0(st$l1, "/", st$l2))))
@@ -187,11 +189,13 @@ residuals3 <- function(fit) {
   # level 2: fitted value of each random level-1 coefficient = its level-3 unit's EB coefficients
   sch <- b$g3[!duplicated(b$g2)]
   fv2 <- sapply(lab2, function(p) {
-    eq <- spec$l2[[p]]; nmq <- paste0(p, "/", c("INTRCPT", toupper(eq$preds)))
+    eq <- spec$l2[[p]]; nmq <- .slash(p, names(.eq_terms(eq)))
     Xq <- matrix(1, length(sch), 1 + length(eq$preds))
     for (s in seq_along(eq$preds)) Xq[, s + 1] <- b$u2[[eq$preds[s]]]
     for (s in seq_along(eq$preds)) if (eq$center[[eq$preds[s]]] != "none") {
       v <- b$u2[[eq$preds[s]]]; Xq[, s + 1] <- v - if (eq$center[[eq$preds[s]]] == "grand") mean(v) else stats::ave(v, sch, FUN = mean) }
+    Xq <- Xq[, c(.has_int(eq), rep(TRUE, length(eq$preds))), drop = FALSE]
+    if (!ncol(Xq)) return(rep(0, length(sch)))
     rowSums(Xq * ec3[sch, nmq, drop = FALSE])
   })
   if (is.null(dim(fv2))) fv2 <- matrix(fv2, ncol = q2, dimnames = list(NULL, lab2))
