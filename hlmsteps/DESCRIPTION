@@ -15,7 +15,7 @@ Description: Fits two- and three-level hierarchical linear models (and two-level
 License: GPL (>= 3)
 Encoding: UTF-8
 Depends: R (>= 4.1.0)
-Imports: stats, graphics, utils
+Imports: stats, graphics, utils, Matrix
 Suggests: testthat (>= 3.0.0), haven, foreign, lme4, knitr, rmarkdown
 VignetteBuilder: knitr
 Config/testthat/edition: 3

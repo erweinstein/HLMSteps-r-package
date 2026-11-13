@@ -100,10 +100,12 @@ Every number below was compared with HLM 8.2 (`hlm2.exe`, `hlm3.exe`) run to con
 
 ## Not yet implemented
 
-- HLM's EM-Laplace-2 (`laplace:y`; an EM with second-order Laplace corrections comes within 4 × 10⁻⁴ but isn't exact) and Laplace-8; three-level AGQ. (Laplace-6, first-order Laplace, AGQ and PQL are available.)
+- HLM's EM-Laplace-2 (`laplace:y`; an EM with second-order Laplace corrections comes within 4 × 10⁻⁴ but isn't exact) and Laplace-8. (Laplace-6, first-order Laplace, AGQ at two and three levels, and PQL are available.) Three-level AGQ handles one random effect at level 2, and is slow with two or more at level 3.
+- HLM's automated multiple imputation (Shin & Raudenbush's joint model), and latent variable regression in three-level and HMLM models.
+- Equality constraints and FIRC for non-normal or three-level models; residual files for FIRC models.
 - Different level-1 predictors, or different level-3 equations, for different categories of a multinomial outcome.
 - HLM's exact σ² rule for weighted runs (estimates now agree to about 10⁻⁴); weights in three-level and non-normal models; residual files for weighted runs.
-- HCM3 and four-level models.
+- HMLM/HMLM2 (multivariate models with structured level-1 covariances), HCM3, HLMHCM and four-level models.
 - Other HLM graph types.
 
 ## License
