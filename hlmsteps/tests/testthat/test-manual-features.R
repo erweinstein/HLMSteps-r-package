@@ -227,3 +227,27 @@ test_that("three-level latent variable regression matches HLM3's LVR-BETA", {
   near(lv$comparison$se_difference_hlm, c(0.04827, 0.00067), 1e-5)
   near(lv$residual_variance, 0.00881, 1e-5)
 })
+
+test_that("four-level models match HLM4 where it converges, and its d.f. rules", {
+  r <- function(k) read.csv(x(paste0("sim4_l", k, ".csv")))
+  d <- hlm_data(r(1), r(2), r(3), id2 = "stid", id3 = "clid", level4 = r(4), id4 = "schid")
+  b0 <- hlm_model(d, "y") |> level1("time")
+  m2 <- b0 |> level2("intercept", "female", random = TRUE) |> level2("time", random = FALSE) |> level3("intercept", "intercept", "small", random = TRUE) |>
+    level4("intercept/intercept/intercept", "sw", random = TRUE) |> level3("time", "intercept", random = TRUE) |> level4("time/intercept/intercept", random = TRUE)
+  f2 <- run_model(m2)
+  near(coef(f2), c(9.969080, 0.527894, 0.402216, 0.305274, 0.893065), 2e-6)
+  near(sqrt(diag(vcov(f2))), c(0.147523, 0.132989, 0.143156, 0.097354, 0.035798), 2e-6)
+  expect_equal(unname(f2$df), c(28, 28, 89, 618, 29)); near(f2$deviance, 9822.726556, 1e-3); expect_equal(f2$npar, 13)
+  m5 <- b0 |> level2("intercept", "female", random = TRUE) |> level3("intercept", "intercept", "small", random = TRUE) |>
+    level4("intercept/intercept/intercept", "sw", random = TRUE) |> level3("time", "intercept", "small") |> level4("time/intercept/intercept", "sw")
+  f5 <- run_model(m5)
+  near(coef(f5), c(9.979604, 0.510423, 0.354138, 0.296138, 0.970096, 0.075704, -0.144974), 1e-4)
+  expect_equal(unname(f5$df), c(28, 28, 89, 738, 2050, 2050, 2050)); near(f5$deviance, 9997.819432, 2e-3)
+  # with random slopes at levels 2-4 HLM4 stops short of the maximum (9284.709 vs 9278.162; lme4 agrees with hlmsteps)
+  m1 <- b0 |> level2("intercept", "female", random = TRUE) |> level2("time", random = TRUE) |> level3("intercept", "intercept", "small", random = TRUE) |>
+    level4("intercept/intercept/intercept", "sw", random = TRUE) |> level3("time", "intercept", "small", random = TRUE) |> level4("time/intercept/intercept", "sw", random = TRUE)
+  f1 <- run_model(m1)
+  near(f1$deviance, 9278.162, 1e-3); expect_equal(unname(f1$df), c(26, 26, 58, 618, 26, 26, 58))
+  near(coef(f1), c(9.96690409, 0.49568040, 0.41822107, 0.31099777, 0.98010942, 0.08587297, -0.19146104), 1e-5)
+  expect_output(print(f1), "Level-4")
+})

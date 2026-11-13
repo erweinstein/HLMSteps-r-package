@@ -252,6 +252,7 @@
 #' @export
 run_model <- function(spec, tol = 1e-12) {
   stopifnot(inherits(spec, "hlm_spec"))
+  if (inherits(spec, "hlm4_spec")) return(.run_hlm4(spec, tol))
   if (length(spec$settings$constraints) && (spec$settings$family != "normal" || !is.null(spec$settings$hetero)))
     stop("constraints on fixed effects are available for linear models with homogeneous level-1 variance only, as yet")
   if (spec$settings$family %in% c("multinomial", "ordinal")) return(.run_pql_cat(spec))
