@@ -123,3 +123,25 @@ test_that("least-squares tables and exploratory t-to-enter match HLM2's full out
   expect_output(print(f), "Exploratory Analysis")
   expect_equal(nrow(exploratory(f, list(intercept = "himinty"))), 1)
 })
+
+test_that("FIRC (fixed intercepts, random coefficients) matches HLM2", {
+  hsb <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+  s <- hlm_model(hsb, "mathach") |> level1("ses") |> level2("ses", "sector", random = TRUE) |> firc()
+  expect_output(print(s), "0j = u0j", fixed = TRUE)
+  f <- run_model(s)
+  near(coef(f), c(2.784295, -1.345933), 1e-4)
+  near(sqrt(diag(vcov(f))), c(0.154652, 0.233011), 2e-4)
+  near(sqrt(diag(vcov(f, robust = TRUE))), c(0.158678, 0.231522), 2e-5)
+  expect_equal(unname(f$df), c(158, 158)); expect_equal(f$npar, 4)
+  near(c(f$sigma2, f$tau2), c(36.69102, 0.24115), 3e-3)          # HLM stops where the likelihood is flat
+  near(c(f$se_tau$sigma2, f$se_tau$tau2), c(0.62560, 0.23006), 3e-4)
+  near(f$unit_ols$chisq, 175.25815, 0.01); expect_equal(unname(f$unit_ols$chisq_df), 158)
+  # a random coefficient that varies only in some units: sufficient data as in HLM (123 of 160)
+  s2 <- hlm_model(hsb, "mathach") |> level1(c("ses", "female")) |> level2("female", "sector", random = TRUE) |> firc()
+  f2 <- run_model(s2)
+  near(coef(f2), c(2.156482, -1.274464, 0.491896), 1.5e-3)    # HLM stopped where the likelihood is flat (0.007 above its maximum)
+  expect_equal(unname(f2$df), c(6864, 158, 158))
+  expect_equal(unname(f2$unit_ols$chisq_df), 121)
+  near(f2$unit_ols$chisq, 148.85650, 0.05)
+  near(deviance(f2) - deviance(f), 46149.939993 - 46157.623897, 0.25)   # HLM's constant differs by 0.2 between models
+})
