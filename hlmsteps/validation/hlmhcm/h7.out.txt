@@ -1,0 +1,134 @@
+ 
+ 
+ 
+
+ 
+ Module:      HLM-HCM (8.20) 
+ Date:        Nov 13, 2026 
+ Time:        04:54:47 
+
+ 
+ Specifications for this HLM-HCM run   Problem Title: hh
+
+ 
+ 
+  The data source for this run  = hh.mdm 
+  The command file for this run = h7.hlm 
+  Output file name              = C:\data\h7.html 
+  The maximum number of level-1 units = 1437 
+  The maximum number of level-2 units = 420 
+  The maximum number of row units     = 30 
+  The maximum number of column units  = 25 
+  The maximum number of iterations = 100000 
+  Method of estimation: full maximum likelihood 
+ 
+  The outcome variable is MATH 
+ Summary of the model specified 
+ Level-1 Model 
+     MATH    mijk    =  ψ   0 ijk    +  ε    mijk   
+ Level-2 Model 
+     ψ    0ijk    =  π    00jk    +  π    01jk   *( BLACK    jk   ) +  e    0jk    
+ Row/Column Model 
+     π    00jk    = θ   00    +  b    000k    +  c    000j    
+                   +  SCHPOV    j   *( γ    001   ) 
+     π    01jk    = θ   01    
+                   +  DISADV    k   *( β    011   ) 
+ Mixed Model 
+     MATH    mijk    = θ   00    +  γ    001   * SCHPOV    j    + θ   01   * BLACK    ijk    +  β    011   * BLACK    ijk   * DISADV    k   +  e    0jk     +  b    000j     +  c    000k     +  ε    mijk    
+ 
+For starting values, data from 1437 level-1, 420 level-2, 30 rows, and 25 column records were used 
+ Final Results - iteration 100000 
+ 
+ WARNING: the iterations were stopped prior to convergence. 
+You may want to re-run the analysis with a higher number of iterations.  
+ 
+ σ  2   =      3.10135 
+τ      INTRCPT1		
+    INTRCPT2, e    0jk   		
+       0.00063		
+   
+Ω      INTRCPT1		
+    INTRCPT2		
+     ICPTROW, b    000   		
+       0.05609		
+   
+Δ      INTRCPT1		
+    INTRCPT2		
+     ICPTCOL, c    000   		
+       0.13344		
+  The value of the log-likelihood function at iteration 100000 = -2.874584E+03 
+  Final estimation of fixed effects: 
+  
+ 
+ Fixed Effect	
+  Coefficient	
+  Standard  error	
+   t -ratio	
+  Approx.  d.f. 	
+   p -value	
+	
+ 
+   For INTRCPT1,  π    0   		
+      INTRCPT2, 	      INTERCEPT, θ   00   	      3.665988	
+   0.104011	
+   35.246	
+ 958	
+ <0.001	
+	        SCHPOV,  γ    001   	      0.169251	
+   0.074723	
+    2.265	
+ 28	
+ 0.031	
+	         BLACK, 	      INTERCEPT, θ   01   	     -0.450978	
+   0.107173	
+   -4.208	
+ 958	
+ <0.001	
+	        DISADV,  β    011   	      0.126139	
+   0.076057	
+    1.658	
+ 23	
+ 0.111	
+	  
+ 
+ 
+ Final estimation of level-1 and level-2 variance components  
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  INTRCPT1,   e   0jk  	      0.02517	      0.00063	  364	    574.13999	 <0.001		
+  σ 2 , ε 	      1.76107	      3.10135	  	  	  		  
+ 
+  Final estimation of row level variance components  
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  INTRCPT1/
+INTRCPT2/ ICPTROW, b   000  	      0.23684	      0.05609	   30	     36.24173	 0.200		
+  
+ 
+  Final estimation of column level variance components  
+ Random Effect	
+ Standard  Deviation	
+ Variance  Component	
+    d.f. 	
+ χ  2  	
+  p -value	
+	
+ 
+  INTRCPT1/INTRCPT2/ ICPTCOL, c   000  	      0.36530	      0.13344	   24	    111.79857	 <0.001		
+  
+ Statistics for the current model 
+ Deviance                       = 5749.167344 
+ Number of estimated parameters = 8 
+  

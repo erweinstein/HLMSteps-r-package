@@ -15,8 +15,13 @@
 #'   columns nested in clusters, rows crossed with both.
 #' @param cluster_id name of the cluster ID variable (in the column file, or in the
 #'   level-1 file). Giving it makes a three-level cross-classified (HCM3) data set.
+#' @param level2,id2 for HLM's HLMHCM: a level-2 file (one row per level-2 unit, e.g. a
+#'   student, holding `id2`, `row_id` and `col_id`) and the level-2 ID. The level-1 file then
+#'   holds `id2` only, and each level-2 unit belongs to one cell (row x column).
 #' @export
-hlm_data_crossed <- function(level1, rows = NULL, cols = NULL, row_id, col_id, clusters = NULL, cluster_id = NULL) {
+hlm_data_crossed <- function(level1, rows = NULL, cols = NULL, row_id, col_id, clusters = NULL, cluster_id = NULL,
+                             level2 = NULL, id2 = NULL) {
+  if (!is.null(level2)) return(.hh_data(level1, level2, rows, cols, row_id, col_id, id2))
   d <- as.data.frame(level1); d$.ord <- seq_len(nrow(d))
   stopifnot(row_id %in% names(d), col_id %in% names(d))
   ids <- c(row_id, col_id, cluster_id)
@@ -46,6 +51,7 @@ hlm_data_crossed <- function(level1, rows = NULL, cols = NULL, row_id, col_id, c
 #' @export
 hlm_model_crossed <- function(data, outcome) {
   stopifnot(inherits(data, "hlm_data_crossed"))
+  if (identical(data$levels, "hlmhcm")) return(.hh_model(data, outcome))
   spec <- list(data = data, outcome = outcome, l1 = data.frame(var = character(0), center = character(0)),
                eq = list(INTRCPT = list(row = character(0), col = character(0), row_random = TRUE, col_random = TRUE)),
                settings = list(method = "REML"))
@@ -62,7 +68,8 @@ level1_crossed <- function(spec, vars, center = "none") {
   center <- match.arg(center, c("none", "grand"))
   for (v in vars) {
     spec$l1 <- rbind(spec$l1, data.frame(var = v, center = center))
-    spec$eq[[toupper(v)]] <- list(row = character(0), col = character(0), row_random = FALSE, col_random = FALSE)
+    spec$eq[[toupper(v)]] <- if (identical(spec$data$levels, "hlmhcm")) .hh_eq(FALSE) else
+      list(row = character(0), col = character(0), row_random = FALSE, col_random = FALSE)
   }
   spec
 }
@@ -72,21 +79,27 @@ level1_crossed <- function(spec, vars, center = "none") {
 #' @param coef "intercept" or a level-1 predictor.
 #' @param row_predictors,col_predictors predictors measured on the row and column units.
 #' @param row_random,col_random whether the coefficient varies randomly over rows / columns.
+#' @param l2coef HLMHCM models only: the level-2 coefficient whose row/column equation this is
+#'   ("intercept" or a level-2 predictor added with [level2_within()]).
 #' @param row_predictors_random row predictors whose effects vary randomly over columns.
 #' @param col_predictors_random column predictors whose effects vary randomly over rows.
 #'   (HCM2 makes every effect random by default; here effects are fixed unless named.)
 #' @export
 level2_crossed <- function(spec, coef = "intercept", row_predictors = character(0), col_predictors = character(0),
                            row_random = NULL, col_random = NULL,
-                           row_predictors_random = character(0), col_predictors_random = character(0)) {
+                           row_predictors_random = character(0), col_predictors_random = character(0), l2coef = NULL) {
   key <- if (tolower(coef) %in% c("intercept", "intrcpt1")) "INTRCPT" else toupper(coef)
   eq <- spec$eq[[key]]; if (is.null(eq)) stop("add ", coef, " with level1_crossed() first")
+  hh <- identical(spec$data$levels, "hlmhcm")
+  if (hh) { top <- eq; k2 <- if (is.null(l2coef) || tolower(l2coef) %in% c("intercept", "intrcpt2")) "INTRCPT2" else toupper(l2coef)
+    eq <- top$rc[[k2]]; if (is.null(eq)) stop(l2coef, " is not in the level-2 equation for ", coef, "; add it with level2_within()") }
   for (v in row_predictors) if (!v %in% spec$data$rowvars) stop(v, " is not a row variable")
   for (v in col_predictors) if (!v %in% spec$data$colvars) stop(v, " is not a column variable")
   eq$row <- row_predictors; eq$col <- col_predictors
   eq$row_pr <- intersect(row_predictors_random, row_predictors); eq$col_pr <- intersect(col_predictors_random, col_predictors)
   if (!is.null(row_random)) eq$row_random <- row_random
   if (!is.null(col_random)) eq$col_random <- col_random
+  if (hh) { top$rc[[k2]] <- eq; eq <- top }
   spec$eq[[key]] <- eq
   spec
 }
@@ -110,7 +123,8 @@ level2_crossed <- function(spec, coef = "intercept", row_predictors = character(
 }
 
 #' @export
-print.hlm_spec_crossed <- function(x, ...) { cat(if (identical(x$data$levels, "hcm3")) .h3_equations(x) else .cc_equations(x), sep = "\n"); invisible(x) }
+print.hlm_spec_crossed <- function(x, ...) {
+  cat(switch(if (is.null(x$data$levels)) "crossed" else x$data$levels, hcm3 = .h3_equations(x), hlmhcm = .hh_equations(x), .cc_equations(x)), sep = "\n"); invisible(x) }
 
 #' Run a cross-classified model
 #' @param spec model specification.
@@ -126,6 +140,10 @@ print.hlm_spec_crossed <- function(x, ...) { cat(if (identical(x$data$levels, "h
 #'   covariance matrix of random effects diagonal.
 #' @export
 run_crossed <- function(spec, method = "ML", cumulative = FALSE, time = NULL, diagonal = character(0)) {
+  if (identical(spec$data$levels, "hlmhcm")) {
+    if (method != "ML") stop("HLMHCM models use full ML")
+    return(.run_hlmhcm(spec, diagonal = diagonal))
+  }
   if (identical(spec$data$levels, "hcm3")) {
     if (method != "ML") stop("three-level cross-classified models use full ML, as in HCM3")
     return(.run_hcm3(spec, cumulative = cumulative, time = time, diagonal = diagonal))
