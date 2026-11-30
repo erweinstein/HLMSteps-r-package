@@ -73,3 +73,41 @@ test_that("HCM2 Bernoulli (PQL) residual files match HCM2", {
   # the working residual (y - mu)/v(mu)
   expect_equal(l1$L1RESID[c(1, 2000)], c(2.065521015, -1.804757915), tolerance = 1e-5)
 })
+
+test_that("HLM2 under full ML: PV without the fixed-effects term, and no PVC columns", {
+  # HSB, MATHACH on group-centered SES, intercept and slope random, SECTOR in both; full ML.
+  # HLM 8.2 (numit 20000, stopval 1e-10; Nov 29, 2026): its level-2 file's PV columns leave
+  # out the term for the fixed effects (SSI's FAQ "Calculating posterior variances": the
+  # term is there only under REML), and it writes no PVC columns
+  x <- function(f) system.file("extdata", f, package = "hlmsteps")
+  d <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+  s <- hlm_model(d, "mathach") |> level1("ses", center = "group") |> level2("intercept", "sector", random = TRUE) |>
+    level2("ses", "sector", random = TRUE) |> estimation(method = "ML")
+  r <- residuals(run_model(s))
+  i <- match(c(1224, 5404, 9586), r$L2ID)
+  expect_equal(r$PV00[i], c(0.6931730727, 0.5838849471, 0.5646338101), tolerance = 1e-4)
+  expect_equal(r$PV10[i], c(0.1042747762, 0.0885362588, 0.0845187943), tolerance = 1e-3)
+  expect_equal(r$PV11[i], c(0.0906121600, 0.0889496887, 0.0872072154), tolerance = 1e-3)
+  expect_equal(r$MDIST[i], c(0.3812820845, 0.2682232886, 0.0675547148), tolerance = 1e-3)
+  expect_false("PVC00" %in% names(r))
+})
+
+test_that("HLM2's test of homogeneity of the level-1 variance", {
+  # HLM 8.2 with homvar:y (Nov 29, 2026): HSB 245.76576 on 159 d.f.; radon 63.83435 on 56 d.f.
+  x <- function(f) system.file("extdata", f, package = "hlmsteps")
+  d <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+  s <- hlm_model(d, "mathach") |> level1("ses", center = "group") |> level2("intercept", "sector", random = TRUE) |>
+    level2("ses", "sector", random = TRUE)
+  h <- homogeneity_test(run_model(s))
+  expect_equal(h$chisq, 245.76576, tolerance = 1e-6); expect_equal(h$df, 159)
+  r <- hlm_data(read.csv(x("radon1.csv")), read.csv(x("radon2.csv")), id2 = "county")
+  f <- run_model(hlm_model(r, "radon") |> level1("floor") |> level2("intercept", "uranium", random = TRUE) |> level2("floor", random = TRUE))
+  h <- homogeneity_test(f)
+  expect_equal(h$chisq, 63.83435, tolerance = 1e-5); expect_equal(h$df, 56)
+  rr <- residuals(f)
+  # MDIST and CHIPCT are missing for the 11 counties with n_j <= 2, which take the lowest
+  # CHIPCT ranks (HLM 8.2's file, Nov 29)
+  expect_equal(sum(is.na(rr$MDIST)), 11); expect_true(all(rr$NJ[is.na(rr$MDIST)] <= 2))
+  expect_equal(min(rr$CHIPCT, na.rm = TRUE), 0.2705882353, tolerance = 1e-8)
+  expect_equal(rr$MDIST[match(c(1, 21, 68), rr$L2ID)], c(0.90112445, 0.31261883, 0.28095691), tolerance = 1e-3)
+})
