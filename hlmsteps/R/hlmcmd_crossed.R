@@ -60,7 +60,7 @@
   }
   if (!is.null(dist) && !dist$family %in% c("bernoulli", "poisson", "ordinal", "multinomial"))
     stop("cross-classified models take normal, Bernoulli, Poisson, ordinal or multinomial outcomes")
-  cen_note <- character(0)
+  cen_note <- character(0); ucen <- character(0)
   # the right side of a rowcol: line -> row/col predictors, their random flags, randomb/randomc
   rc_eq <- function(rhs, where) {
     tk <- .cmd_tokens(rhs)
@@ -73,7 +73,7 @@
       e[[s]] <- c(e[[s]], list(v)); e$terms <- c(e$terms, v)
       if (t$tag == "random") e[[paste0(s, "_random_predictors")]] <- c(e[[paste0(s, "_random_predictors")]], list(v))
       # no tag: a fixed effect, as in HCM2 (checked Nov 28)
-      if (t$center != "none") cen_note <<- c(cen_note, t$name)
+      if (t$center == "grand") ucen <<- c(ucen, v) else if (t$center != "none") cen_note <<- c(cen_note, t$name)
     }
     e
   }
@@ -139,7 +139,7 @@
         for (t in tk) {
           if (t$name %in% c("ICPTCLUS", "RANDOMD")) next
           v <- mv(t$name, "clus"); pr <- c(pr, list(v)); if (t$tag == "random") prr <- c(prr, list(v))
-          if (t$center != "none") cen_note <- c(cen_note, t$name)
+          if (t$center == "grand") ucen <- c(ucen, v) else if (t$center != "none") cen_note <- c(cen_note, t$name)
         }
         n <- length(eqs)
         eqs[[n]]$l3[[length(eqs[[n]]$l3) + 1]] <- list(l2coef = if (k3 == 1) "intercept" else unlist(c(cur$row, cur$col))[match(cur$terms[k3], toupper(unlist(c(cur$row, cur$col))))],
@@ -148,7 +148,7 @@
     }
   }
   eqs <- lapply(eqs, function(e) { e$terms <- NULL; e })
-  if (length(cen_note)) warn <- c(warn, sprintf("HLMSteps doesn't center row, column or cluster predictors (%s %s centered in the file), so the intercepts differ from HLM's.",
+  if (length(cen_note)) warn <- c(warn, sprintf("HLMSteps centers row, column and cluster predictors around the grand mean only (%s %s centered otherwise in the file), so the intercepts differ from HLM's.",
                                                 paste(unique(cen_note), collapse = ", "), if (length(unique(cen_note)) > 1) "are" else "is"))
   for (k in c("rowweight", "colweight", "clusterweight", "level1weight", "level2weight")) {
     v <- one(k); if (!is.null(v) && !tolower(v) %in% c("none", "n")) warn <- c(warn, sprintf("%s:%s was ignored: sampling weights aren't available in cross-classified models.", k, v))
@@ -156,7 +156,8 @@
   cum <- identical(tolower(.or(one("deflection"), "independent")), "cumulative")
   if (cum && kind != "hcm3") warn <- c(warn, "deflection:cumulative is for HCM3 models and was ignored.")
   model <- Filter(Negate(is.null), list(outcome = outcome, distribution = if (!is.null(dist)) list(family = dist$family),
-    level1 = level1, equations = eqs, estimation = c(list(method = "ML"), if (kind == "hcm3") list(cumulative = cum))))
+    level1 = level1, equations = eqs, unit_center = if (length(ucen)) as.list(unique(ucen)),
+    estimation = c(list(method = "ML"), if (kind == "hcm3") list(cumulative = cum))))
   used <- c("level1", "rowcol", "clus", "level2", "nonlin", "fixsigma2", "title", "deflection", "hypoth", paste0("gamma", 1:5),
             "rowweight", "colweight", "clusterweight", "level1weight", "level2weight")
   harmless <- c("numit", "stopval", "macroit", "microit", "stopmacro", "stopmicro", "fixtau", "fixdelta", "fixdelta1", "fixdelta2", "fixomega",
@@ -175,7 +176,8 @@
   thold <- if (fam == "ordinal") paste0("THOLD", seq_len(spec$settings$categories - 2) + 1) else character(0)
   out <- c(if (!is.null(mdm)) paste0("#WHLM CMD FILE FOR ", mdm),
            paste0("level1:", up(x$outcome), "=", paste(c("INTRCPT1", vapply(l1, function(t) paste0(up(t$var), cen(t$center)), ""), thold), collapse = "+"), "+RANDOM"))
-  tag <- function(v, rnd) paste0(up(v), if (v %in% unlist(rnd)) "(random)" else "(fixed)")
+  uc <- unlist(x$unit_center)
+  tag <- function(v, rnd) paste0(up(v), if (v %in% unlist(rnd)) "(random)" else "(fixed)", if (v %in% uc) ",2")
   rc_rhs <- function(e) paste(c("theta", vapply(unlist(e$row), tag, "", rnd = e$row_random_predictors),
                                 vapply(unlist(e$col), tag, "", rnd = e$col_random_predictors),
                                 if (isTRUE(e$row_random)) "randomb", if (isTRUE(e$col_random)) "randomc"), collapse = "+")

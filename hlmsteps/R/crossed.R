@@ -150,6 +150,7 @@ print.hlm_spec_crossed <- function(x, ...) {
 #'   intended.
 #' @export
 run_crossed <- function(spec, method = "ML", cumulative = FALSE, time = NULL, diagonal = character(0), compat = FALSE) {
+  spec <- .apply_unit_center(spec)
   if (!is.null(spec$settings$bayes)) {
     if (spec$data$levels %in% c("hcm3", "hlmhcm")) {
       if (length(diagonal)) stop("Bayesian HCM3 and HLMHCM models use full covariance matrices of random effects (no diagonal =)")
@@ -447,4 +448,37 @@ MASS_ginv <- function(A) { s <- svd(A); d <- ifelse(s$d > 1e-10 * max(s$d), 1 / 
                  df = df, n = n, rows = b$R, cols = b$C, method = "PQL", family = fam, categories = M, iterations = it,
                  converged = it < 500, build = b, npar = NA),
             class = c("hlm_crossed_cat_fit", "hlm_crossed_fit"))
+}
+
+
+#' Center row, column or cluster predictors around their grand mean (cross-classified models)
+#'
+#' As HCM2, HCM3 and HLMHCM do with a `,2` after a row, column or cluster predictor in a
+#' command file: the predictor is centered around its mean over the row (column, cluster)
+#' units in the analysis sample, each unit counted once (SSI's Scotland example: DEPRIVE
+#' centered at its mean over the 524 neighbourhoods that have pupils, 0.03715).
+#' @param spec a cross-classified specification.
+#' @param vars row, column or cluster variables.
+#' @export
+center_units_crossed <- function(spec, vars) {
+  d <- spec$data
+  ok <- vars %in% c(d$rowvars, d$colvars, d$clusvars, d$l2vars)
+  if (!all(ok)) stop("not row, column or cluster variables: ", paste(vars[!ok], collapse = ", "))
+  spec$settings$unit_center <- unique(c(spec$settings$unit_center, vars))
+  spec
+}
+
+.apply_unit_center <- function(spec) {
+  vars <- spec$settings$unit_center; if (!length(vars)) return(spec)
+  d <- spec$data; l1 <- d$l1
+  ok <- stats::complete.cases(l1[, intersect(c(spec$outcome, spec$l1$var), names(l1)), drop = FALSE])
+  means <- numeric(0)
+  for (v in vars) {
+    id <- if (v %in% d$rowvars) d$row_id else if (v %in% d$colvars) d$col_id else if (v %in% d$clusvars) d$clus_id else d$id2
+    u <- !duplicated(l1[[id]]) & ok & !is.na(l1[[v]])
+    m <- mean(l1[[v]][u]); means[v] <- m
+    l1[[v]] <- l1[[v]] - m
+  }
+  spec$data$l1 <- l1; spec$settings$unit_center_means <- means; spec$settings$unit_center <- NULL
+  spec
 }

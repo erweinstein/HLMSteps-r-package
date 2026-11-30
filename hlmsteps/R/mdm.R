@@ -38,16 +38,25 @@
 read_mdm <- function(path) {
   n <- file.size(path)
   raw <- readBin(path, "raw", n)
-  magic <- rawToChar(raw[1:min(8, n)][raw[1:min(8, n)] != as.raw(0)])
-  kind <- switch(substr(magic, 1, 8), SSHLM233 = "hlm2", SSHLM333 = "hlm3", SSHMLM33 = "hmlm", SSHML233 = "hmlm2",
-                 SSHCM233 = "hcm2", NA_character_)
-  if (is.na(kind)) kind <- switch(substr(magic, 1, 6), SSHLM4 = "hlm4", SSHCM3 = "hcm3", SSHC3Y = "hlmhcm", NA_character_)
+  # the first six bytes name the module; for most modules the next four are the version of HLM that
+  # wrote the file, as a 4-byte float (8.2 in HLM 8.2's files, which reads as "33\003A"; SSI's
+  # example files were written by versions 5.4 to 8.2)
+  if (n < 10) stop("not an HLM MDM file (", path, ")")
+  magic <- rawToChar(raw[1:6][raw[1:6] != as.raw(0)])
+  kind <- switch(magic, SSHLM2 = "hlm2", SSHLM3 = "hlm3", SSHMLM = "hmlm", SSHML2 = "hmlm2", SSHCM2 = "hcm2",
+                 SSHLM4 = "hlm4", SSHCM3 = "hcm3", SSHC3Y = "hlmhcm", NA_character_)
   if (is.na(kind)) stop("not an HLM MDM file (", path, ")")
+  version <- readBin(raw[7:10], "double", 1, size = 4, endian = "little")
+  if (!(is.finite(version) && version > 1 && version < 20))   # HCM3 (and others) store it as an 8-byte double
+    version <- readBin(raw[7:14], "double", 1, size = 8, endian = "little")
+  if (is.finite(version) && version > 1 && version < 6)
+    stop("this MDM file was made by HLM ", round(version, 1), ", whose layout isn't read yet; rebuild it in HLM 8 from its .mdmt template or open the source files (", path, ")")
   r <- .mdm_cursor(raw)
   out <- switch(kind, hlm2 = , hlm3 = .mdm_hlm23(r, kind), hmlm = , hmlm2 = .mdm_hmlm(r, kind), hlm4 = .mdm_hlm4(r),
                 hcm2 = .mdm_hcm2(r), hcm3 = .mdm_hcm3(r), hlmhcm = .mdm_hlmhcm(r))
   if (r$p != n) warning("read ", r$p, " of ", n, " bytes: the file may use a layout not seen yet")
   out$type <- kind
+  if (is.finite(version) && version > 1 && version < 20) out$version <- round(version, 2)
   out
 }
 
@@ -128,6 +137,13 @@ read_mdm <- function(path) {
   nb <- NULL
   if (nsp > 0) {                                  # neighbours as 0-based unit indices, then two bounds
     k <- matrix(r$dbl(N[2] * nsp), ncol = nsp, byrow = TRUE); bounds <- r$dbl(2)
+    # HLM 8.1 (SSI's spatial example) kept a spatial file's COUNT column in the last slot, stored
+    # like an ID, while HLM 8.2 packs each row's values to the left, a COUNT included: drop the last
+    # column when it holds each row's number of neighbours (as a 0-based index) in nearly every row
+    if (nsp > 1) {
+      cnt <- rowSums(!is.na(k[, -nsp, drop = FALSE]))
+      if (mean(!is.na(k[, nsp]) & k[, nsp] + 1 == cnt) > 0.9) { k <- k[, -nsp, drop = FALSE]; nsp <- nsp - 1L }
+    }
     nb <- data.frame(L2ID = ids2)
     for (s in seq_len(nsp)) nb[[paste0("N", s)]] <- ids2[k[, s] + 1]
   }
@@ -230,6 +246,7 @@ read_mdm <- function(path) {
 .mdm_hcm3 <- function(r) {
   r$skip(14)
   h <- r$int(13); nv <- h[1:4]; R <- h[6]; C <- h[7]; L <- h[8]; flags <- h[9:10]; src <- h[11]; .mdm_set_ids(r, src)
+  nested <- h[13] == 1L   # rows nested within clusters (set when the MDM file is made; HCM3's "(row by column) within clusters")
   nm <- .mdm_split(r$names(sum(nv) + 4), nv)
   paths <- r$paths(4)
   r$dbl(sum(nv))
@@ -244,7 +261,7 @@ read_mdm <- function(path) {
   rid <- unlist(rid)
   L1 <- cbind(data.frame(ROWID = rep(rid, cnt), COLID = unlist(cc), CLUSID = unlist(kk)), .mdm_rows(unlist(l1), nv[1], nm[[1]]))
   c(list(level1 = L1, rows = .mdm_frame(rid, "ROWID", rv, nm[[2]]), cols = cols, clusters = clus,
-         row_id = "ROWID", col_id = "COLID", cluster_id = "CLUSID", paths = paths), .mdm_missing(flags), .mdm_source(src))
+         row_id = "ROWID", col_id = "COLID", cluster_id = "CLUSID", paths = paths, rows_nested = nested), .mdm_missing(flags), .mdm_source(src))
 }
 
 # HLMHCM: level-1 units in level-2 units, each level-2 unit in one cell of a row x column classification

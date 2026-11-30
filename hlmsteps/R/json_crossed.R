@@ -48,6 +48,8 @@ crossed_spec_from_list <- function(x, data) {
                                predictors_random = ch(l3[["predictors_random"]]))
     }
   }
+  uc <- ch(x$unit_center)
+  if (length(uc)) spec <- center_units_crossed(spec, uc)
   spec$settings$method <- if (kind == "crossed") .or(x$estimation$method, "ML") else "ML"
   if (kind == "hcm3") spec$settings$cumulative <- isTRUE(x$estimation$cumulative)
   spec
@@ -76,7 +78,7 @@ crossed_spec_to_list <- function(spec) {
     out })
   list(outcome = spec$outcome, distribution = if (!is.null(spec$settings$family)) list(family = spec$settings$family),
        level1 = lapply(seq_len(nrow(spec$l1)), function(i) list(var = spec$l1$var[i], center = spec$l1$center[i])),
-       equations = eqs,
+       equations = eqs, unit_center = if (length(spec$settings$unit_center)) as.list(spec$settings$unit_center),
        estimation = c(list(method = spec$settings$method), if (kind == "hcm3") list(cumulative = isTRUE(spec$settings$cumulative))))
 }
 

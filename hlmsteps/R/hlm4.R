@@ -78,7 +78,10 @@
   tab <- spec[[paste0("l", level)]]
   if (is.null(tab[[key]])) stop("there is no level-", level, " equation for ", key, " (check the equations above it)")
   for (v in predictors) if (!v %in% vars) stop("'", v, "' is not a level-", level, " variable")
-  center <- rep_len(vapply(center, match.arg, "", c("none", "grand")), length(predictors))
+  # "group": around the mean of the units within each unit one level up (HLM4's ",3" and ",4"
+  # codes: "centered around the level-3 / level-4 mean")
+  center <- rep_len(vapply(center, match.arg, "", c("none", "grand", "group")), length(predictors))
+  if (level == 4 && any(center == "group")) stop("level-4 predictors can be centered around the grand mean only")
   eq <- tab[[key]]; eq$preds <- predictors; eq$center <- stats::setNames(center, predictors)
   if (!is.null(random)) eq$random <- isTRUE(random)
   if (!is.null(intercept)) eq$int <- isTRUE(intercept)
@@ -141,11 +144,15 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
   ok <- stats::complete.cases(d[, unique(c(spec$outcome, spec$l1$var, l2u, l3u, l4u)), drop = FALSE]); d <- d[ok, , drop = FALSE]
   g2 <- match(d[[D$id2]], unique(d[[D$id2]])); g3 <- match(d[[D$id3]], unique(d[[D$id3]])); g4 <- match(d[[D$id4]], unique(d[[D$id4]]))
   first <- function(g) !duplicated(g)
-  cen <- function(x, center, g) { if (center == "none") return(x); u <- first(g); x - mean(x[u]) }
+  cen <- function(x, center, g, gp = NULL) {
+    if (center == "none") return(x); u <- first(g)
+    if (center == "group" && !is.null(gp)) { m <- tapply(x[u], gp[u], mean); return(x - m[as.character(gp)]) }
+    x - mean(x[u]) }
   x1 <- list(INTRCPT = rep(1, nrow(d)))
   for (i in seq_len(nrow(spec$l1))) { v <- spec$l1$var[i]
     x1[[toupper(v)]] <- switch(spec$l1$center[i], none = d[[v]], grand = d[[v]] - mean(d[[v]]), group = d[[v]] - stats::ave(d[[v]], g2)) }
-  w <- function(eq, term, g) if (term == "INTRCPT") 1 else { v <- eq$preds[toupper(eq$preds) == term]; cen(d[[v]], eq$center[[v]], g) }
+  up <- function(g) if (identical(g, g2)) g3 else if (identical(g, g3)) g4 else NULL
+  w <- function(eq, term, g) if (term == "INTRCPT") 1 else { v <- eq$preds[toupper(eq$preds) == term]; cen(d[[v]], eq$center[[v]], g, up(g)) }
   st <- .h4_structure(spec)
   X <- matrix(0, nrow(d), nrow(st), dimnames = list(NULL, st$label))
   for (k in seq_len(nrow(st))) X[, k] <- x1[[st$l1[k]]] * w(spec$l2[[st$l1[k]]], st$l2[k], g2) * w(spec$l3[[st$k3[k]]], st$l3[k], g3) * w(spec$l4[[st$k4[k]]], st$l4[k], g4)
@@ -191,8 +198,10 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
   }
   p <- pr$p; XMX <- tot[seq_len(p), seq_len(p), drop = FALSE]; XMy <- tot[seq_len(p), p + 1]; yMy <- tot[p + 1, p + 1]
   R <- tryCatch(chol(XMX), error = function(e) NULL); if (is.null(R)) return(if (detail) NULL else 1e100)
-  g <- backsolve(R, backsolve(R, XMy, transpose = TRUE)); s2 <- (yMy - sum(g * XMy)) / pr$n
-  dev <- ld + pr$n * log(2 * pi * s2) + pr$n
+  g <- backsolve(R, backsolve(R, XMy, transpose = TRUE))
+  if (!is.null(pr$s2fix)) {   # sigma^2 fixed (HLM's fixsigma2: in a normal model)
+    s2 <- pr$s2fix; dev <- ld + pr$n * log(2 * pi * s2) + (yMy - sum(g * XMy)) / s2
+  } else { s2 <- (yMy - sum(g * XMy)) / pr$n; dev <- ld + pr$n * log(2 * pi * s2) + pr$n }
   if (detail) list(dev = dev, gamma = g, s2 = s2, R = R, tops = tops) else dev
 }
 
@@ -209,7 +218,7 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
 
 .run_hlm4 <- function(spec, tol = 1e-12) {
   if (.nonnormal(spec)) return(.run_hlm4_pql(spec))
-  b <- .h4_build(spec); pr <- .h4_prep(b)
+  b <- .h4_build(spec); pr <- .h4_prep(b); pr$s2fix <- spec$settings$sigma2_fixed
   q2 <- pr$q2; q3 <- pr$q3; q4 <- pr$q4; diag_only <- spec$settings$tau == "diagonal"
   n2 <- .ntheta(q2, diag_only); n3 <- .ntheta(q3, diag_only); n4 <- .ntheta(q4, diag_only)
   Ls <- function(th) list(.theta_to_L(th[seq_len(n2)], q2, diag_only), .theta_to_L(th[n2 + seq_len(n3)], q3, diag_only),
@@ -235,7 +244,7 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
   fit <- list(spec = spec, build = b, gamma = g, vcov = V, vcov_robust = NULL, sigma2 = s2,
               tau2 = mkT(L[[1]], colnames(b$Z2)), tau3 = mkT(L[[2]], colnames(b$Z3)), tau4 = mkT(L[[3]], colnames(b$Z4)),
               deviance = fin$dev, n = pr$n, J = pr$J, K = pr$K3, L = pr$K4, method = "ML", converged = isTRUE(best$conv_ok),
-              npar = pr$p + 1 + (if (diag_only) q2 + q3 + q4 else (q2 * (q2 + 1) + q3 * (q3 + 1) + q4 * (q4 + 1)) / 2))
+              npar = pr$p + is.null(pr$s2fix) + (if (diag_only) q2 + q3 + q4 else (q2 * (q2 + 1) + q3 * (q3 + 1) + q4 * (q4 + 1)) / 2))
   fit$optimizer <- best
   fit$iter_info <- .iter_opt(best, best$check, starts = 3, evaluations = ev_all)
   fit$df <- .h4_df(fit)

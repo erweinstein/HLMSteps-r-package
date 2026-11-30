@@ -70,6 +70,16 @@ spatial <- function(spec, neighbors) {
   f <- function(par) { z <- core(par); if (is.null(z)) 1e100 else z$dev }
   st <- c(log(fit0$sigma2), log(fit0$tau2[1, 1]), 0)
   r <- .nlminb_guarded(st, f, lower = c(-Inf, -Inf, lo + 1e-6), upper = c(Inf, Inf, hi - 1e-6), control = list(rel.tol = 1e-13, eval.max = 3000, iter.max = 2000))
+  conv <- r$convergence == 0
+  if (!conv) {
+    # nlminb can stop with "singular convergence" at the maximum (SSI's Chicago example, Nov 30);
+    # polish with BFGS and count the fit as converged when that changes nothing
+    lo3 <- lo + 1e-6; hi3 <- hi - 1e-6
+    fb <- function(p) if (p[3] <= lo3 || p[3] >= hi3) 1e100 else f(p)
+    o <- stats::optim(r$par, fb, method = "BFGS", control = list(reltol = 1e-15, maxit = 500))
+    if (o$value < r$objective) r$par <- o$par
+    conv <- o$convergence == 0 && abs(r$objective - o$value) < 1e-6
+  }
   z <- core(r$par)
   V <- solve(z$XVX); g0 <- stats::setNames(z$gamma, colnames(X)); dimnames(V) <- list(names(g0), names(g0))
   Sb <- z$Sb
@@ -80,7 +90,7 @@ spatial <- function(spec, neighbors) {
                        # covariances divided by J(J - 1)/2, i.e. twice their average (checked on two runs)
                        avg_var = mean(diag(Sb)), avg_cov_hlm = 2 * mean(Sb[row(Sb) != col(Sb)]),
                        avg_cov = mean(Sb[row(Sb) != col(Sb)]), avg_cov_neighbours = mean(Sb[W > 0]),
-                       converged = r$convergence == 0)
+                       converged = conv)
   fit0$spec <- spec
   fit0
 }

@@ -29,7 +29,7 @@
   tt <- trimws(strsplit(main, "+", fixed = TRUE)[[1]]); tt <- tt[nzchar(tt)]
   rnd <- any(toupper(tt) == "RANDOM"); tt <- tt[toupper(tt) != "RANDOM"]
   nm <- toupper(sub(",.*", "", tt))
-  cen <- vapply(tt, function(x) if (grepl(",", x)) switch(trimws(sub(".*,", "", x)), "1" = "group", "2" = "grand", "none") else "none", "")
+  cen <- vapply(tt, function(x) if (grepl(",", x)) switch(trimws(sub(".*,", "", x)), "1" = "group", "2" = "grand", "3" = "group", "4" = "group", "none") else "none", "")
   list(names = nm, center = unname(cen), random = rnd, explore = tolower(explore))
 }
 
@@ -73,6 +73,37 @@ read_hlm_command <- function(x, data, occasion = data$mdm_occasion) {
   lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
   key <- tolower(sub(":.*", "", lines)); val <- sub("^[^:]*:", "", lines)
   warn <- character(0)
+  # A multinomial model with M categories: HLM's window program writes one block of model lines
+  # (a level1: line and its level2:/level3: lines) for each of categories 0 to M - 2. Each block is
+  # read on its own, and where a later category's equation differs from category 0's, it becomes
+  # an equation for that category (level2(category = m)).
+  i1 <- which(key == "level1")
+  if (length(i1) > 1 && !inherits(data, "hlm_data_crossed") &&
+      grepl("^multinomial", tolower(.or(val[key == "nonlin"][1], "")))) {
+    lev <- key %in% c("level1", "level2", "level3", "level4")
+    blk <- cumsum(key == "level1"); other <- lines[!lev]
+    rs <- lapply(seq_along(i1), function(b) read_hlm_command(c(other, lines[lev & blk == b]), data, occasion = occasion))
+    if (length(unique(lapply(rs, function(r) r$model$level1))) > 1)
+      stop("the categories' level1: lines differ; HLM uses the same level-1 model for every category")
+    out <- rs[[1]]
+    same <- function(a, b) isTRUE(all.equal(a, b))
+    for (b in seq_along(rs)[-1]) {
+      m <- rs[[b]]$model
+      for (e in m$level2) {
+        e0 <- Filter(function(z) identical(z$coef, e$coef), out$model$level2)
+        if (!length(e0) || !same(e0[[1]], e)) out$model$level2[[length(out$model$level2) + 1]] <- c(e, list(category = b - 1L))
+      }
+      for (e in m$level3) {
+        e0 <- Filter(function(z) identical(z$coef, e$coef) && identical(z$l2coef, e$l2coef) && is.null(z$category), out$model$level3)
+        if (!length(e0) || !same(e0[[1]], e)) out$model$level3[[length(out$model$level3) + 1]] <- c(e, list(category = b - 1L))
+      }
+    }
+    out$warnings <- unique(unlist(lapply(rs, `[[`, "warnings"))); out$mdm <- mdm
+    if (length(rs) != .or(out$model$distribution$categories, length(rs) + 1) - 1)
+      out$warnings <- c(out$warnings, sprintf("The file has %d category blocks for %d categories; categories without a block use category 0's equations.",
+                                              length(rs), out$model$distribution$categories))
+    return(out)
+  }
   vars <- function(lev) switch(as.character(lev), "1" = data$l1vars, "2" = data$l2vars, "3" = data$l3vars, "4" = data$l4vars)
   match_var <- function(nm, lev) {
     v <- vars(lev); hit <- v[toupper(v) == toupper(nm)]
@@ -180,7 +211,12 @@ read_hlm_command <- function(x, data, occasion = data$mdm_occasion) {
     level1_variance = if (!is.null(het) && tolower(het) != "n") as.list(vapply(trimws(strsplit(het, ",")[[1]]), match_var, "", lev = 1)),
     firc = if (startsWith(tolower(.or(one("firc"), "n")), "y")) list(compat = TRUE),
     known_variance = if (!is.null(vk <- one("varianceknown")) && !tolower(vk) %in% c("none", "n", "")) match_var(vk, 1),
+    sigma2_fixed = if (fam == "normal" && !is.null(fs) && length(level4)) as.numeric(fs),
+    # HLM2's spatial dependence model (the neighbours are in the MDM file, or a spatial file)
+    spatial = if (startsWith(tolower(.or(one("dospatialcorrelation"), "n")), "y")) TRUE,
     estimation = est))
+  if (fam == "normal" && !is.null(fs) && !length(level4))
+    warn <- c(warn, sprintf("fixsigma2:%s (sigma-squared held fixed in a normal model) is read for four-level models only; here sigma-squared is estimated.", fs))
   re <- one("r_e_model")
   if (!is.null(re)) {
     # HMLM / HMLM2: the level-1 covariance structure (the occasion indicators come from the MDM file)
@@ -204,7 +240,7 @@ read_hlm_command <- function(x, data, occasion = data$mdm_occasion) {
     }
   }
   if (!is.null(model$firc)) warn <- c(warn, "firc:y: HLM's own FIRC iterations are used (their estimates depend on where random slopes' predictors are centered); turn that off in Other settings for the maximum of the FIRC likelihood.")
-  used <- c("level1", "level2", "level3", "level4", "nonlin", "fixsigma2", "mlf", "laplace", "agq", "ci_gridsearch", "taylor",
+  used <- c("level1", "level2", "level3", "level4", "nonlin", "fixsigma2", "dospatialcorrelation", "mlf", "laplace", "agq", "ci_gridsearch", "taylor",
             "level1weight", "level2weight", "level3weight", "level4weight", "heterol1var", "constrain", "firc", "hypoth", "title",
             "varianceknown", "r_e_model", "lvr", paste0("gamma", 1:5))
   harmless <- c("numit", "stopval", "fixtau", "fixtau2", "fixtau3", "fixtaupi", "fixtaubeta", "fixtaugamma", "lev1ols", "accel",
@@ -241,34 +277,45 @@ write_hlm_command <- function(spec, mdm = NULL, title = "HLMSteps model", imputa
   x <- hlm_spec_to_list(spec); st <- spec$settings; d <- spec$data
   hm <- st$hmlm
   four <- identical(spec$levels, 4)
-  cen <- function(c, lev) switch(c, group = if (lev == 1) ",1" else ",1", grand = ",2", "")
+  # HLM4 writes ",4" for a level-3 predictor centered around the level-4 mean (SSI's literacy example);
+  # ",3" for a level-2 predictor centered around the level-3 mean follows the same pattern
+  cen <- function(c, lev) switch(c, group = if (identical(spec$levels, 4) && lev >= 2) paste0(",", lev + 1) else ",1", grand = ",2", "")
   up <- toupper
   ord1 <- order(match(vapply(x$level1, `[[`, "", "var"), d$l1vars))
   l1 <- x$level1[ord1]
   out <- c(if (!is.null(mdm)) paste0("#WHLM CMD FILE FOR ", mdm),
            if (length(imputation_mdm)) paste0("#MULTIPLE IMPUTATION MDM:", unlist(imputation_mdm)))
+  model_lines <- function(x) {
+  out <- character(0)
   out <- c(out, paste0("level1:", up(x$outcome), "=", paste(c(if (!isFALSE(x$intercept)) "INTRCPT1",
-           vapply(l1, function(t) paste0(up(t$var), cen(t$center, 1)), "")), collapse = "+"), "+RANDOM"))
-  eq_rhs <- function(e, int, lev, rnd_slash = TRUE) {
-    pr <- unlist(e$predictors); ce <- unlist(e$center); if (is.null(ce)) ce <- rep("none", length(pr))
-    tt <- c(if (!isFALSE(e$intercept)) int, if (length(pr)) paste0(up(pr), vapply(ce, cen, "", lev = lev)))
-    paste0(paste(c(tt, if (isTRUE(e$random)) "random"), collapse = "+"), if (rnd_slash && !four) "/" else "",
-           if (length(e$explore)) paste(up(unlist(e$explore)), collapse = ","))
-  }
-  coefs <- c(if (!isFALSE(x$intercept)) "intercept", vapply(l1, `[[`, "", "var"))
-  for (cf in coefs) {
-    same <- function(a, b) isTRUE(unname(a) == unname(b))
-    e2 <- Filter(function(e) same(e$coef, cf), x$level2)[[1]]
-    out <- c(out, paste0("level2:", if (cf == "intercept") "INTRCPT1" else up(cf), "=", eq_rhs(e2, "INTRCPT2", 2)))
-    if (spec$levels >= 3) for (l2 in c(if (!isFALSE(e2$intercept)) "intercept", unlist(e2$predictors))) {
-      e3 <- Filter(function(e) same(e$coef, cf) && same(e$l2coef, l2), x$level3)[[1]]
-      out <- c(out, paste0("level3:", if (l2 == "intercept") "INTRCPT2" else up(l2), "=", eq_rhs(e3, "INTRCPT3", 3)))
-      if (four) for (l3 in c(if (!isFALSE(e3$intercept)) "intercept", unlist(e3$predictors))) {
-        e4 <- Filter(function(e) same(e$coef, cf) && same(e$l2coef, l2) && same(e$l3coef, l3), x$level4)[[1]]
-        out <- c(out, paste0("level4:", if (l3 == "intercept") "INTRCPT3" else up(l3), "=", eq_rhs(e4, "INTRCPT4", 4)))
+             vapply(l1, function(t) paste0(up(t$var), cen(t$center, 1)), "")), collapse = "+"), "+RANDOM"))
+    eq_rhs <- function(e, int, lev, rnd_slash = TRUE) {
+      pr <- unlist(e$predictors); ce <- unlist(e$center); if (is.null(ce)) ce <- rep("none", length(pr))
+      tt <- c(if (!isFALSE(e$intercept)) int, if (length(pr)) paste0(up(pr), vapply(ce, cen, "", lev = lev)))
+      paste0(paste(c(tt, if (isTRUE(e$random)) "random"), collapse = "+"), if (rnd_slash && !four) "/" else "",
+             if (length(e$explore)) paste(up(unlist(e$explore)), collapse = ","))
+    }
+    coefs <- c(if (!isFALSE(x$intercept)) "intercept", vapply(l1, `[[`, "", "var"))
+    for (cf in coefs) {
+      same <- function(a, b) isTRUE(unname(a) == unname(b))
+      e2 <- Filter(function(e) same(e$coef, cf), x$level2)[[1]]
+      out <- c(out, paste0("level2:", if (cf == "intercept") "INTRCPT1" else up(cf), "=", eq_rhs(e2, "INTRCPT2", 2)))
+      if (spec$levels >= 3) for (l2 in c(if (!isFALSE(e2$intercept)) "intercept", unlist(e2$predictors))) {
+        e3 <- Filter(function(e) same(e$coef, cf) && same(e$l2coef, l2), x$level3)[[1]]
+        out <- c(out, paste0("level3:", if (l2 == "intercept") "INTRCPT2" else up(l2), "=", eq_rhs(e3, "INTRCPT3", 3)))
+        if (four) for (l3 in c(if (!isFALSE(e3$intercept)) "intercept", unlist(e3$predictors))) {
+          e4 <- Filter(function(e) same(e$coef, cf) && same(e$l2coef, l2) && same(e$l3coef, l3), x$level4)[[1]]
+          out <- c(out, paste0("level4:", if (l3 == "intercept") "INTRCPT3" else up(l3), "=", eq_rhs(e4, "INTRCPT4", 4)))
+        }
       }
     }
+    out
   }
+  # a multinomial model with equations set for one category: one block of model lines per
+  # category (0 to M - 2), as HLM's window program writes them
+  if (identical(st$family, "multinomial") && (length(spec$l2cat) || length(spec$l3cat))) {
+    for (m in 0:(st$categories - 2)) out <- c(out, model_lines(hlm_spec_to_list(.cat_spec(spec, m))))
+  } else out <- c(out, model_lines(x))
   if (!is.null(hm)) {
     # HMLM and HMLM2 (the indicators are in the MDM file; full ML)
     re <- switch(hm$structure, unrestricted = "UNRESTRICTED", homogeneous = "HOMOL1VAR", heterogeneous = "HETL1VAR", ar1 = "AUTOREG",
@@ -287,7 +334,7 @@ write_hlm_command <- function(spec, mdm = NULL, title = "HLMSteps model", imputa
     if (!isTRUE(st$overdispersion)) out <- c(out, "fixsigma2:1.000000")
     if (identical(st$method, "AGQ")) out <- c(out, paste0("agq:y,100,", .or(st$agq_points, 10)))
     if (identical(st$method, "EMLaplace2")) out <- c(out, "laplace:y,100")
-  } else out <- c(out, "numit:100", "stopval:0.0000010000")
+  } else out <- c(out, "numit:100", "stopval:0.0000010000", if (!is.null(st$sigma2_fixed)) paste0("fixsigma2:", formatC(st$sigma2_fixed, format = "f", digits = 6)))
   w <- st$weights
   # each program's own keywords, as HLM's window program writes them: HLM3 and HLM4 don't read
   # fixtau:, and in batch mode they stop to ask about residual files and LVR the file doesn't mention

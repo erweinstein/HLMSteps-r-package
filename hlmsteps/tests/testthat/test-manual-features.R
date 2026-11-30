@@ -194,7 +194,7 @@ test_that("the spatial dependence model matches HLM2 (HSB on a 10 x 16 grid)", {
   near(c(sp$sigma2, sp$tau, sp$rho), c(39.14823, 8.49307, -0.09377), 1e-4)
   near(sp$gamma, 12.636164, 2e-4); near(sqrt(diag(sp$vcov)), 0.224185, 1e-6)
   near(sp$deviance - log(2 * pi), 47113.342138, 1e-4); near(sp$chisq, 0.63020, 1e-4)
-  near(c(sp$avg_var, sp$avg_cov_hlm), c(8.555674, -0.018314), 1e-5)
+  near(c(sp$avg_var, sp$avg_cov_hlm), c(8.555674, -0.018314), 2e-5)   # HLM stops its EM run 1e-5 short
   expect_output(print(f), "rho")
 })
 

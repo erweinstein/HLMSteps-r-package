@@ -27,10 +27,12 @@ test_that("HCM2 command files are written and read back, with hypotheses", {
   expect_identical(crossed_spec_to_list(crossed_spec_from_list(r$model, d)), crossed_spec_to_list(sp))
   expect_equal(r$hypotheses, hyp)
   expect_length(r$warnings, 0)
-  # an untagged predictor is fixed, as in HCM2; centered row predictors are noted
+  # an untagged predictor is fixed, as in HCM2; ",2" centers it around the mean over row units
   r2 <- read_hlm_command(sub("DEPRIVE\\(random\\)", "DEPRIVE,2", txt), d)
   expect_length(r2$model$equations[[1]]$row_random_predictors, 0)
-  expect_match(unlist(r2$warnings), "doesn't center row", all = FALSE)
+  expect_length(r2$warnings, 0)
+  expect_identical(toupper(unlist(r2$model$unit_center)), "DEPRIVE")
+  expect_true(any(grepl("DEPRIVE(fixed),2", write_hlm_command(crossed_spec_from_list(r2$model, d), title = "c2"), fixed = TRUE)))
   # the file of another kind of program
   expect_error(read_hlm_command(txt, hlm_data(utils::read.csv(ex("hsb1.csv")), utils::read.csv(ex("hsb2.csv")), id2 = "id")), "cross-classified")
   f <- run_crossed(crossed_spec_from_list(r$model, d))
