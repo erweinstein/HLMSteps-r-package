@@ -220,10 +220,14 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
 #' Bernoulli, binomial and Poisson models (PQL): L1RESID is the working residual.
 #' @param fit fitted two- or three-level model.
 #' @param compat reproduce HLM 8.2's fitted values for weighted runs (two levels).
+#'   Given explicitly as `TRUE`, it also reproduces HLM2's FITVAL in FIRC runs with a
+#'   Bernoulli, binomial or Poisson outcome for units without sufficient data (the
+#'   unit intercept's EB estimate in place of the slope's; a run's own compat setting
+#'   doesn't do this).
 #' @export
 residuals_level1 <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
   if (fit$spec$levels == 3) return(.residuals3_level1(fit))
-  if (fit$spec$levels == 2 && !identical(.or(fit$spec$settings$family, "normal"), "normal")) return(.residuals_pql(fit, 1))
+  if (fit$spec$levels == 2 && !identical(.or(fit$spec$settings$family, "normal"), "normal")) return(.residuals_pql(fit, 1, compat = !missing(compat) && isTRUE(compat)))
   if (fit$spec$levels != 2 || !identical(fit$spec$settings$family, "normal")) stop("implemented for two-level linear models")
   b <- fit$build; spec <- fit$spec; st <- b$st
   r2 <- residuals(fit)
@@ -396,6 +400,14 @@ residuals3 <- function(fit) {
   nm2 <- ifelse(lab2 == "INTRCPT", "INTRCPT1", lab2); nmA <- ifelse(labA == "INTRCPT", "INTRCPT1", labA)
   L2 <- data.frame(L3ID = b$u2[[spec$data$id3]], L2ID = b$u2[[spec$data$id2]], NJK = lengths(kids))
   ols2 <- .ols_pi(fit)
+  # a level-1 coefficient random at level 3 but not at level 2 enters the child's OLS at
+  # its school's EB coefficient (EC), not at gamma alone (HLM3, found Nov 29, 2026 on EG,
+  # Poisson FIRC: OLINTRCP exact to 2e-8; it had been up to 0.24 off; see validation/)
+  adj <- which(!(sub("/.*", "", lab3) %in% lab2))
+  if (length(adj) && !weighted) {
+    fa <- fit; fa$build$y <- b$y - rowSums(b$Z3[, adj, drop = FALSE] * EB3[b$g3, adj, drop = FALSE])
+    ols2 <- .ols_pi(fa)
+  }
   ol2 <- ols2 - fv2
   if (weighted) {
     # HLM3: OL = sqrt(w2) (the child's own OLS on the data, weighted by w1, minus the
@@ -484,7 +496,7 @@ residuals3 <- function(fit) {
 #     non-random coefficients plus Z times the unit's OLS coefficients on the working
 #     model, SIGMA = sigma, then the level-1 predictors, the outcome and the level-2
 #     predictors.
-.residuals_pql <- function(fit, level) {
+.residuals_pql <- function(fit, level, compat = FALSE) {
   spec <- fit$spec; b <- fit$build
   fam_name <- .or(spec$settings$family, "normal")
   if (!fam_name %in% c("bernoulli", "binomial", "poisson"))
@@ -551,6 +563,25 @@ residuals3 <- function(fit) {
   olsfv <- fixed_nonr + rowSums(Zf * beta[b$g2, , drop = FALSE]) * (if (weighted) sqrt(b$weights$w2[b$g2]) else 1)
   out <- data.frame(L2ID = b$d[[spec$data$id2]], L1RESID = (b$y - mu) / w, FITVAL = eta - off,
                     OLS_FITVAL = olsfv, SIGMA = sqrt(s2))
+  if (firc && compat) {
+    # HLM2's FIRC PQL level-1 file (found Nov 29, 2026 on HSB, HIACH on FEMALE grand-mean
+    # centered, random slope): for units without sufficient data (no OLS coefficients,
+    # here the 37 single-sex schools) FITVAL takes the unit intercept's EB estimate where
+    # the slope's EB belongs, eb0 + x (gamma + eb0), while L1RESID is still the working
+    # variate (at the EB predictor) minus that FITVAL. Exact (1e-13) for one random slope;
+    # with more slopes each is assumed to take the intercept's EB the same way. Only when
+    # residuals_level1(compat = TRUE) is asked for explicitly: a run's compat setting (on
+    # in the HLMSteps app) keeps the consistent values, as for HLM4's level-1 FITVAL.
+    r2 <- .residuals_pql(fit, 2)
+    eb <- as.matrix(r2[, grep("^EB", names(r2)), drop = FALSE])
+    bad <- is.na(beta[b$g2, 1])
+    if (any(bad) && ncol(eb) > 1) {
+      zs <- Zf[, -1, drop = FALSE]; ebs <- eb[b$g2, -1, drop = FALSE]
+      shift <- rowSums(zs * (eb[b$g2, 1] - ebs))
+      out$FITVAL[bad] <- out$FITVAL[bad] + shift[bad]
+      out$L1RESID[bad] <- (eta - off + (b$y - mu) / w - out$FITVAL)[bad]
+    }
+  }
   for (i in seq_len(nrow(spec$l1))) out[[toupper(spec$l1$var[i])]] <- b$x1[[toupper(spec$l1$var[i])]]
   out[[toupper(spec$outcome)]] <- b$y
   for (v in unique(unlist(lapply(spec$l2, `[[`, "preds")))) out[[toupper(v)]] <- b$d[[v]]

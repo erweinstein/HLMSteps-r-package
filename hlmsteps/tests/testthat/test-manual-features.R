@@ -1,3 +1,6 @@
+# Slow (checked against HLM runs); run with NOT_CRAN=true or devtools::test().
+skip_on_cran()
+
 # Features described in the HLM 8 manual, checked against HLM 8.2 runs (Nov 12, 2026).
 x <- function(f) system.file("extdata", f, package = "hlmsteps")
 near <- function(a, b, tol) testthat::expect_lt(max(abs(unname(a) - unname(b))), tol)

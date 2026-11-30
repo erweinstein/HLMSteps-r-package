@@ -1,3 +1,6 @@
+# Slow (checked against HLM runs); run with NOT_CRAN=true or devtools::test().
+skip_on_cran()
+
 x <- function(f) system.file("extdata", f, package = "hlmsteps")
 ns <- asNamespace("hlmsteps")
 # evaluate an expression with each backend

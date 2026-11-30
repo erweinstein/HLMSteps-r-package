@@ -1,3 +1,6 @@
+# Slow (checked against HLM runs); run with NOT_CRAN=true or devtools::test().
+skip_on_cran()
+
 x <- function(f) system.file("extdata", f, package = "hlmsteps")
 
 test_that("the native Gibbs sampler's posterior means are close to ML (two and three levels)", {

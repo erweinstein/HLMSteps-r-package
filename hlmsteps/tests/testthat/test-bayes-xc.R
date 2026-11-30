@@ -1,3 +1,6 @@
+# Slow (checked against HLM runs); run with NOT_CRAN=true or devtools::test().
+skip_on_cran()
+
 test_that("Bayesian HCM3 and HLMHCM models (Nov 22)", {
   x <- function(f) system.file("extdata", f, package = "hlmsteps")
   r <- function(k) read.csv(x(paste0("sim_hcm3_", k, ".csv")))
