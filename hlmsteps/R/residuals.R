@@ -59,6 +59,11 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
   weighted <- !is.null(fit$weights)
   # PQL working models (.residuals_pql): HLM2's PV leaves out the fixed-effects term, as for weighted runs
   nofix <- isTRUE(fit$pv_without_fixed)
+  # Full ML (found Nov 29 on HSB, as SSI's FAQ "Calculating posterior variances" says): HLM2's
+  # PV leaves out the fixed-effects term (it is there only under REML), and there are no PVC
+  # columns
+  ml <- identical(fit$method, "ML")
+  nofix <- nofix || ml
   b <- fit$build; spec <- fit$spec; st <- b$st
   rand <- colnames(b$Z2); q <- length(rand)
   Tm <- fit$tau2; s2 <- fit$sigma2; Vg <- fit$vcov; g <- fit$gamma
@@ -75,7 +80,7 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
     for (k in seq_len(q)) { cols <- which(st$l1 == rand[k]); Wm[, k + (cols - 1) * q] <- b$W2[[rand[k]]] }
     uu <- .units0(idx)
     rr <- .Call("wrap__rs_resid2", as.numeric(e), as.numeric(b$Z2), as.numeric(b$X), as.integer(q), as.integer(p), uu$ord, uu$ptr,
-                as.numeric(Tm), as.numeric(s2), as.numeric(Vg), as.numeric(Wm), weighted, .cores(), PACKAGE = "hlmsteps")
+                as.numeric(Tm), as.numeric(s2), as.numeric(Vg), as.numeric(Wm), weighted || nofix, .cores(), PACKAGE = "hlmsteps")
     EB[] <- rr$EB; MD <- rr$MD; pvm <- matrix(rr$PV, J); pvcm <- matrix(rr$PVC, J)
     PV <- lapply(seq_len(J), function(j) matrix(pvm[j, ], q, q)); PVC <- lapply(seq_len(J), function(j) matrix(pvcm[j, ], q, q))
   } else for (j in seq_len(J)) {
@@ -99,8 +104,13 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
   }
   nm <- ifelse(rand == "INTRCPT", "INTRCPT1", rand)
   out <- data.frame(L2ID = b$u2[[spec$data$id2]], NJ = lengths(idx))
-  r <- rank(MD, ties.method = "first")
-  out$CHIPCT <- .chipct((r - 0.5) / J, q)
+  # MDIST is missing where n_j <= q (SSI's note "Missing values of MDIST and CHIPCT"; checked
+  # Nov 29 on radon: the 11 counties with 1 or 2 houses, two random effects), and those units
+  # take the lowest ranks for CHIPCT (missing too), whose quantiles still use all J units, as
+  # in FIRC runs. (Units whose slope's predictor doesn't vary keep their MDIST, as in HLM2.)
+  if (q) MD[lengths(idx) <= q] <- NA_real_
+  r <- rank(ifelse(is.na(MD), -Inf, MD), ties.method = "first")
+  out$CHIPCT <- ifelse(is.na(MD), NA_real_, .chipct((r - 0.5) / J, q))
   out$MDIST <- MD
   # HLM's three dispersion columns. HLM 8.2 (compat) doesn't center y and r at the
   # unit mean; the manual's example output (an earlier build) does.
@@ -125,7 +135,7 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
   for (k in seq_along(coefs)) out[[paste0("FV", nma[k])]] <- fvall[[k]]
   for (k in seq_along(coefs)) out[[paste0("EC", nma[k])]] <- fvall[[k]] + (if (coefs[k] %in% rand) EB[, match(coefs[k], rand)] else 0)
   for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PV", a - 1, bb - 1)]] <- vapply(PV, function(m) m[a, bb], 1)
-  if (!weighted) for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PVC", a - 1, bb - 1)]] <- vapply(PVC, function(m) m[a, bb], 1)
+  if (!weighted && !ml) for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PVC", a - 1, bb - 1)]] <- vapply(PVC, function(m) m[a, bb], 1)
   if (weighted) {
     # HLM2 leaves these out (missing) for weighted runs
     for (v in c("CHIPCT", "MDIST", "LNTOTVAR", "OLSRSVAR", "MDRSVAR", paste0("OL", nm))) out[[v]] <- NA_real_

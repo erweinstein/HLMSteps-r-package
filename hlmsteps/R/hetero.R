@@ -156,3 +156,31 @@ known_variance <- function(spec, variable) {
   S[idx] <- se; S[idx[, 2:1, drop = FALSE]] <- se
   list(sigma2 = NA, tau2 = S, tau3 = matrix(0, 0, 0))
 }
+
+#' Test of homogeneity of the level-1 variance (HLM2's "Test homogeneity of level-1 variance")
+#'
+#' The statistic that HLM2 prints when the option
+#' is set (batch keyword \code{homvar:y}; SSI's FAQ "Level-1 variance: homogeneous or
+#' heterogeneous?" cites Bryk and Raudenbush's text, pp. 207-211, for it): for each level-2 unit with sufficient data and
+#' \eqn{n_j > q} (\eqn{q} random level-1 coefficients), \eqn{S_j^2} is its residual variance
+#' from its own OLS regression on the random coefficients (fixed slopes treated as known),
+#' \eqn{d_j = (\ln S_j^2 - \sum f_j \ln S_j^2 / \sum f_j) / \sqrt{2 / f_j}} with
+#' \eqn{f_j = n_j - q}, and \eqn{H = \sum d_j^2} is referred to a chi-square on (units - 1)
+#' d.f. As in HLM 8.2 (and its residual file's OLSRSVAR), \eqn{S_j^2 = (SSR_j + 1)/f_j};
+#' checked against HLM2 on HSB (245.76576 on 159 d.f.) and radon (63.83435 on 56 d.f.;
+#' 57 of the 85 counties used).
+#' @param fit a two-level linear fit (\code{run_model()}), without weights.
+#' @param compat \code{TRUE} for HLM's p-value approximation.
+#' @return a list: \code{chisq}, \code{df}, \code{p}, \code{units}.
+#' @export
+homogeneity_test <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
+  if (!identical(fit$spec$levels, 2) || !identical(.or(fit$family, "normal"), "normal") || !is.null(fit$weights) ||
+      !is.null(fit$hetero) || is.null(fit$unit_ols))
+    stop("the homogeneity test is for two-level linear models without weights or a level-1 variance model")
+  u <- fit$unit_ols; q <- ncol(fit$build$Z2); nj <- as.numeric(lengths(split(seq_along(fit$build$y), fit$build$g2)))
+  ok <- u$suff & nj > q
+  f <- nj[ok] - q; ls2 <- log((u$ssr[ok] + 1) / f)
+  d <- (ls2 - sum(f * ls2) / sum(f)) / sqrt(2 / f)
+  H <- sum(d^2); df <- sum(ok) - 1
+  list(chisq = H, df = df, p = p_chisq(H, df, compat), units = sum(ok))
+}

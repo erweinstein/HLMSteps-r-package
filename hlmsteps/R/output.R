@@ -250,7 +250,12 @@ print.summary_hlm_fit <- function(x, ...) {
     cat("(Standard errors by Rubin's rules; no deviance is given for averaged results.)\n")
   } else cat("\n(PQL gives no deviance: its likelihood is only approximate. Use estimation(method = \"AGQ\") for deviance tests.)\n")
   .print_fixed(x$fixed, three, "Final estimation of fixed effects:", compat)
-  if (!is.null(x$robust)) .print_fixed(x$robust, three, "Final estimation of fixed effects (with robust standard errors):", compat)
+  if (!is.null(x$robust)) {
+    .print_fixed(x$robust, three, "Final estimation of fixed effects (with robust standard errors):", compat)
+    # HLM 8.2 adds this when any d.f. is below 20 (checked Nov 29: 19 gives it, 20 doesn't)
+    if (any(x$robust$df < 20, na.rm = TRUE))
+      cat("\nThe robust standard errors are appropriate for datasets having a moderate to large number\nof level-2 units. These data do not meet this criterion.\n")
+  }
   if (!is.null(fit$fmi)) {
     cat("\nFraction of missing information", if (!is.null(fit$fmi_robust)) "(model-based, robust)", "\n")
     for (k in seq_along(fit$fmi)) cat(sprintf("    %-10s %10.5f%s\n", x$fixed$effect[k], fit$fmi[k],

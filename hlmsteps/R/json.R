@@ -362,6 +362,7 @@ hlm_results <- function(fit) {
          effects = lapply(seq_along(h$coef), function(i) list(effect = names(h$coef)[i], coefficient = unname(h$coef[i]),
                                                               se = unname(h$se[i]), z = h$z[i], p = h$p[i])),
          deviance_homogeneous = h$deviance_hom, npar_homogeneous = h$npar_hom, chisq = h$chisq, df = h$df, p = h$p_hom),
+       homogeneity = tryCatch(homogeneity_test(fit), error = function(e) NULL),
        exploratory = if (!is.null(sm$exploratory)) tab(as.data.frame(sm$exploratory)),
        hmlm = .hmlm_results(fit),
        tau_ci = .serve_tau_ci(fit), least_squares = .serve_ls(fit), vcov = .serve_vcov(fit),
