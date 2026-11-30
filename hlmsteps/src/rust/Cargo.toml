@@ -1,0 +1,20 @@
+[package]
+name = 'hlmsteps'
+publish = false
+version = '0.0.1'
+edition = '2021'
+rust-version = '1.84'
+
+[lib]
+crate-type = [ 'staticlib' ]
+name = 'hlmsteps'
+
+[dependencies]
+extendr-api = '0.8'
+faer = { version = '0.22', default-features = false, features = ['std', 'linalg', 'sparse', 'sparse-linalg'] }
+
+rayon = '1.10'
+
+[profile.release]
+lto = true
+codegen-units = 1

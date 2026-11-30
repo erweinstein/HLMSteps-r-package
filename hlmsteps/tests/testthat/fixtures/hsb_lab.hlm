@@ -1,0 +1,24 @@
+#WHLM CMD FILE FOR C:\data\hsb.mdm
+level1:MATHACH=INTRCPT1+SES,1+RANDOM
+level2:INTRCPT1=INTRCPT2+SECTOR,2+random/
+level2:SES=INTRCPT2+SECTOR+random/
+nonlin:n
+numit:100
+stopval:0.0000010000
+fixtau:3
+lev1ols:10
+accel:5
+level1weight:none
+level2weight:none
+varianceknown:none
+hypoth:n
+resfil1:n
+resfil2:n
+homvar:n
+constrain:0,1,0,1
+heterol1var:n
+lvr:n
+title:lab
+output:C:\data\lab.html
+fulloutput:n
+mlf:y

@@ -1,0 +1,11 @@
+*.o
+*.so
+*.dll
+*.Rcheck/
+*.tar.gz
+src/Makevars
+hlmsteps/src/Makevars
+hlmsteps/src/rust/target/
+hlmsteps/src/rust/vendor/
+.Rhistory
+.RData
