@@ -1,3 +1,6 @@
+# Slow (checked against HLM runs); run with NOT_CRAN=true or devtools::test().
+skip_on_cran()
+
 # HLM3 residual files on EG (HLM 8.2, numit 20000, stopval 1e-10; Nov 28, 2026):
 # a level-2 coefficient with no level-3 random effect is held at its level-3
 # fitted value in each school's GLS fit (OL, the level-3 chi-squares, the level-2
@@ -202,6 +205,20 @@ test_that("HLM3 FIRC Poisson (PQL, HLM's iterations): chi-squares and residual f
   j <- c(1, 1721)
   expect_equal(l2r$EBINTRCPT1[j], c(0.3414269024, -0.3927723666), tolerance = 1e-6)
   expect_equal(l2r$FVINTRCPT1[j], c(0.9210780116, 0.2947024221), tolerance = 1e-6)
+  # YEAR is random at level 3 but not at level 2: the child's OLS takes it at the school's
+  # EB coefficient (HLM3's OLINTRCP, Nov 29; it had been up to 0.24 off)
+  expect_equal(l2r$OLINTRCPT1[c(1, 2, 1721)], c(0.426703125300, 1.153500468706, -0.983987558209), tolerance = 1e-6)
   expect_equal(l1r$FITVAL[c(1, 7230)], c(1.36750206544, 0.02948217033), tolerance = 1e-6)
   expect_equal(l1r$L1RESID[c(1, 7230)], c(-0.2357725134, -1), tolerance = 1e-6)
+})
+
+test_that("HLM3 level-2 OL: a coefficient random at level 3 but not at level 2 is taken at its school's EB coefficient", {
+  # EG, linear; HLM 8.2 numit 20000, stopval 1e-10 (Nov 29, 2026). Taking YEAR at gamma
+  # alone, as before, was up to 0.34 off
+  s <- hlm_model(eg, "math") |> level1("year") |> level2("intercept", "female", random = TRUE) |> level2("year", random = FALSE) |>
+    level3("intercept", "intercept", "lowinc", random = TRUE) |> level3("year", "intercept", "lowinc", random = TRUE)
+  f <- run_model(s)
+  expect_equal(unname(f$gamma), c(0.045758572413, -0.011106590602, -0.005858787117, 0.872490891572, -0.001491596075), tolerance = 1e-6)
+  l2 <- residuals3(f)$level2
+  expect_equal(l2$OLINTRCPT1[c(1, 2, 1721)], c(0.262932610150, 1.233441031475, 0.232570670277), tolerance = 1e-5)
 })

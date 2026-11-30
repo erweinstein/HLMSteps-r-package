@@ -1,3 +1,6 @@
+# Slow (checked against HLM runs); run with NOT_CRAN=true or devtools::test().
+skip_on_cran()
+
 test_that("a model spec survives the round trip through JSON", {
   skip_if_not_installed("jsonlite")
   h1 <- read.csv(system.file("extdata", "hsb1.csv", package = "hlmsteps"))

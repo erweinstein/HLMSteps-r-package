@@ -42,6 +42,22 @@ test_that("FIRC Bernoulli (PQL, HLM's iterations) level-2 file matches HLM2", {
   expect_equal(sum(is.na(r$MDIST)), 38)
 })
 
+test_that("FIRC Bernoulli (PQL) level-1 file: HLM2's FITVAL for units without sufficient data (compat = TRUE)", {
+  # HLM2 (Nov 29, 2026; hiach on female grand-mean centered, no weights): for the 37
+  # single-sex schools FITVAL = eb0 + x (gamma + eb0), the intercept's EB in place of the
+  # slope's, and L1RESID = the working variate minus that FITVAL; elsewhere the usual file
+  d <- hlm_data(h1[, c("id", "female", "hiach")], h2[, c("id", "sector")], id2 = "id")
+  f <- run_model(firc(compat = TRUE, spec = hlm_model(d, "hiach") |> outcome_distribution("bernoulli") |> level1("female", "grand") |> level2("female", random = TRUE)))
+  i <- c(1, 121, 7185)          # a mixed school; school 4 (girls only); the last record (also a single-sex school)
+  a <- residuals_level1(f, compat = TRUE)
+  expect_equal(a$FITVAL[i], c(-1.057426177601, 0.302254092661, 0.238337255004), tolerance = 1e-6)
+  expect_equal(a$L1RESID[i], c(-1.34734867460, -2.39678898455, 1.76667124576), tolerance = 1e-6)
+  # by default (and in the app) the values consistent with the EB columns
+  b <- residuals_level1(f)
+  expect_equal(b$FITVAL[1], a$FITVAL[1], tolerance = 1e-10)
+  expect_equal(b$FITVAL[121], 0.4054651, tolerance = 1e-6)
+})
+
 test_that("HCM2 Bernoulli (PQL) residual files match HCM2", {
   r <- function(k) read.csv(x(paste0("sim_hcm2_", k, ".csv")))
   d <- hlm_data_crossed(r("l1"), r("rows"), r("cols"), row_id = "nb", col_id = "sch")

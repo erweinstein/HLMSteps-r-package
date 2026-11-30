@@ -1,3 +1,6 @@
+# Slow (checked against HLM runs); run with NOT_CRAN=true or devtools::test().
+skip_on_cran()
+
 near <- function(a, b, tol) expect_lt(max(abs(unname(unlist(a)) - unname(unlist(b)))), tol)
 x <- function(f) system.file("extdata", f, package = "hlmsteps")
 

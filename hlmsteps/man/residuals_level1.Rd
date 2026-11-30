@@ -9,7 +9,11 @@ residuals_level1(fit, compat = isTRUE(fit$spec$settings$compat))
 \arguments{
 \item{fit}{fitted two- or three-level model.}
 
-\item{compat}{reproduce HLM 8.2's fitted values for weighted runs (two levels).}
+\item{compat}{reproduce HLM 8.2's fitted values for weighted runs (two levels).
+Given explicitly as \code{TRUE}, it also reproduces HLM2's FITVAL in FIRC runs with a
+Bernoulli, binomial or Poisson outcome for units without sufficient data (the
+unit intercept's EB estimate in place of the slope's; a run's own compat setting
+doesn't do this).}
 }
 \description{
 One row per level-1 unit: L2ID; L1RESID = outcome minus FITVAL; FITVAL =
