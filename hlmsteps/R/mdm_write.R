@@ -293,7 +293,10 @@ write_mdm <- function(data, path, sources = NULL, neighbors = data$mdm_neighbors
   w <- .mdm_writer(chr, data)
   w$add(charToRaw("SSHCM3")); w$add(writeBin(8.2, raw(), size = 8, endian = "little"))
   w$i32(c(length(l1v), length(data$rowvars), length(data$colvars), length(data$clusvars), nrow(d), nrow(rows), nrow(cols), nrow(clus),
-          .mdm_flags(anymiss, anymiss, data), .mdm_src_code(chr, data), max(table(d[[ri]])), 0))
+          .mdm_flags(anymiss, anymiss, data), .mdm_src_code(chr, data), max(table(d[[ri]])),
+          # 1 when every row unit stays in one cluster: HCM3 reads the data design ("(row by column) within
+          # clusters") and so its Z-structure from this flag
+          as.integer(all(tapply(d[[ki]], d[[ri]], function(x) length(unique(x)) == 1L)))))
   w$name(c("INTRCPT1", l1v, "ICPTROW", data$rowvars, "ICPTCOL", data$colvars, "ICPTCLUS", data$clusvars))
   w$paths(sources, 4)
   w$f64(c(vapply(l1v, function(v) .mdm_mean_grouped(d[[v]], d[[ri]]), 0), vapply(data$rowvars, function(v) .mdm_mean_up(rows[[v]]), 0),

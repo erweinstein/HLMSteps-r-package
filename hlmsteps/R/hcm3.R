@@ -140,11 +140,16 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
        zr = zr, zc = zc, zd = zd)
 }
 
+# HCM3 accumulates cluster effects only when rows change clusters ("cumulative across columns
+# and clusters"); with each row in one cluster (data design "(row by column) within clusters") only
+# column effects accumulate ("cumulative across columns"; SSI's growth example, deviance 70731.119)
+.h3_cum_clus <- function(b) any(tapply(b$lid, b$rid, function(x) length(unique(x)) > 1))
+
 .h3_fit <- function(b, cumulative, ord, diagonal) {
   m <- function(z) if (length(z)) do.call(cbind, z) else matrix(0, b$n, 0)
   facs <- list(row = list(Z = .h3_zfac(m(b$zr), b$rid, b$R, b$rid, ord, FALSE), q = length(b$zr), U = b$R),
                col = list(Z = .h3_zfac(m(b$zc), b$cid, b$C, b$rid, ord, cumulative), q = length(b$zc), U = b$C),
-               clus = list(Z = .h3_zfac(m(b$zd), b$lid, b$L, b$rid, ord, cumulative), q = length(b$zd), U = b$L))
+               clus = list(Z = .h3_zfac(m(b$zd), b$lid, b$L, b$rid, ord, cumulative && .h3_cum_clus(b)), q = length(b$zd), U = b$L))
   .xc_fit(b$y, b$X, facs, c("row" %in% diagonal, "col" %in% diagonal, "cluster" %in% diagonal))
 }
 
@@ -224,7 +229,7 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
   f <- if (nn) { m <- function(z) if (length(z)) do.call(cbind, z) else matrix(0, b$n, 0)
     facs <- list(row = list(Z = .h3_zfac(m(b$zr), b$rid, b$R, b$rid, ord, FALSE), q = length(b$zr), U = b$R),
                  col = list(Z = .h3_zfac(m(b$zc), b$cid, b$C, b$rid, ord, cumulative), q = length(b$zc), U = b$C),
-                 clus = list(Z = .h3_zfac(m(b$zd), b$lid, b$L, b$rid, ord, cumulative), q = length(b$zd), U = b$L))
+                 clus = list(Z = .h3_zfac(m(b$zd), b$lid, b$L, b$rid, ord, cumulative && .h3_cum_clus(b)), q = length(b$zd), U = b$L))
     .pql_xc(spec, b, facs, c("row" %in% diagonal, "col" %in% diagonal, "cluster" %in% diagonal)) } else .h3_fit(b, cumulative, ord, diagonal)
   lab <- colnames(b$X); g <- stats::setNames(drop(f$gamma), lab); V <- f$V; dimnames(V) <- list(lab, lab)
   nm <- function(z) names(z)
@@ -233,7 +238,7 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
   df <- stats::setNames(.h3_df(b), lab)
   fit <- structure(list(spec = spec, gamma = g, vcov = V, sigma2 = f$s2, tau_row = Tr, tau_col = Tc, tau_clus = Td,
                  deviance = f$dev, df = df, n = b$n, rows = b$R, cols = b$C, clusters = b$L, method = "ML",
-                 cumulative = cumulative, info = b$info, npar = length(g) + 1 + f$npar_tau, build = b, fin = f),
+                 cumulative = cumulative, cumulative_clusters = cumulative && .h3_cum_clus(b), info = b$info, npar = length(g) + 1 + f$npar_tau, build = b, fin = f),
             class = c("hlm_hcm3_fit", "hlm_crossed_fit"))
   fit$iter_info <- f$iter
   if (nn) fit <- .nn_finish(fit, spec, f) else fit$chisq <- tryCatch(.h3_chisq(fit), error = function(e) NULL)
@@ -251,7 +256,7 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
 print.hlm_hcm3_fit <- function(x, ...) {
   G <- .greek()
   cat("Three-level cross-classified model (as in HLM's HCM3), full maximum likelihood\n")
-  cat("Z-structure:", if (x$cumulative) "cumulative across columns and clusters" else "independent", "\n")
+  cat("Z-structure:", if (!x$cumulative) "independent" else if (isTRUE(x$cumulative_clusters)) "cumulative across columns and clusters" else "cumulative across columns", "\n")
   cat("Level-1 units:", x$n, "  Row units:", x$rows, "  Column units:", x$cols, "  Clusters:", x$clusters, "\n\n")
   cat(.h3_equations(x$spec), sep = "\n")
   if (isTRUE(x$method == "PQL")) cat(x$family, "outcome, unit-specific model, full PQL\n")

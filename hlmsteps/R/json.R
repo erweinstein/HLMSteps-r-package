@@ -41,19 +41,23 @@ hlm_spec_from_list <- function(x, data) {
     ce <- unlist(e$center); if (is.null(ce)) ce <- "none"
     ex <- unlist(e$explore)
     spec <- level2(spec, .or(e$coef, "intercept"), pr, center = ce, random = e$random, intercept = e$intercept,
-                   explore = if (length(ex)) ex)
+                   explore = if (length(ex)) ex, category = e$category)
   }
   for (e in .as_records(x$level3)) {
     pr <- unlist(e$predictors); if (is.null(pr)) pr <- character(0)
     ce <- unlist(e$center); if (is.null(ce)) ce <- "none"
     spec <- level3(spec, .or(e$coef, "intercept"), .or(e$l2coef, "intercept"), pr, center = ce,
-                   random = e$random, intercept = e$intercept)
+                   random = e$random, intercept = e$intercept, category = e$category)
   }
   for (e in .as_records(x$level4)) {
     pr <- unlist(e$predictors); if (is.null(pr)) pr <- character(0)
     ce <- unlist(e$center); if (is.null(ce)) ce <- "none"
     spec <- level4(spec, paste(.or(e$coef, "intercept"), .or(e$l2coef, "intercept"), .or(e$l3coef, "intercept"), sep = "/"),
                    pr, center = ce, random = e$random, intercept = e$intercept)
+  }
+  if (length(unlist(x$sigma2_fixed))) {   # sigma^2 held fixed (HLM's fixsigma2: in a normal model; four levels)
+    if (!identical(spec$levels, 4)) stop("a fixed sigma-squared is available for four-level normal models")
+    spec$settings$sigma2_fixed <- as.numeric(unlist(x$sigma2_fixed))
   }
   if (is.character(x$known_variance) && length(x$known_variance) == 1 && nzchar(x$known_variance)) spec <- known_variance(spec, x$known_variance)
   if (length(x$constraints)) spec <- do.call(constrain_fixed, c(list(spec), lapply(x$constraints, function(s) as.character(unlist(s)))))
@@ -101,6 +105,12 @@ hlm_spec_to_list <- function(spec) {
     Filter(Negate(is.null), list(coef = vname(key), predictors = as.list(eq$preds), center = as.list(unname(eq$center)),
          random = isTRUE(eq$random), intercept = .has_int(eq), explore = if (length(eq$explore)) as.list(eq$explore)))
   })
+  # multinomial outcomes: equations set for one category (level2(category = m))
+  for (m in names(spec$l2cat)) for (key in names(spec$l2cat[[m]])) {
+    eq <- spec$l2cat[[m]][[key]]
+    l2[[length(l2) + 1]] <- Filter(Negate(is.null), list(coef = vname(key), predictors = as.list(eq$preds), center = as.list(unname(eq$center)),
+      random = isTRUE(eq$random), intercept = .has_int(eq), category = as.integer(m)))
+  }
   h4 <- if (inherits(spec, "hlm4_spec")) .h4_spec_lists(spec, vname)
   l3 <- if (!is.null(h4)) h4$level3 else if (spec$levels == 3) lapply(names(spec$l3), function(nm) {
     z <- strsplit(nm, "/")[[1]]; eq <- spec$l3[[nm]]; eq2 <- spec$l2[[z[1]]]
@@ -108,6 +118,12 @@ hlm_spec_to_list <- function(spec) {
     list(coef = vname(z[1]), l2coef = l2c, predictors = as.list(eq$preds), center = as.list(unname(eq$center)),
          random = isTRUE(eq$random), intercept = .has_int(eq))
   }) else list()
+  if (is.null(h4) && spec$levels == 3) for (m in names(spec$l3cat)) for (nm in names(spec$l3cat[[m]])) {
+    z <- strsplit(nm, "/")[[1]]; eq <- spec$l3cat[[m]][[nm]]; eq2 <- .cat_spec(spec, as.integer(m))$l2[[z[1]]]
+    l2c <- if (z[2] == "INTRCPT") "intercept" else eq2$preds[toupper(eq2$preds) == z[2]][1]
+    l3[[length(l3) + 1]] <- list(coef = vname(z[1]), l2coef = l2c, predictors = as.list(eq$preds), center = as.list(unname(eq$center)),
+      random = isTRUE(eq$random), intercept = .has_int(eq), category = as.integer(m))
+  }
   list(outcome = spec$outcome, levels = spec$levels,
        distribution = Filter(Negate(is.null), list(family = st$family, trials = st$trials, exposure = st$exposure,
                                                    categories = st$categories, overdispersion = st$overdispersion)),
@@ -115,7 +131,7 @@ hlm_spec_to_list <- function(spec) {
        intercept = "INTRCPT" %in% names(spec$l2),
        level2 = l2, level3 = l3, level4 = if (!is.null(h4)) h4$level4,
        constraints = if (length(st$constraints)) lapply(st$constraints, as.list),
-       known_variance = st$vknown,
+       known_variance = st$vknown, sigma2_fixed = st$sigma2_fixed,
        firc = if (isTRUE(st$firc)) list(compat = isTRUE(st$firc_hlm)),
        weights = st$weights, level1_variance = if (length(st$hetero)) as.list(st$hetero),
        level1_covariance = if (!is.null(h <- st$hmlm)) list(structure = h$structure, occasion = as.list(h$occasion),

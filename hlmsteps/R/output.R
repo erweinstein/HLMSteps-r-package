@@ -16,8 +16,9 @@ deviance.hlm_fit <- function(object, compat = object$spec$settings$compat, ...) 
     extra <- if (identical(object$family, "binomial")) 2 * sum(lchoose(.trials(object$spec, object$build), object$build$y)) else 0
     return(d + 2 * floor(object$n / 2) * log(2 * pi) + extra)
   }
-  # HMLM and HMLM2 print the exact deviance (no parity shortfall)
-  if (compat && !inherits(object, "hmlm_fit")) {
+  # HMLM, HMLM2 and HLM4 print the exact deviance (no parity shortfall; HLM4 checked Nov 30 with
+  # odd N, sigma^2 estimated and fixed)
+  if (compat && !inherits(object, "hmlm_fit") && !inherits(object, "hlm4_fit")) {
     if (!is.null(object$vknown_logdet)) d <- d - object$vknown_logdet
     p <- if (!is.null(object$constraint)) ncol(object$constraint) else length(object$gamma)
     nn <- if (object$method == "REML") object$n - p else object$n

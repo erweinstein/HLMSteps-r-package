@@ -174,7 +174,7 @@ known_variance <- function(spec, variable) {
 #' @return a list: \code{chisq}, \code{df}, \code{p}, \code{units}.
 #' @export
 homogeneity_test <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
-  if (!identical(fit$spec$levels, 2) || !identical(.or(fit$family, "normal"), "normal") || !is.null(fit$weights) ||
+  if (!isTRUE(fit$spec$levels == 2) || !identical(.or(fit$family, "normal"), "normal") || !is.null(fit$weights) ||
       !is.null(fit$hetero) || is.null(fit$unit_ols))
     stop("the homogeneity test is for two-level linear models without weights or a level-1 variance model")
   u <- fit$unit_ols; q <- ncol(fit$build$Z2); nj <- as.numeric(lengths(split(seq_along(fit$build$y), fit$build$g2)))
