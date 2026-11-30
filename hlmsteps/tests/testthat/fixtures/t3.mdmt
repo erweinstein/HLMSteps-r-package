@@ -1,0 +1,24 @@
+#HLM3 MDM CREATION TEMPLATE
+mdmtype:0
+rawdattype:other
+l1fname:Z:\work\t3l1.txt /delim
+l2fname:Z:\work\t3l2.txt /delim
+l3fname:Z:\work\t3l3.txt /delim
+l1missing:n
+timeofdeletion:now
+mdmname:t3.mdm
+*begin l1vars
+level3id:sch
+level2id:cls
+a
+b
+*end l1vars
+*begin l2vars
+level3id:sch
+level2id:cls
+z
+*end l2vars
+*begin l3vars
+level3id:sch
+q
+*end l3vars

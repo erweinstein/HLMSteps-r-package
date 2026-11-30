@@ -1,0 +1,156 @@
+---
+title: "Multilevel models step by step with hlmsteps"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Multilevel models step by step with hlmsteps}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+`hlmsteps` fits multilevel models the way the HLM program sets them up: one
+choice at a time, level by level. After each step it prints the model so far,
+first level by level and then as a single combined equation. The output follows
+HLM's layout, and the numbers match HLM's (see the README for what has been
+checked).
+
+```{r}
+library(hlmsteps)
+```
+
+## The data: High School and Beyond
+
+7,185 students in 160 schools. Level 1 (students): math achievement, SES,
+female, minority. Level 2 (schools): sector (1 = Catholic), mean SES, size and
+others.
+
+```{r}
+x <- function(f) system.file("extdata", f, package = "hlmsteps")
+hsb <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+hsb
+```
+
+`hlm_data()` plays the part of HLM's MDM file: it checks the IDs, matches
+students to schools and prints descriptive statistics for each level.
+
+## Step by step
+
+Choose the outcome, then the level-1 predictors and how each is centered.
+
+```{r}
+m <- hlm_model(hsb, "mathach") |>
+  level1("ses", center = "group")
+m
+```
+
+Each level-1 coefficient gets its own level-2 equation: which school
+characteristics predict it, and whether it varies randomly across schools.
+
+```{r}
+m <- m |>
+  level2("intercept", c("sector", "meanses"), center = c("none", "grand")) |>
+  level2("ses", c("sector", "meanses"), center = c("none", "grand"), random = TRUE)
+m
+```
+
+The estimation method is the last choice: REML (HLM's default) or full ML.
+
+```{r}
+fit <- run_model(m |> estimation("REML"))
+fit
+```
+
+The output has the same parts as HLM's: σ² and τ (as variances and
+correlations), reliabilities, fixed effects with model-based and robust
+standard errors and HLM's approximate degrees of freedom, the variance-component
+chi-square tests, and the deviance.
+
+For students new to R, `hlm_guide(hsb)` asks the same questions one at a time
+in the console.
+
+## Tests and comparisons
+
+A multivariate hypothesis about the fixed effects, here that sector affects
+neither the intercept nor the SES slope:
+
+```{r}
+test_fixed(fit, c("g01", "g11"))
+```
+
+(A contrast matrix with one column per fixed effect works too, for hypotheses
+such as γ01 − γ11 = 0.)
+
+A likelihood-ratio test between nested models (full ML, so the fixed effects
+may differ):
+
+```{r}
+f1 <- run_model(m |> estimation("ML"))
+f0 <- run_model(hlm_model(hsb, "mathach") |> level1("ses", center = "group") |>
+                  level2("intercept", "meanses", center = "grand") |>
+                  level2("ses", "meanses", center = "grand", random = TRUE) |> estimation("ML"))
+compare_models(f1, f0)
+```
+
+## Residual files and graphs
+
+`residuals()` gives the columns of HLM's level-2 residual file: empirical Bayes
+residuals and coefficients, OLS estimates, fitted values, posterior variances
+and Mahalanobis distances.
+
+```{r}
+head(residuals(fit)[, 1:8])
+```
+
+`plot_level2()` draws HLM's level-2 graphs, for example the SES slope for
+public and Catholic schools:
+
+```{r, fig.width = 6, fig.height = 4}
+plot_level2(fit, x = "ses", at = list(sector = c(0, 1)))
+```
+
+## Other outcomes
+
+`outcome_distribution()` comes right after choosing the outcome, as in HLM.
+A 0/1 outcome (math achievement of 15 or more), estimated by PQL, HLM's
+default:
+
+```{r}
+h1 <- read.csv(x("hsb1.csv")); h1$hiach <- as.numeric(h1$mathach >= 15)
+d <- hlm_data(h1, read.csv(x("hsb2.csv")), id2 = "id")
+b <- hlm_model(d, "hiach") |> outcome_distribution("bernoulli") |>
+  level1("ses", center = "group") |> level2("intercept", "sector")
+run_model(b)
+```
+
+The unit-specific estimates come with population-average estimates and odds
+ratios. Other choices: `estimation(method = "AGQ")` (adaptive quadrature, exact
+maximum likelihood) and `"Laplace6"` (HLM's sixth-order Laplace approximation);
+Poisson and binomial outcomes; and ordinal and multinomial outcomes:
+
+```{r}
+h1$level <- cut(h1$mathach, c(-Inf, 10, 17, Inf), labels = FALSE) - 1
+d <- hlm_data(h1, read.csv(x("hsb2.csv")), id2 = "id")
+hlm_model(d, "level") |> outcome_distribution("ordinal") |> level1("ses") |> run_model()
+```
+
+## Three levels
+
+`hlm_data()` with a level-3 file, then `level3()` for the equations at the
+third level. Example: the Chicago growth data (math scores within children
+within schools), with a random intercept and year slope for children and
+schools, and percent low income predicting both school-level coefficients.
+
+```{r}
+eg <- hlm_data(read.csv(x("eg1.csv.gz")), read.csv(x("eg2.csv.gz")), read.csv(x("eg3.csv")),
+               id2 = "childid", id3 = "schoolid")
+g <- hlm_model(eg, "math") |> level1("year") |>
+  level2("intercept", random = TRUE) |> level2("year", random = TRUE) |>
+  level3("intercept", "intercept", "lowinc", center = "grand") |>
+  level3("year", "intercept", "lowinc", center = "grand", random = TRUE)
+g
+```
+
+`run_model(g)` fits it by full ML, as HLM3 does.

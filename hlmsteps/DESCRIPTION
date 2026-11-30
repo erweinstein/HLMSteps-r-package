@@ -1,0 +1,29 @@
+Package: hlmsteps
+Type: Package
+Title: Step-by-Step Multilevel Models and Marginal Mean Weighting for Teaching
+Version: 0.0.1
+Authors@R: person("Eliot", "Weinstein", role = c("aut", "cre"), email = "eliotw@uchicago.edu")
+Description: Fits two- and three-level hierarchical linear models (and two-level
+    Bernoulli models) by asking the user to make each modeling choice in turn,
+    level by level, as in the HLM program, and prints the level-by-level and
+    combined equations and HLM-style output (reliabilities, approximate degrees
+    of freedom, model-based and robust standard errors, variance-component
+    chi-square tests, deviances, empirical Bayes residuals). Also implements
+    marginal mean weighting through stratification (Hong, 2010) step by step,
+    as in the MMWS program. Exact methods are used by default; an
+    HLM-compatible mode reproduces HLM's printed p-values and deviances.
+    Beyond HLM: Bayesian estimation (a native Gibbs sampler for linear models
+    and, by Polya-Gamma augmentation, logistic models; or JAGS via 'rjags'),
+    with WAIC, PSIS-LOO and posterior predictive checks, and automated
+    multiple imputation from a two-level joint model or from the analysis
+    model itself (substantive-model-compatible).
+License: GPL (>= 3)
+Encoding: UTF-8
+Depends: R (>= 4.1.0)
+Imports: stats, graphics, grDevices, utils, parallel, Matrix
+Suggests: testthat (>= 3.0.0), jsonlite, haven, foreign, lme4, knitr, rmarkdown, rjags, coda, metafor
+VignetteBuilder: knitr
+SystemRequirements: Cargo (Rust's package manager), rustc >= 1.84.0 (optional:
+    without them the package installs with its pure-R code throughout)
+Config/testthat/edition: 3
+Config/roxygen2/version: 8.1.1

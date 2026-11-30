@@ -1,0 +1,423 @@
+// hlmsteps' compiled core (Rust, via extendr). Each kernel has a pure-R twin
+// that stays in the package: options(hlmsteps.backend = "r") uses those, and they
+// are used automatically when the package was built without a Rust toolchain.
+// The R wrappers are in R/rust.R. All indices passed from R are 0-based.
+
+// `!(x > 0.0)` is used on purpose throughout: unlike `x <= 0.0` it is also true for NaN,
+// so a NaN pivot or variance is rejected rather than accepted.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+
+use extendr_api::prelude::*;
+
+mod agq;
+mod agq_v2;
+mod par;
+mod small;
+mod fam;
+mod gibbs;
+mod hmlm;
+mod hmml;
+mod xc;
+mod la;
+mod pg;
+mod rng;
+mod sampler;
+mod units;
+#[cfg(test)]
+mod tests;
+
+use agq::{par_map, Agq2, Agq3, Cases, Rule};
+use fam::Fam;
+
+fn us(v: &[i32]) -> Vec<usize> {
+    v.iter().map(|&x| x as usize).collect()
+}
+
+/// HLMSTEPS_RUST_KERNELS=v1 selects the first (line-for-line) kernels, for comparison
+fn use_v1() -> bool {
+    std::env::var("HLMSTEPS_RUST_KERNELS").map(|v| v == "v1").unwrap_or(false)
+}
+
+/// TRUE when the compiled core is present
+#[extendr]
+fn rs_ok() -> bool {
+    true
+}
+
+/// Two-level AGQ / Laplace / Laplace-6: log-likelihood of every level-2 unit
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_agq2(eta0: &[f64], y: &[f64], nt: &[f64], llc: &[f64], z: &[f64], q: i32, ord: &[i32], ptr: &[i32], ti: &[f64], ldt: f64, gx: &[f64], gw: &[f64], fam: i32, lap6: bool, cores: i32) -> Vec<f64> {
+    let ord = us(ord);
+    let ptr = us(ptr);
+    let fm = Fam::from_code(fam);
+    if !use_v1() {
+        let c = ncores(cores);
+        match q {
+            1 => return agq_v2::agq2::<1>(eta0, y, nt, llc, z, &ord, &ptr, ti, ldt, gx, gw, fm, lap6, c),
+            2 => return agq_v2::agq2::<2>(eta0, y, nt, llc, z, &ord, &ptr, ti, ldt, gx, gw, fm, lap6, c),
+            3 => return agq_v2::agq2::<3>(eta0, y, nt, llc, z, &ord, &ptr, ti, ldt, gx, gw, fm, lap6, c),
+            4 => return agq_v2::agq2::<4>(eta0, y, nt, llc, z, &ord, &ptr, ti, ldt, gx, gw, fm, lap6, c),
+            5 => return agq_v2::agq2::<5>(eta0, y, nt, llc, z, &ord, &ptr, ti, ldt, gx, gw, fm, lap6, c),
+            6 => return agq_v2::agq2::<6>(eta0, y, nt, llc, z, &ord, &ptr, ti, ldt, gx, gw, fm, lap6, c),
+            _ => {}
+        }
+    }
+    let k = Agq2 {
+        cases: Cases { n: y.len(), y, nt, llc, fam: Fam::from_code(fam) },
+        eta0,
+        z,
+        q: q as usize,
+        ord: &ord,
+        ptr: &ptr,
+        ti,
+        ldt,
+        rule: Rule { x: gx, w: gw, nn: gw.len(), q: q as usize },
+        lap6,
+    };
+    par_map(ptr.len() - 1, ncores(cores), |j| k.unit(j))
+}
+
+/// Three-level AGQ: log-likelihood of every level-3 unit (cases sorted by level-3,
+/// then level-2 unit)
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_agq3(eta_f: &[f64], y: &[f64], nt: &[f64], llc: &[f64], z2: &[f64], z3: &[f64], q2: i32, q3: i32, kid_ptr: &[i32], sch_kid: &[i32], t2i: &[f64], ldt2: f64, t3i: &[f64], ldt3: f64, g2x: &[f64], g2w: &[f64], g3x: &[f64], g3w: &[f64], fam: i32, cores: i32) -> Vec<f64> {
+    let kid_ptr = us(kid_ptr);
+    let sch_kid = us(sch_kid);
+    if !use_v1() {
+        let (fm, c) = (Fam::from_code(fam), ncores(cores));
+        macro_rules! v2 {
+            ($a:literal, $b:literal) => {
+                return agq_v2::agq3::<$a, $b>(eta_f, y, nt, llc, z2, z3, &kid_ptr, &sch_kid, t2i, ldt2, t3i, ldt3, g2x, g2w, g3x, g3w, fm, c)
+            };
+        }
+        match (q2, q3) {
+            (1, 1) => v2!(1, 1),
+            (1, 2) => v2!(1, 2),
+            (1, 3) => v2!(1, 3),
+            (2, 1) => v2!(2, 1),
+            (2, 2) => v2!(2, 2),
+            (2, 3) => v2!(2, 3),
+            (3, 1) => v2!(3, 1),
+            (3, 2) => v2!(3, 2),
+            (3, 3) => v2!(3, 3),
+            _ => {}
+        }
+    }
+    let k = Agq3 {
+        cases: Cases { n: y.len(), y, nt, llc, fam: Fam::from_code(fam) },
+        eta_f,
+        z2,
+        z3,
+        q2: q2 as usize,
+        q3: q3 as usize,
+        kid_ptr: &kid_ptr,
+        sch_kid: &sch_kid,
+        t2i,
+        ldt2,
+        t3i,
+        ldt3,
+        rule2: Rule { x: g2x, w: g2w, nn: g2w.len(), q: q2 as usize },
+        rule3: Rule { x: g3x, w: g3w, nn: g3w.len(), q: q3 as usize },
+    };
+    par_map(sch_kid.len() - 1, ncores(cores), |j| k.unit(j))
+}
+
+/// Polya-Gamma draws PG(b, c), with R's random number generator
+#[extendr]
+fn rs_rpg(b: &[i32], c: &[f64]) -> Vec<f64> {
+    let mut rng = rng::RngScope::new();
+    let n = b.len().max(c.len());
+    (0..n).map(|i| pg::rpg(b[i % b.len()], c[i % c.len()], &mut rng)).collect()
+}
+
+/// Set up the Gibbs sampler's sparse joint draw (see gibbs.rs)
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_gibbs_setup(n: i32, m: i32, ci: &[i32], cj: &[i32], cx: &[f64], p: i32, q2: i32, j: i32, q3: i32, k: i32, prec: &[f64]) -> Result<ExternalPtr<gibbs::GibbsState>> {
+    let st = gibbs::GibbsState::new(n as usize, m as usize, ci, cj, cx, p as usize, q2 as usize, j as usize, q3 as usize, k as usize, prec.to_vec()).map_err(Error::Other)?;
+    Ok(ExternalPtr::new(st))
+}
+
+/// One joint draw of the fixed and random effects; list(theta, eta)
+#[extendr]
+fn rs_gibbs_draw(state: Robj, w: &[f64], wr: &[f64], t2i: &[f64], t3i: &[f64]) -> Result<List> {
+    let st: ExternalPtr<gibbs::GibbsState> = state.try_into()?;
+    let mut rng = rng::RngScope::new();
+    let (th, eta) = st.draw(w, wr, t2i, t3i, &mut rng).map_err(Error::Other)?;
+    Ok(list!(theta = th, eta = eta))
+}
+
+/// thread count from R: at least 1 (a negative i32 cast to usize would wrap to ~2^64)
+fn ncores(cores: i32) -> usize {
+    cores.max(1) as usize
+}
+
+/// sigma^2 prior from its code (R: 0 uniform SD, 1 uniform variance, 2 inverse gamma with c(a, b))
+fn sigma_prior(code: i32, ab: &[f64]) -> Result<sampler::SigmaPrior> {
+    match code {
+        0 => Ok(sampler::SigmaPrior::Uniform),
+        1 => Ok(sampler::SigmaPrior::UniformVar),
+        2 if ab.len() >= 2 => Ok(sampler::SigmaPrior::InvGamma(ab[0], ab[1])),
+        _ => Err(Error::Other(format!("unknown sigma prior code {code} (or missing its two parameters)"))),
+    }
+}
+
+fn tau_prior(code: i32, s: &[f64], nu: f64, a2: &[f64]) -> Option<sampler::TauPrior> {
+    match code {
+        0 => Some(sampler::TauPrior::Uniform),
+        1 => Some(sampler::TauPrior::UniformVar),
+        2 => Some(sampler::TauPrior::InvWishart(s.to_vec())),
+        3 => Some(sampler::TauPrior::HuangWand { nu, a2: a2.to_vec() }),
+        _ => None,
+    }
+}
+
+/// The whole Gibbs sampler (sampler.rs): every chain, on up to `cores` threads, each
+/// with its own xoshiro256++ stream. Per-chain inputs are stacked: seeds (hi, lo)
+/// halves, s2, T2 (q2 x q2), T3, a2, a3, eta (N). Returns list(draws, u, seconds),
+/// one element per chain.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_gibbs_run(state: Robj, fam: i32, off: &[f64], px: bool, theta0: &[f64], y: &[f64], nt: &[i32], kap: &[f64], p: i32, q2: i32, j: i32, q3: i32, k: i32,
+                sig_code: i32, sig_ab: &[f64], tp2_code: i32, tp2_s: &[f64], tp2_nu: f64, tp2_a2: &[f64],
+                tp3_code: i32, tp3_s: &[f64], tp3_nu: f64, tp3_a2: &[f64], warmup: i32, iter: i32, thin: i32, ukeep_every: i32,
+                seeds: &[f64], s2: &[f64], t2: &[f64], t3: &[f64], a2: &[f64], a3: &[f64], eta: &[f64], cores: i32,
+                asis: i32, z2: &[f64], g2: &[i32], z3: &[f64], g3: &[i32],
+                sh_f: &[i32], sh_lev: &[i32], sh_a: &[i32], sh_v: &[f64], rr_a: &[i32], rr_b: &[i32], j2k: &[i32], nu2: f64, nu3: f64) -> Result<List> {
+    let g2u = us(g2);
+    let g3u = us(g3);
+    let j2ku = us(j2k);
+    let st: ExternalPtr<gibbs::GibbsState> = state.try_into()?;
+    let (q2u, q3u) = (q2 as usize, q3 as usize);
+    let mut shifts = Vec::new();
+    let mut pos = 0usize;
+    for t in 0..sh_f.len() {
+        let units = if sh_lev[t] == 2 { j as usize } else { k as usize };
+        shifts.push(sampler::Shift { f: sh_f[t] as usize, level: sh_lev[t] as usize, a: sh_a[t] as usize, v: sh_v[pos..pos + units].to_vec() });
+        pos += units;
+    }
+    let rr: Vec<(usize, usize)> = rr_a.iter().zip(rr_b).map(|(&a, &b)| (a as usize, b as usize)).collect();
+    let sigma = sigma_prior(sig_code, sig_ab)?;
+    let family = match fam {
+        0 => sampler::Family::Normal,
+        1 => sampler::Family::Logit,
+        2 => sampler::Family::Poisson,
+        _ => return Err(Error::Other(format!("unknown family code {fam}"))),
+    };
+    let sp = sampler::Spec {
+        fam: family, off, px, y, nt, kap, p: p as usize, q2: q2u, j: j as usize, q3: q3u, k: k as usize, sigma,
+        tp2: if q2u > 0 { Some(tau_prior(tp2_code, tp2_s, tp2_nu, tp2_a2).ok_or_else(|| Error::Other(format!("unknown tau prior code {tp2_code}")))?) } else { None },
+        tp3: if q3u > 0 { Some(tau_prior(tp3_code, tp3_s, tp3_nu, tp3_a2).ok_or_else(|| Error::Other(format!("unknown tau prior code {tp3_code}")))?) } else { None },
+        warmup: warmup as usize, iter: iter as usize, thin: thin.max(1) as usize, ukeep_every: ukeep_every.max(1) as usize,
+        asis: (asis % 10).clamp(0, 2) as u8, mean_move: asis >= 10, nu2, nu3, z2, g2: &g2u, z3, g3: &g3u, shifts, rr, j2k: &j2ku,
+    };
+    let nc = s2.len();
+    let n = y.len();
+    let inits: Vec<sampler::Init> = (0..nc).map(|c| sampler::Init {
+        seed: ((seeds[2 * c] as u64) << 32) | (seeds[2 * c + 1] as u64),
+        s2: s2[c],
+        t2: t2[c * q2u * q2u..(c + 1) * q2u * q2u].to_vec(),
+        t3: t3[c * q3u * q3u..(c + 1) * q3u * q3u].to_vec(),
+        a2: if a2.is_empty() { Vec::new() } else { a2[c * q2u..(c + 1) * q2u].to_vec() },
+        a3: if a3.is_empty() { Vec::new() } else { a3[c * q3u..(c + 1) * q3u].to_vec() },
+        eta: eta[c * n..(c + 1) * n].to_vec(),
+        theta0: if theta0.is_empty() { Vec::new() } else { let pp = theta0.len() / nc; theta0[c * pp..(c + 1) * pp].to_vec() },
+    }).collect();
+    let res = sampler::run_chains(&st, &sp, &inits, ncores(cores));
+    let mut draws = Vec::new();
+    let mut us = Vec::new();
+    let mut secs = Vec::new();
+    let mut acc = Vec::new();
+    let mut lams = Vec::new();
+    for r in res {
+        let o = r.map_err(Error::Other)?;
+        draws.push(RMatrix::<f64>::new_matrix(o.nkeep, o.ncol, |r, c| o.keep[r * o.ncol + c]).into_robj());
+        let nue = o.ukeep.len().checked_div(o.nu).unwrap_or(0);
+        us.push(RMatrix::<f64>::new_matrix(o.nu, nue, |r, c| o.ukeep[r * nue + c]).into_robj());
+        secs.push(o.seconds);
+        acc.push(o.accept);
+        lams.push(o.lam);
+    }
+    Ok(list!(draws = List::from_values(draws), u = List::from_values(us), seconds = secs, accept = List::from_values(acc), lambda = List::from_values(lams)))
+}
+
+/// Self-check of the factor draw (tests): with weights w and inverse taus, returns
+/// list(zz, qf, logdet, simplicial): qf = (theta - mean)' Q (theta - mean) must equal zz = z'z.
+#[extendr]
+fn rs_gibbs_check(state: Robj, w: &[f64], wr: &[f64], t2i: &[f64], t3i: &[f64], seed: f64) -> Result<List> {
+    let st: ExternalPtr<gibbs::GibbsState> = state.try_into()?;
+    let mut rng = rng::Xoshiro::new(seed as u64);
+    let mut ws = st.workspace();
+    st.factor(&mut ws, w, t2i, t3i).map_err(Error::Other)?;
+    let ld = st.logdet(&ws);
+    let zz = st.draw_from_factor(&mut ws, wr, t2i, t3i, &mut rng).map_err(Error::Other)?;
+    let d: Vec<f64> = ws.theta.iter().zip(&ws.mean).map(|(a, b)| a - b).collect();
+    let qf = st.qform(&ws, &d);
+    Ok(list!(zz = zz, qf = qf, logdet = ld, simplicial = st.simplicial(), theta = ws.theta.clone(), mean = ws.mean.clone()))
+}
+
+/// Unit-by-unit weighted regressions: list(suff, beta (J x q), V (J x q^2), ssr)
+#[extendr]
+fn rs_unit_wls(z: &[f64], q: i32, w: &[f64], ys: &[f64], ord: &[i32], ptr: &[i32]) -> List {
+    let u = units::unit_wls(z, ys.len(), q as usize, w, ys, &us(ord), &us(ptr));
+    list!(suff = u.suff, beta = u.beta, V = u.v, ssr = u.ssr)
+}
+
+/// Two-level residual file: list(EB, PV, PVC, MD)
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_resid2(e: &[f64], z: &[f64], x: &[f64], q: i32, p: i32, ord: &[i32], ptr: &[i32], t: &[f64], s2: f64, vg: &[f64], wmat: &[f64], weighted: bool, cores: i32) -> List {
+    let r = units::resid2(e, z, x, e.len(), q as usize, p as usize, &us(ord), &us(ptr), t, s2, vg, wmat, weighted, ncores(cores));
+    list!(EB = r.eb, PV = r.pv, PVC = r.pvc, MD = r.md)
+}
+
+/// Three-level residual files: list(EB2, PV2, EB3, PV3)
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_resid3(e: &[f64], z2: &[f64], z3: &[f64], q2: i32, q3: i32, kid: &[i32], jn: i32, ord: &[i32], ptr: &[i32], t2: &[f64], t3: &[f64], s2: f64, cores: i32) -> List {
+    let r = units::resid3(e, z2, z3, e.len(), q2 as usize, q3 as usize, &us(kid), jn as usize, &us(ord), &us(ptr), t2, t3, s2, ncores(cores));
+    list!(EB2 = r.eb2, PV2 = r.pv2, EB3 = r.eb3, PV3 = r.pv3)
+}
+
+/// Bayesian HMLM / HMLM2 (hmlm.rs): every chain on up to `cores` threads. structure: 0 unrestricted,
+/// 1 heterogeneous, 2 homogeneous, 3 log-linear, 4 AR(1). Indices are 0-based. Per-chain starting values
+/// are stacked (delta T x T, s2t, vv, T2, T3). Returns list(draws, u, accept, seconds), one per chain.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_hmlm_run(structure: i32, y: &[f64], x: &[f64], p: i32, z2: &[f64], q2: i32, z3: &[f64], q3: i32, occ: &[i32], tn: i32,
+               g2: &[i32], j: i32, g3: &[i32], k: i32, cv: &[f64], nalpha: i32, gamma_prec: f64, sig_code: i32, sig_ab: &[f64],
+               tp2_code: i32, tp2_s: &[f64], tp2_nu: f64, tp2_a2: &[f64], tp3_code: i32, tp3_s: &[f64], tp3_nu: f64, tp3_a2: &[f64],
+               delta_hw: bool, dnu: f64, da2: &[f64], delta_iw: &[f64], alpha_sd: f64, warmup: i32, iter: i32, thin: i32, u_every: i32,
+               seeds: &[f64], delta: &[f64], s2t: &[f64], vv: &[f64], t2: &[f64], t3: &[f64], cores: i32) -> Result<List> {
+    let st = match structure {
+        0 => hmlm::Struct::Unrestricted,
+        1 => hmlm::Struct::Heterogeneous,
+        2 => hmlm::Struct::Homogeneous,
+        3 => hmlm::Struct::Loglinear,
+        4 => hmlm::Struct::Ar1,
+        _ => return Err(Error::Other(format!("unknown level-1 covariance structure code {structure}"))),
+    };
+    let sigma = match sig_code {
+        0 => hmlm::SigPrior::Uniform,
+        1 => hmlm::SigPrior::UniformVar,
+        2 if sig_ab.len() >= 2 => hmlm::SigPrior::InvGamma(sig_ab[0], sig_ab[1]),
+        _ => return Err(Error::Other(format!("unknown sigma prior code {sig_code}"))),
+    };
+    let (q2u, q3u, tnu) = (q2 as usize, q3 as usize, tn as usize);
+    let sp = hmlm::HmSpec {
+        structure: st, n: y.len(), p: p as usize, q2: q2u, q3: q3u, tn: tnu, y: y.to_vec(), x: x.to_vec(), z2: z2.to_vec(), z3: z3.to_vec(),
+        occ: us(occ), g2: us(g2), g3: us(g3), j: j as usize, k: k as usize, cv: cv.to_vec(), nalpha: nalpha as usize, gamma_prec, sigma,
+        tau2: if q2u > 0 { Some(tau_prior(tp2_code, tp2_s, tp2_nu, tp2_a2).ok_or_else(|| Error::Other(format!("unknown tau prior code {tp2_code}")))?) } else { None },
+        tau3: if q3u > 0 { Some(tau_prior(tp3_code, tp3_s, tp3_nu, tp3_a2).ok_or_else(|| Error::Other(format!("unknown tau prior code {tp3_code}")))?) } else { None },
+        delta_iw: delta_iw.to_vec(), delta_hw: if delta_hw { Some((dnu, da2.to_vec())) } else { None }, alpha_sd,
+        warmup: warmup as usize, iter: iter as usize, thin: thin.max(1) as usize, u_every: u_every.max(1) as usize,
+    };
+    let nc = seeds.len() / 2;
+    let chunk = |v: &[f64], c: usize| -> Vec<f64> { if v.is_empty() { Vec::new() } else { let m = v.len() / nc; v[c * m..(c + 1) * m].to_vec() } };
+    let inits: Vec<hmlm::HmInit> = (0..nc).map(|c| hmlm::HmInit {
+        seed: ((seeds[2 * c] as u64) << 32) | (seeds[2 * c + 1] as u64),
+        delta: chunk(delta, c), s2t: chunk(s2t, c), vv: chunk(vv, c), t2: chunk(t2, c), t3: chunk(t3, c),
+    }).collect();
+    let res = hmlm::hmlm_run(&sp, &inits, ncores(cores));
+    let (mut draws, mut uu, mut acc, mut secs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for r in res {
+        let o = r.map_err(Error::Other)?;
+        draws.push(RMatrix::<f64>::new_matrix(o.nkeep, o.npar, |r, c| o.draws[r * o.npar + c]).into_robj());
+        let w = o.u.len().checked_div(o.nu_rows).unwrap_or(0);
+        uu.push(RMatrix::<f64>::new_matrix(o.nu_rows, w, |r, c| o.u[r * w + c]).into_robj());
+        acc.push(o.acc.clone());
+        secs.push(o.seconds);
+    }
+    Ok(list!(draws = List::from_values(draws), u = List::from_values(uu), accept = List::from_values(acc), seconds = secs))
+}
+
+/// Bayesian HCM3 / HLMHCM (xc.rs): any number of classifications (qs[f], us[f]) of random effects,
+/// C given as triplets. Per-level priors: tau_code[f]; IW scales (q x q) and HW scales (A^2, q)
+/// concatenated over the levels that have them. Per-chain starting values stacked: s2, T's
+/// (sum q^2), HW auxiliaries, eta (N). Returns list(draws, u, accept, seconds), one per chain.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_xc_run(logit: bool, y: &[f64], nt: &[i32], kap: &[f64], p: i32, ci: &[i32], cj: &[i32], cx: &[f64], m: i32, prec: &[f64],
+             qs: &[i32], units: &[i32], sig_code: i32, sig_ab: &[f64], tau_code: &[i32], tau_s: &[f64], tau_nu: &[f64], tau_a2: &[f64],
+             interweave: bool, warmup: i32, iter: i32, thin: i32, ukeep_every: i32,
+             seeds: &[f64], s2: &[f64], t: &[f64], a: &[f64], eta: &[f64], cores: i32) -> Result<List> {
+    let n = y.len();
+    let lv: Vec<(usize, usize)> = qs.iter().zip(units).map(|(&q, &u)| (q as usize, u as usize)).collect();
+    if lv.is_empty() {
+        return Err(Error::Other("no random effects".into()));
+    }
+    let (q2, j) = lv[0];
+    let (q3, k) = if lv.len() > 1 { lv[1] } else { (0, 0) };
+    let extra: Vec<(usize, usize)> = lv.iter().skip(2).cloned().collect();
+    let st = gibbs::GibbsState::new_x(n, m as usize, ci, cj, cx, p as usize, q2, j, q3, k, &extra, prec.to_vec()).map_err(Error::Other)?;
+    let (mut os, mut oa) = (0usize, 0usize);
+    let mut taus = Vec::new();
+    for (f, &(q, _)) in lv.iter().enumerate() {
+        let s_f = if tau_code[f] == 2 { let v = &tau_s[os..os + q * q]; os += q * q; v.to_vec() } else { Vec::new() };
+        let a_f = if tau_code[f] == 3 { let v = &tau_a2[oa..oa + q]; oa += q; v.to_vec() } else { Vec::new() };
+        taus.push(tau_prior(tau_code[f], &s_f, tau_nu[f], &a_f).ok_or_else(|| Error::Other("unknown tau prior".into()))?);
+    }
+    let sigma = sigma_prior(sig_code, sig_ab)?;
+    let sp = xc::XcSpec { logit, y, nt, kap, p: p as usize, levels: lv.clone(), sigma, taus, interweave,
+                          warmup: warmup as usize, iter: iter as usize, thin: thin.max(1) as usize, ukeep_every: ukeep_every.max(1) as usize };
+    let nc = s2.len();
+    let tq: usize = lv.iter().map(|&(q, _)| q * q).sum();
+    let aq: usize = lv.iter().enumerate().map(|(f, &(q, _))| if tau_code[f] == 3 { q } else { 0 }).sum();
+    let inits: Vec<xc::XcInit> = (0..nc).map(|c| {
+        let mut tt = Vec::new();
+        let mut aa = Vec::new();
+        let (mut o1, mut o2) = (c * tq, c * aq);
+        for (f, &(q, _)) in lv.iter().enumerate() {
+            tt.push(t[o1..o1 + q * q].to_vec());
+            o1 += q * q;
+            if tau_code[f] == 3 { aa.push(a[o2..o2 + q].to_vec()); o2 += q; } else { aa.push(Vec::new()); }
+        }
+        xc::XcInit { seed: ((seeds[2 * c] as u64) << 32) | (seeds[2 * c + 1] as u64), s2: s2[c], t: tt, a: aa, eta: eta[c * n..(c + 1) * n].to_vec() }
+    }).collect();
+    let res = xc::xc_run(&st, &sp, &inits, ncores(cores));
+    let (mut draws, mut uu, mut acc, mut secs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for r in res {
+        let o = r.map_err(Error::Other)?;
+        draws.push(RMatrix::<f64>::new_matrix(o.nkeep, o.ncol, |r, c| o.keep[r * o.ncol + c]).into_robj());
+        let wdt = o.u.len().checked_div(o.nu).unwrap_or(0);
+        uu.push(RMatrix::<f64>::new_matrix(o.nu, wdt, |r, c| o.u[r * wdt + c]).into_robj());
+        acc.push(o.accept.clone());
+        secs.push(o.seconds);
+    }
+    Ok(list!(draws = List::from_values(draws), u = List::from_values(uu), accept = List::from_values(acc), seconds = secs))
+}
+
+/// HMLM2's ML deviance pieces from the missing-data-pattern sums (R twin: .hm_dev_pat).
+/// Returns c(vec(A), sum of log|S|), or NULL when T3 or a unit's S is not positive definite.
+#[extendr]
+fn rs_hm_agg3(g: &[f64], nrow: i32, w: &[f64], start: &[i32], d: i32, p: i32, q3: i32, t3: &[f64]) -> Robj {
+    let start = us(start);
+    match hmml::agg3(g, nrow as usize, w, &start, d as usize, p as usize, q3 as usize, t3) {
+        Ok(r) => {
+            let mut v = r.a;
+            v.push(r.ld);
+            Robj::from(v)
+        }
+        Err(_) => Robj::from(()),
+    }
+}
+
+extendr_module! {
+    mod hlmsteps;
+    fn rs_ok;
+    fn rs_agq2;
+    fn rs_agq3;
+    fn rs_rpg;
+    fn rs_gibbs_setup;
+    fn rs_gibbs_draw;
+    fn rs_gibbs_run;
+    fn rs_gibbs_check;
+    fn rs_unit_wls;
+    fn rs_resid2;
+    fn rs_resid3;
+    fn rs_hmlm_run;
+    fn rs_xc_run;
+    fn rs_hm_agg3;
+}

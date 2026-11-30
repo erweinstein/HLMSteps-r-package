@@ -1,0 +1,17 @@
+#HLM2 MDM CREATION TEMPLATE
+mdmtype:0
+rawdattype:other
+l1fname:Z:\work\t2l1.txt /delim
+l2fname:Z:\work\t2l2.txt /delim
+l1missing:y
+timeofdeletion:analysis
+mdmname:t2.mdm
+*begin l1vars
+level2id:unit
+x
+y
+*end l1vars
+*begin l2vars
+level2id:unit
+w
+*end l2vars
