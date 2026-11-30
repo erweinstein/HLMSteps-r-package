@@ -9,7 +9,9 @@ against that program. Both are independent of the programs' publishers.
   MDM and command files, and an HLM-compatible mode; Bayesian estimation and multiple
   imputation beyond HLM.
 - [`mmwsteps/`](mmwsteps): marginal mean weighting through stratification (Hong, 2010), step
-  by step, as in the MMWS program.
+  by step, as in the MMWS program. A copy is also in
+  [OpenMMWS](https://github.com/erweinstein/OpenMMWS), where an open-source successor to the
+  MMWS program is being built.
 
 Status: early development (0.0.1), not yet on CRAN.
 
