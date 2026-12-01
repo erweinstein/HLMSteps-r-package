@@ -142,3 +142,9 @@ importFrom(stats,
   vcov
 )
 useDynLib(hlmsteps, .registration = TRUE)
+export(multivariate)
+S3method(coef, mhlm_fit)
+S3method(vcov, mhlm_fit)
+S3method(logLik, mhlm_fit)
+S3method(deviance, mhlm_fit)
+S3method(print, mhlm_fit)

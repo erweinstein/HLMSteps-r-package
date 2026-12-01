@@ -119,15 +119,16 @@ impute_data <- function(data, vars1 = NULL, vars2 = NULL, m = 5, burnin = 500, b
 hlm_impute <- function(spec, m = 5, aux = character(0), method = c("jm", "ml", "smc"), ...) {
   method <- match.arg(method)
   D <- spec$data; if (!identical(D$levels, 2)) stop("for two-level models")
+  if (!is.null(spec$settings$mhlm) && method == "smc") stop("model-based imputation (method = \"smc\") is for one outcome; use method = \"jm\" or \"ml\" for the multivariate model")
   imp <- if (method == "smc") impute_smc(spec, m = m, aux = aux, ...) else if (method == "ml") {
-    used1 <- unique(c(spec$outcome, spec$l1$var, intersect(aux, D$l1vars)))
+    used1 <- unique(c(spec$outcome, spec$settings$mhlm$outcomes, spec$l1$var, intersect(aux, D$l1vars)))
     used2 <- unique(c(unlist(lapply(spec$l2, `[[`, "preds")), intersect(aux, D$l2vars)))
     if (anyNA(D$l2[, used2, drop = FALSE])) stop("method = \"ml\" needs complete level-2 variables; use method = \"jm\"")
     inc <- used1[vapply(used1, function(v) anyNA(D$l1[[v]]), TRUE)]
     if (!length(inc)) stop("no missing values in the model's level-1 variables")
     impute_ml(D, vars = inc, preds1 = setdiff(used1, inc), preds2 = used2, m = m, ...)
   } else {
-    used1 <- unique(c(spec$outcome, spec$l1$var, intersect(aux, D$l1vars)))
+    used1 <- unique(c(spec$outcome, spec$settings$mhlm$outcomes, spec$l1$var, intersect(aux, D$l1vars)))
     used2 <- unique(c(unlist(lapply(spec$l2, `[[`, "preds")), intersect(aux, D$l2vars)))
     impute_data(D, vars1 = used1, vars2 = used2, m = m, ...)
   }

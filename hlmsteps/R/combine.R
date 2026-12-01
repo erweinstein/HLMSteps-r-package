@@ -52,6 +52,7 @@ hlm_combine <- function(x, outcomes = NULL, compat = NULL, data = NULL) {
     if (length(outcomes) < 2) stop("give two or more outcome variables (plausible values)")
     lapply(outcomes, function(v) { s <- x; s$outcome <- v; run_model(s) })
   } else x
+  if (length(fits) && all(vapply(fits, inherits, TRUE, "mhlm_fit"))) return(.combine_mhlm(fits, compat = isTRUE(compat) || isTRUE(fits[[1]]$spec$settings$mhlm$compat)))
   if (!all(vapply(fits, inherits, TRUE, "hlm_fit"))) stop("x must be a specification or a list of fitted models")
   M <- length(fits)
   G <- sapply(fits, `[[`, "gamma"); if (is.null(dim(G))) G <- matrix(G, nrow = 1)

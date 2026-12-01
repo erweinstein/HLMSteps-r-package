@@ -292,6 +292,12 @@ run_model <- function(spec, tol = 1e-12) {
   if (!is.null(spec$settings$bayes)) return(.run_bayes(spec))
   stopifnot(inherits(spec, "hlm_spec"))
   if (inherits(spec, "hlm4_spec")) return(.run_hlm4(spec, tol))
+  if (!is.null(spec$settings$autoimpute)) {
+    # HLM's automatic imputation (autoimpute:): impute, fit each data set, average
+    ai <- spec$settings$autoimpute; s <- spec; s$settings$autoimpute <- NULL
+    return(hlm_impute(s, m = ai$m, aux = ai$aux, method = .or(ai$method, "jm"), seed = .or(ai$seed, 1)))
+  }
+  if (!is.null(spec$settings$mhlm)) return(.run_mhlm(spec))
   if (length(spec$settings$constraints) && (!is.null(spec$settings$hetero) || spec$settings$family %in% c("multinomial", "ordinal") ||
       (spec$settings$family != "normal" && spec$settings$method != "PQL")))
     stop("constraints on fixed effects are available for linear models with homogeneous level-1 variance and for PQL estimation of non-normal models, as yet")
