@@ -60,6 +60,15 @@ hlm_spec_from_list <- function(x, data) {
     spec$settings$sigma2_fixed <- as.numeric(unlist(x$sigma2_fixed))
   }
   if (is.character(x$known_variance) && length(x$known_variance) == 1 && nzchar(x$known_variance)) spec <- known_variance(spec, x$known_variance)
+  if (length(x$multivariate) && length(unlist(x$multivariate$outcomes)) > 1) {   # HLM2's mhlm:y
+    rn <- x$multivariate$random
+    spec$.mhlm_pending <- list(outcomes = as.character(unlist(x$multivariate$outcomes)),
+                               random = if (length(rn)) lapply(rn, function(r) as.character(unlist(r))), compat = isTRUE(x$multivariate$compat))
+  }
+  if (length(x$imputation) && length(unlist(x$imputation$m)) && as.integer(unlist(x$imputation$m)) > 1)
+    spec$settings$autoimpute <- list(m = as.integer(unlist(x$imputation$m)), aux = as.character(unlist(x$imputation$aux)),
+                                     seed = if (length(unlist(x$imputation$seed))) as.integer(unlist(x$imputation$seed)),
+                                     method = if (length(unlist(x$imputation$method))) as.character(unlist(x$imputation$method)))
   if (length(x$constraints)) spec <- do.call(constrain_fixed, c(list(spec), lapply(x$constraints, function(s) as.character(unlist(s)))))
   if (isTRUE(x$firc) || (is.list(x$firc) && length(x$firc))) spec <- firc(spec, TRUE, compat = is.list(x$firc) && isTRUE(x$firc$compat))
   es <- x$estimation
@@ -77,6 +86,7 @@ hlm_spec_from_list <- function(x, data) {
   if (!is.null(hc) && !is.null(hc$structure))         # HMLM / HMLM2 (full ML)
     spec <- level1_covariance(spec, hc$structure, occasion = unlist(hc$occasion),
                               variance_predictors = as.character(unlist(hc$variance_predictors)), compare = !isFALSE(hc$compare))
+  if (!is.null(mp <- spec$.mhlm_pending)) { spec$.mhlm_pending <- NULL; spec <- multivariate(spec, mp$outcomes, mp$random, compat = mp$compat) }
   spec
 }
 
@@ -132,6 +142,9 @@ hlm_spec_to_list <- function(spec) {
        level2 = l2, level3 = l3, level4 = if (!is.null(h4)) h4$level4,
        constraints = if (length(st$constraints)) lapply(st$constraints, as.list),
        known_variance = st$vknown, sigma2_fixed = st$sigma2_fixed,
+       multivariate = if (!is.null(mh <- st$mhlm)) list(outcomes = as.list(mh$outcomes),
+         random = lapply(mh$random, function(r) as.list(ifelse(r == "INTRCPT", "intercept", r))), compat = isTRUE(mh$compat)),
+       imputation = if (!is.null(ai <- st$autoimpute)) Filter(Negate(is.null), list(m = ai$m, aux = as.list(ai$aux), seed = ai$seed, method = ai$method)),
        firc = if (isTRUE(st$firc)) list(compat = isTRUE(st$firc_hlm)),
        weights = st$weights, level1_variance = if (length(st$hetero)) as.list(st$hetero),
        level1_covariance = if (!is.null(h <- st$hmlm)) list(structure = h$structure, occasion = as.list(h$occasion),

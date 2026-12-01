@@ -78,6 +78,26 @@ read_hlm_command <- function(x, data, occasion = data$mdm_occasion) {
   # read on its own, and where a later category's equation differs from category 0's, it becomes
   # an equation for that category (level2(category = m)).
   i1 <- which(key == "level1")
+  # HLM2's multivariate model (mhlm:y): one block (a level1: line and its level2: lines) per
+  # outcome. HLM uses the first block's predictors for every outcome ("level-1 and level-2 slopes
+  # have been duplicated across all level-2 equations") and each block's random effects.
+  if (length(i1) > 1 && !inherits(data, "hlm_data_crossed") && startsWith(tolower(.or(val[key == "mhlm"][1], "n")), "y")) {
+    lev <- key %in% c("level1", "level2", "level3", "level4")
+    blk <- cumsum(key == "level1"); other <- lines[!lev & key != "mhlm"]
+    rs <- lapply(seq_along(i1), function(b) read_hlm_command(c(other, lines[lev & blk == b]), data, occasion = occasion))
+    out <- rs[[1]]
+    outs <- vapply(rs, function(r) r$model$outcome, "")
+    fixed <- function(m) list(m$level1, m$intercept, lapply(m$level2, function(e) e[setdiff(names(e), "random")]))
+    if (length(unique(lapply(rs, function(r) fixed(r$model)))) > 1)
+      out$warnings <- c(out$warnings, "The outcomes' blocks have different predictors; HLM uses the first block's predictors for every outcome, and so does this model.")
+    rnd <- lapply(rs, function(r) as.list(vapply(Filter(function(e) isTRUE(e$random), r$model$level2), function(e) .or(e$coef, "intercept"), "")))
+    names(rnd) <- outs
+    out$model$multivariate <- list(outcomes = as.list(outs), random = rnd)
+    if (any(unlist(lapply(out$model$level2, function(e) unlist(e$center))) %in% c("grand", "group")))
+      out$warnings <- c(out$warnings, "HLM2 says it centers level-2 predictors in a multivariate model but doesn't; with HLM's conventions (compat, as for every file read) this model does the same, and estimation(compat = FALSE) centers them.")
+    out$warnings <- unique(unlist(out$warnings)); out$mdm <- mdm
+    return(out)
+  }
   if (length(i1) > 1 && !inherits(data, "hlm_data_crossed") &&
       grepl("^multinomial", tolower(.or(val[key == "nonlin"][1], "")))) {
     lev <- key %in% c("level1", "level2", "level3", "level4")
@@ -214,6 +234,15 @@ read_hlm_command <- function(x, data, occasion = data$mdm_occasion) {
     sigma2_fixed = if (fam == "normal" && !is.null(fs) && length(level4)) as.numeric(fs),
     # HLM2's spatial dependence model (the neighbours are in the MDM file, or a spatial file)
     spatial = if (startsWith(tolower(.or(one("dospatialcorrelation"), "n")), "y")) TRUE,
+    # HLM's automatic imputation: autoimpute:M, with augmentation variables (level1-augvars:,
+    # level2-augvars:) that enter the imputation model only
+    imputation = if (!is.null(ai <- one("autoimpute")) && grepl("^[0-9]+", ai) && as.integer(sub("[^0-9].*", "", ai)) > 0) {
+      av <- function(k) { v <- one(k); if (is.null(v) || !nzchar(trimws(v)) || tolower(trimws(v)) %in% c("n", "none")) character(0) else trimws(strsplit(v, ",")[[1]]) }
+      sd <- one("autoimputeseed")
+      Filter(Negate(is.null), list(m = as.integer(sub("[^0-9].*", "", ai)),
+        aux = as.list(c(vapply(av("level1-augvars"), match_var, "", lev = 1, USE.NAMES = FALSE), vapply(av("level2-augvars"), match_var, "", lev = 2, USE.NAMES = FALSE))),
+        seed = if (!is.null(sd) && grepl("^-?[0-9]+$", trimws(sd))) as.integer(trimws(sd))))
+    },
     estimation = est))
   if (fam == "normal" && !is.null(fs) && !length(level4))
     warn <- c(warn, sprintf("fixsigma2:%s (sigma-squared held fixed in a normal model) is read for four-level models only; here sigma-squared is estimated.", fs))
@@ -240,12 +269,14 @@ read_hlm_command <- function(x, data, occasion = data$mdm_occasion) {
     }
   }
   if (!is.null(model$firc)) warn <- c(warn, "firc:y: HLM's own FIRC iterations are used (their estimates depend on where random slopes' predictors are centered); turn that off in Other settings for the maximum of the FIRC likelihood.")
-  used <- c("level1", "level2", "level3", "level4", "nonlin", "fixsigma2", "dospatialcorrelation", "mlf", "laplace", "agq", "ci_gridsearch", "taylor",
+  used <- c("level1", "level2", "level3", "level4", "nonlin", "fixsigma2", "dospatialcorrelation", "mlf", "mhlm",
+            "autoimpute", "autoimputeseed", "level1-augvars", "level2-augvars", "laplace", "agq", "ci_gridsearch", "taylor",
             "level1weight", "level2weight", "level3weight", "level4weight", "heterol1var", "constrain", "firc", "hypoth", "title",
             "varianceknown", "r_e_model", "lvr", paste0("gamma", 1:5))
   harmless <- c("numit", "stopval", "fixtau", "fixtau2", "fixtau3", "fixtaupi", "fixtaubeta", "fixtaugamma", "lev1ols", "accel",
                 "resfil1", "resfil2", "resfil3", "resfil4", "resfil1name", "resfil2name", "resfil3name", "resfil4name", "resfiltype", "homvar",
-                "graphgammas", "lvr", "lvr-beta", "output", "fulloutput", "macroit", "microit", "stopmacro", "stopmicro", "printvariance-covariance")
+                "graphgammas", "lvr", "lvr-beta", "output", "fulloutput", "macroit", "microit", "stopmacro", "stopmicro", "printvariance-covariance",
+                "autoimputeiter", "autoimputekeep")
   ignored <- unique(key[!key %in% c(used, harmless)])
   list(model = model, title = one("title"), mdm = mdm, imputation_mdm = if (length(imp)) as.list(imp),
        hypotheses = hyp, warnings = as.list(warn), ignored = as.list(ignored))
@@ -315,6 +346,15 @@ write_hlm_command <- function(spec, mdm = NULL, title = "HLMSteps model", imputa
   # category (0 to M - 2), as HLM's window program writes them
   if (identical(st$family, "multinomial") && (length(spec$l2cat) || length(spec$l3cat))) {
     for (m in 0:(st$categories - 2)) out <- c(out, model_lines(hlm_spec_to_list(.cat_spec(spec, m))))
+  } else if (!is.null(mh <- st$mhlm)) {
+    # HLM2's multivariate model: mhlm:y, then one block per outcome (the same predictors; each
+    # outcome's own random effects)
+    out <- c(out, "mhlm:y")
+    for (o in mh$outcomes) {
+      xo <- x; xo$outcome <- o
+      xo$level2 <- lapply(xo$level2, function(e) { cf <- .or(e$coef, "intercept"); e$random <- (if (cf == "intercept") "INTRCPT" else toupper(cf)) %in% mh$random[[o]]; e })
+      out <- c(out, model_lines(xo))
+    }
   } else out <- c(out, model_lines(x))
   if (!is.null(hm)) {
     # HMLM and HMLM2 (the indicators are in the MDM file; full ML)
@@ -360,5 +400,12 @@ write_hlm_command <- function(spec, mdm = NULL, title = "HLMSteps model", imputa
   out <- c(out, switch(as.character(spec$levels), "2" = "lvr:n", "3" = "lvr-beta:n"),
            paste0("title:", title), "output:hlmsteps_output.html", "fulloutput:n")
   if (spec$levels == 2 && fam == "normal") out <- c(out, paste0("mlf:", if (identical(st$method, "ML")) "y" else "n"))
+  if (!is.null(ai <- st$autoimpute)) {
+    a1 <- intersect(ai$aux, d$l1vars); a2 <- intersect(ai$aux, d$l2vars)
+    out <- c(out, paste0("autoimpute:", ai$m), "autoimputeiter:100,y", "autoimputekeep:n,n,n",
+             if (!is.null(ai$seed)) paste0("autoimputeseed:", ai$seed),
+             if (length(a1)) paste0("level1-augvars:", paste(up(a1), collapse = ",")),
+             if (length(a2)) paste0("level2-augvars:", paste(up(a2), collapse = ",")))
+  }
   out
 }
