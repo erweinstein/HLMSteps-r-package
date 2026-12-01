@@ -358,6 +358,7 @@ hlm_equations <- function(spec) {
 #' @export
 hlm_results <- function(fit) {
   if (inherits(fit, "hlm_cat_fit")) return(.cat_results(fit))
+  if (inherits(fit, "mhlm_fit")) return(.mhlm_results(fit))
   sm <- summary(fit)
   tab <- function(d) if (is.null(d)) NULL else lapply(seq_len(nrow(d)), function(i) {
     r <- as.list(d[i, , drop = FALSE]); lapply(r, function(v) if (is.factor(v)) as.character(v) else unname(v))
@@ -395,6 +396,35 @@ hlm_results <- function(fit) {
        exploratory = if (!is.null(sm$exploratory)) tab(as.data.frame(sm$exploratory)),
        hmlm = .hmlm_results(fit),
        tau_ci = .serve_tau_ci(fit), least_squares = .serve_ls(fit), vcov = .serve_vcov(fit),
+       text = utils::capture.output(print(fit)))
+}
+
+# HLM2's multivariate model (mhlm:y): each fixed effect row carries its outcome and HLM's
+# heading and label ("For INTRCPT1, \u03b20", "W, \u03b301"); the variance table lists the
+# variances (the covariances are in tau2, sigma_outcomes and the printed output).
+.mhlm_results <- function(fit) {
+  G <- .greek(); nm <- names(fit$gamma)
+  oc <- sub(": .*", "", nm); rest <- sub("^[^:]*: ", "", nm)
+  l1 <- sub("/.*", "", rest); l2 <- sub("^[^/]*/", "", rest)
+  rows <- vector("list", length(nm))
+  for (i in seq_along(nm)) {
+    same <- oc == oc[i]
+    p <- match(l1[i], unique(l1[same])) - 1; q <- sum(same[seq_len(i)] & l1[seq_len(i)] == l1[i]) - 1
+    head <- if (l1[i] == "INTRCPT1") sprintf("For INTRCPT1, %s%d", G$b, p) else sprintf("For %s slope, %s%d", l1[i], G$b, p)
+    rows[[i]] <- Filter(Negate(is.null), list(outcome = oc[i], heading = head, label = sprintf("%s, %s%d%d", l2[i], G$g, p, q),
+      effect = nm[i], coefficient = unname(fit$gamma[i]), se = unname(fit$se[i]), t = unname(fit$t[i]), df = unname(fit$df[i]),
+      p = unname(fit$p[i]), fmi = if (!is.null(fit$fmi)) unname(fit$fmi[i])))
+  }
+  vrow <- function(eff, v, se) list(effect = eff, sd = sqrt(max(v, 0)), variance = v, se = se)
+  tn <- rownames(fit$Tau); sn <- rownames(fit$Sigma)
+  variance <- c(lapply(seq_along(tn), function(k) vrow(paste0(tn[k], ", u"), fit$Tau[k, k], fit$se_Tau[k, k])),
+                lapply(seq_along(sn), function(k) vrow(paste0(sn[k], ": level-1, r"), fit$Sigma[k, k], fit$se_Sigma[k, k])))
+  mat <- function(m) list(names = as.list(colnames(m)), values = lapply(seq_len(nrow(m)), function(i) as.list(unname(m[i, ]))))
+  list(model = hlm_spec_to_list(fit$spec), equations = hlm_equations(fit$spec), method = "ML", family = "normal",
+       converged = isTRUE(fit$converged) || !is.null(fit$imputations),
+       iterations = tryCatch(iteration_info(fit), error = function(e) NULL), multivariate = list(outcomes = as.list(fit$outcomes), n = fit$n, n_dropped = fit$n_dropped),
+       n = fit$n, J = fit$J, fixed = rows, variance = variance, tau2 = mat(fit$Tau), sigma_outcomes = mat(fit$Sigma),
+       deviance = if (is.null(fit$imputations)) fit$deviance, npar = fit$npar,
        text = utils::capture.output(print(fit)))
 }
 
