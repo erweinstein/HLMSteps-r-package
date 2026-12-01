@@ -73,3 +73,17 @@ test_that("automatic imputation with the multivariate model", {
   expect_length(f$fmi, 6)
   expect_true(all(abs(coef(f) - c(10.4, 1.6, 2.1, 4.7, 1.0, 1.3)) < 0.6))
 })
+
+test_that("hlm_results() gives the app each outcome's fixed effects with HLM's headings", {
+  d <- mh_data()
+  f <- run_model(hlm_model(d, "Y1") |> level1("X") |> level2("intercept", "W", random = TRUE) |> multivariate(c("Y1", "Y2")))
+  r <- hlm_results(f)
+  expect_identical(vapply(r$fixed, `[[`, "", "outcome"), rep(c("Y1", "Y2"), each = 3))
+  expect_identical(r$fixed[[2]]$heading, "For INTRCPT1, β0")
+  expect_identical(r$fixed[[2]]$label, "W, γ01")
+  expect_identical(r$fixed[[3]]$heading, "For X slope, β1")
+  expect_equal(r$deviance, f$deviance)
+  expect_length(r$variance, 4)
+  expect_identical(unlist(r$model$multivariate$outcomes), c("Y1", "Y2"))
+  expect_silent(jsonlite::toJSON(r, auto_unbox = TRUE, null = "null", na = "null"))
+})
