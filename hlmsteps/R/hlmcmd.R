@@ -314,6 +314,20 @@ write_hlm_command <- function(spec, mdm = NULL, title = "HLMSteps model", imputa
   up <- toupper
   ord1 <- order(match(vapply(x$level1, `[[`, "", "var"), d$l1vars))
   l1 <- x$level1[ord1]
+  # the file lists the level-1 coefficients in the data's order, and HLM takes the
+  # constrain: line and the GAMMA lines in the file's order of the fixed effects; the
+  # constraints' labels and the hypotheses' rows are in the model's order (fixed Dec 2)
+  fo <- NULL
+  if (length(st$constraints) || length(hypotheses)) {
+    st0 <- tryCatch(.build(spec)$st, error = function(e) NULL)
+    if (!is.null(st0)) fo <- order(match(st0$l1, c("INTRCPT", toupper(vapply(l1, `[[`, "", "var")))), seq_len(nrow(st0)))
+  }
+  if (length(fo) && length(hypotheses)) {
+    hypotheses <- lapply(hypotheses, function(h) {
+      perm <- function(r) { r <- unlist(r); if (length(r) == length(fo)) r[fo] else r }
+      if (is.list(h)) lapply(h, perm) else perm(h)
+    })
+  }
   out <- c(if (!is.null(mdm)) paste0("#WHLM CMD FILE FOR ", mdm),
            if (length(imputation_mdm)) paste0("#MULTIPLE IMPUTATION MDM:", unlist(imputation_mdm)))
   model_lines <- function(x) {
@@ -389,8 +403,9 @@ write_hlm_command <- function(spec, mdm = NULL, title = "HLMSteps model", imputa
            .cmd_hyp_lines(hypotheses), "resfil1:n", "resfil2:n", if (spec$levels >= 3) "resfil3:n",
            if (spec$levels >= 4) "resfil4:n", "homvar:n")
   if (length(st$constraints)) {
-    lab <- .build(spec)$st$label; codes <- integer(length(lab))
+    lab <- if (!is.null(fo)) st0$label else .build(spec)$st$label; codes <- integer(length(lab))
     for (k in seq_along(st$constraints)) codes[lab %in% st$constraints[[k]]] <- k
+    if (length(fo) == length(codes)) codes <- codes[fo]
     out <- c(out, paste0("constrain:", paste(codes, collapse = ",")))
   } else out <- c(out, "constrain:N")
   out <- c(out, paste0("heterol1var:", if (length(st$hetero)) paste(up(st$hetero), collapse = ",") else "n"))
