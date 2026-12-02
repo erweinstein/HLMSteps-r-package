@@ -228,7 +228,7 @@ read_hlm_command <- function(x, data, occasion = data$mdm_occasion) {
     intercept = if (!"INTRCPT1" %in% t1$names) FALSE, level2 = level2,
     level3 = if (length(level3)) level3, level4 = if (length(level4)) level4,
     weights = if (length(w)) c(w, list(normalize = TRUE)),
-    level1_variance = if (!is.null(het) && tolower(het) != "n") as.list(vapply(trimws(strsplit(het, ",")[[1]]), match_var, "", lev = 1)),
+    level1_variance = if (!is.null(het) && tolower(het) != "n") as.list(vapply(trimws(strsplit(het, ",")[[1]]), match_var, "", lev = 1, USE.NAMES = FALSE)),
     firc = if (startsWith(tolower(.or(one("firc"), "n")), "y")) list(compat = TRUE),
     known_variance = if (!is.null(vk <- one("varianceknown")) && !tolower(vk) %in% c("none", "n", "")) match_var(vk, 1),
     sigma2_fixed = if (fam == "normal" && !is.null(fs) && length(level4)) as.numeric(fs),

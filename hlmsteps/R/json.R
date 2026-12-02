@@ -146,7 +146,7 @@ hlm_spec_to_list <- function(spec) {
          random = lapply(mh$random, function(r) as.list(ifelse(r == "INTRCPT", "intercept", r))), compat = isTRUE(mh$compat)),
        imputation = if (!is.null(ai <- st$autoimpute)) Filter(Negate(is.null), list(m = ai$m, aux = as.list(ai$aux), seed = ai$seed, method = ai$method)),
        firc = if (isTRUE(st$firc)) list(compat = isTRUE(st$firc_hlm)),
-       weights = st$weights, level1_variance = if (length(st$hetero)) as.list(st$hetero),
+       weights = st$weights, level1_variance = if (length(st$hetero)) as.list(unname(st$hetero)),
        level1_covariance = if (!is.null(h <- st$hmlm)) list(structure = h$structure, occasion = as.list(h$occasion),
                                                             variance_predictors = as.list(h$vpred), compare = isTRUE(h$compare)),
        estimation = Filter(Negate(is.null), list(method = st$method, tau = st$tau, compat = isTRUE(st$compat), points = st$agq_points,
