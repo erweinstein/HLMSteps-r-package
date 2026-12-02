@@ -81,6 +81,11 @@ hlm_combine <- function(x, outcomes = NULL, compat = NULL, data = NULL) {
     u <- fits[[1]]$unit_ols
     for (nm in intersect(names(u), c("reliability", "chisq", "reliability2", "reliability3", "chisq2", "chisq3")))
       u[[nm]] <- avg(function(f) f$unit_ols[[nm]])
+    # the random coefficients' fitted values from the averaged fixed effects (two levels), so
+    # the residual files' FV, OL and EC agree with the averaged EB estimates
+    b1 <- fits[[1]]$build
+    if (is.matrix(u$fitted) && fits[[1]]$spec$levels == 2 && !is.null(b1$W2))
+      for (k in colnames(u$fitted)) u$fitted[, k] <- drop(as.matrix(b1$W2[[k]]) %*% out$gamma[b1$st$l1 == k])
     out$unit_ols <- u
   }
   # sigma^2 and tau: Rubin's rules elementwise, from fits by full ML
