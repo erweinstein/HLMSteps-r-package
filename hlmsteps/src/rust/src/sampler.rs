@@ -89,6 +89,40 @@ pub struct Spec<'a> {
     /// Poisson, three levels: (a, b) pairs with Z2[, a] == Z3[, b], and each level-2 unit's level-3 unit
     pub rr: Vec<(usize, usize)>,
     pub j2k: &'a [usize],
+    /// sampling weights (HLM's weighted model, Dec 2, 2026): each case's log-likelihood times its
+    /// normalized level-1 weight w1 (empty: none), and each level-2 and level-3 unit's random
+    /// effects u ~ N(0, T / w) (lw2, lw3; empty: none), as the PQL fit treats them. With level-1
+    /// weights, logit models are sampled as Poisson ones are (Metropolis-Hastings with IWLS
+    /// proposals, exact likelihood), since the Polya-Gamma draw needs whole numbers of trials.
+    pub w1: &'a [f64],
+    pub lw2: &'a [f64],
+    pub lw3: &'a [f64],
+}
+
+/// a case's sampling weight (1 without weights)
+#[inline]
+fn cw(sp: &Spec, i: usize) -> f64 {
+    if sp.w1.is_empty() {
+        1.0
+    } else {
+        sp.w1[i]
+    }
+}
+
+/// log-likelihood, mean (E y) and information (Var y) of a case at linear predictor e
+/// (offset included), for the Metropolis-Hastings path
+#[inline]
+fn glm_terms(fam: Family, y: f64, n: f64, e: f64) -> (f64, f64, f64) {
+    match fam {
+        Family::Poisson => {
+            let mu = e.exp();
+            (y * e - mu, mu, mu)
+        }
+        _ => {
+            let p = 1.0 / (1.0 + (-e).exp());
+            (y * e - n * softplus(e), n * p, n * p * (1.0 - p))
+        }
+    }
 }
 
 pub struct Shift {
@@ -477,12 +511,12 @@ fn scale_move<R: Rng>(st: &GibbsState, sp: &Spec, th: &mut [f64], eta: &mut [f64
         let (mut v, mut g1, mut g2) = (0.0, 0.0, 0.0);
         for i in 0..n {
             let e = c * eta[i];
-            let (y, nn) = (sp.y[i], sp.nt[i] as f64);
+            let (y, nn, wi) = (sp.y[i], sp.nt[i] as f64, cw(sp, i));
             let mu = 1.0 / (1.0 + (-e).exp());
-            v += y * e - nn * softplus(e);
-            let r = (y - nn * mu) * e;
+            v += wi * (y * e - nn * softplus(e));
+            let r = wi * (y - nn * mu) * e;
             g1 += r;
-            g2 += r - nn * mu * (1.0 - mu) * e * e;
+            g2 += r - wi * nn * mu * (1.0 - mu) * e * e;
         }
         let h = 1e-4;
         let (p0, pp, pm) = (prior(s), prior(s + h), prior(s - h));
@@ -564,9 +598,10 @@ fn intercept_move<R: Rng>(st: &GibbsState, sp: &Spec, sh: &Shift, th: &mut [f64]
                     (nn * m, nn * m * (1.0 - m))
                 }
             };
-            v += loglik_case(sp.fam, y, nn, e);
-            g1 += (y - mu) * e1;
-            g2 += (y - mu) * e2 - vmu * e1 * e1;
+            let wi = cw(sp, i);
+            v += wi * loglik_case(sp.fam, y, nn, e);
+            g1 += wi * (y - mu) * e1;
+            g2 += wi * ((y - mu) * e2 - vmu * e1 * e1);
         }
         let h = 1e-4;
         let (p0, pp, pm) = (prior(tt), prior(tt + h), prior(tt - h));
@@ -634,7 +669,7 @@ fn asis_level_exact<R: Rng>(tp: &TauPrior, sp: &Spec, t: &mut [f64], aux: &[f64]
                 for a in 0..q {
                     e += dd[a] * bmat[i + a * n];
                 }
-                ll += loglik_case(sp.fam, sp.y[i], sp.nt[i] as f64, e);
+                ll += cw(sp, i) * loglik_case(sp.fam, sp.y[i], sp.nt[i] as f64, e);
             }
             ll + log_prior_tau(tp, &dd, &rinv, ldr, q, aux) + q as f64 * x + x
         };
@@ -783,7 +818,7 @@ fn asis_chol<R: Rng>(tp: &TauPrior, sp: &Spec, lik: &AsisLik, t: &mut [f64], aux
                     for k in 0..m {
                         e += vals[k] * fm[i + k * n];
                     }
-                    v += loglik_case(sp.fam, sp.y[i], sp.nt[i] as f64, e);
+                    v += cw(sp, i) * loglik_case(sp.fam, sp.y[i], sp.nt[i] as f64, e);
                 }
                 v
             }
@@ -837,18 +872,25 @@ fn pois_logpost(st: &GibbsState, sp: &Spec, th: &[f64], eta: &[f64], t2i: &[f64]
     let mut ll = 0.0;
     for i in 0..eta.len() {
         let e = eta[i] + if sp.off.is_empty() { 0.0 } else { sp.off[i] };
-        ll += sp.y[i] * e - e.exp();
+        ll += cw(sp, i) * glm_terms(sp.fam, sp.y[i], sp.nt[i] as f64, e).0;
     }
     ll - 0.5 * st.prior_qform_lam(th, t2i, t3i, lam2, lam3)
 }
 
-/// IWLS weights and right-hand side at eta = C theta: w_i = mu_i, wr_i = mu_i eta_i + y_i - mu_i
+/// IWLS weights and right-hand side at eta = C theta: w_i = Var y_i, wr_i = w_i eta_i + y_i - E y_i
+/// (Poisson: mu_i; logit: n_i p_i (1 - p_i)), each times the case's sampling weight
 fn pois_working(sp: &Spec, eta: &[f64], w: &mut [f64], wr: &mut [f64]) {
     for i in 0..eta.len() {
         let e = eta[i] + if sp.off.is_empty() { 0.0 } else { sp.off[i] };
-        let mu = e.exp();
-        w[i] = mu;
-        wr[i] = mu * eta[i] + sp.y[i] - mu;
+        let (_, ey, v) = glm_terms(sp.fam, sp.y[i], sp.nt[i] as f64, e);
+        if sp.w1.is_empty() {
+            w[i] = v;
+            wr[i] = v * eta[i] + sp.y[i] - ey;
+        } else {
+            let wi = sp.w1[i];
+            w[i] = wi * v;
+            wr[i] = wi * (v * eta[i] + sp.y[i] - ey);
+        }
     }
 }
 
@@ -952,9 +994,11 @@ fn block_grad(sp: &Spec, cases: &[usize], xs: &[f64], b: usize, eta: &[f64], det
     let mut lin = 0.0;
     for (t, &i) in cases.iter().enumerate() {
         let e = eta[i] + deta[t] + if sp.off.is_empty() { 0.0 } else { sp.off[i] };
-        let mu = e.exp();
-        lin += sp.y[i] * e - mu;
-        let r = sp.y[i] - mu;
+        let wi = cw(sp, i);
+        let (ll, ey, v) = glm_terms(sp.fam, sp.y[i], sp.nt[i] as f64, e);
+        lin += wi * ll;
+        let r = wi * (sp.y[i] - ey);
+        let mu = wi * v;
         let x = &xs[t * b..(t + 1) * b];
         for a in 0..b {
             if x[a] == 0.0 {
@@ -1171,7 +1215,8 @@ pub fn run_chain(st: &GibbsState, sp: &Spec, init: &Init) -> Result<ChainOut, St
     let n = sp.y.len();
     let (p, q2, j, q3, k) = (sp.p, sp.q2, sp.j, sp.q3, sp.k);
     let logit = sp.fam == Family::Logit;
-    let pois = sp.fam == Family::Poisson;
+    // the Metropolis-Hastings path: Poisson models, and logit models with level-1 sampling weights
+    let pois = sp.fam == Family::Poisson || (logit && !sp.w1.is_empty());
     let ncol = p + (sp.fam == Family::Normal) as usize + q2 * (q2 + 1) / 2 + q3 * (q3 + 1) / 2;
     let nkeep = sp.iter / sp.thin;
     let nue = q2 * j + q3 * k;
@@ -1201,9 +1246,12 @@ pub fn run_chain(st: &GibbsState, sp: &Spec, init: &Init) -> Result<ChainOut, St
         Ok(chol_inverse(&chol_lower(t, q).ok_or("a tau draw is not positive definite")?, q))
     };
     let mut kept = 0usize;
-    let mut lam2: Vec<f64> = if sp.nu2 > 0.0 { vec![1.0; j] } else { Vec::new() };
-    let mut lam3: Vec<f64> = if sp.nu3 > 0.0 { vec![1.0; k] } else { Vec::new() };
-    let mut lam_sum = vec![0.0; lam2.len() + lam3.len()];
+    // each unit's prior precision multiplier: t effects' lambda (drawn), or the unit's sampling
+    // weight (fixed)
+    let mut lam2: Vec<f64> = if sp.nu2 > 0.0 { vec![1.0; j] } else { sp.lw2.to_vec() };
+    let mut lam3: Vec<f64> = if sp.nu3 > 0.0 { vec![1.0; k] } else { sp.lw3.to_vec() };
+    let fixed_lam = !(lam2.is_empty() && lam3.is_empty()) && sp.nu2 == 0.0 && sp.nu3 == 0.0;
+    let mut lam_sum = if fixed_lam { Vec::new() } else { vec![0.0; lam2.len() + lam3.len()] };
     if pois && !init.theta0.is_empty() {
         ws.theta[..init.theta0.len()].copy_from_slice(&init.theta0);
         let mut e = std::mem::take(&mut ws.eta);
@@ -1267,7 +1315,7 @@ pub fn run_chain(st: &GibbsState, sp: &Spec, init: &Init) -> Result<ChainOut, St
                 n_acc = 0;
                 n_prop = 0;
             }
-            if sp.nu2 > 0.0 || sp.nu3 > 0.0 {
+            if sp.nu2 > 0.0 || sp.nu3 > 0.0 || fixed_lam {
                 ws.lam2.clone_from(&lam2);
                 ws.lam3.clone_from(&lam3);
                 let w2 = ws2.as_mut().unwrap();
@@ -1299,10 +1347,10 @@ pub fn run_chain(st: &GibbsState, sp: &Spec, init: &Init) -> Result<ChainOut, St
             }
         }
         if !pois {
-            if sp.nu2 > 0.0 {
+            if sp.nu2 > 0.0 || fixed_lam {
                 ws.lam2.clone_from(&lam2);
             }
-            if sp.nu3 > 0.0 {
+            if sp.nu3 > 0.0 || fixed_lam {
                 ws.lam3.clone_from(&lam3);
             }
             st.draw_into(&mut ws, &w, &wr, &inv(&t2, q2)?, &inv(&t3, q3)?, &mut rng)?;
@@ -1333,7 +1381,7 @@ pub fn run_chain(st: &GibbsState, sp: &Spec, init: &Init) -> Result<ChainOut, St
             draw_lambda(&mut lam3, sp.nu3, th, p + q2 * j, q3, k, &inv(&t3, q3)?, &mut rng);
         }
         if sp.asis == 2 {
-            if logit {
+            if logit && !pois {
                 for i in 0..n {
                     wr[i] = sp.kap[i] / w[i];
                 }

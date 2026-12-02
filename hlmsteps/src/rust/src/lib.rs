@@ -185,7 +185,8 @@ fn rs_gibbs_run(state: Robj, fam: i32, off: &[f64], px: bool, theta0: &[f64], y:
                 tp3_code: i32, tp3_s: &[f64], tp3_nu: f64, tp3_a2: &[f64], warmup: i32, iter: i32, thin: i32, ukeep_every: i32,
                 seeds: &[f64], s2: &[f64], t2: &[f64], t3: &[f64], a2: &[f64], a3: &[f64], eta: &[f64], cores: i32,
                 asis: i32, z2: &[f64], g2: &[i32], z3: &[f64], g3: &[i32],
-                sh_f: &[i32], sh_lev: &[i32], sh_a: &[i32], sh_v: &[f64], rr_a: &[i32], rr_b: &[i32], j2k: &[i32], nu2: f64, nu3: f64) -> Result<List> {
+                sh_f: &[i32], sh_lev: &[i32], sh_a: &[i32], sh_v: &[f64], rr_a: &[i32], rr_b: &[i32], j2k: &[i32], nu2: f64, nu3: f64,
+                w1: &[f64], lw2: &[f64], lw3: &[f64]) -> Result<List> {
     let g2u = us(g2);
     let g3u = us(g3);
     let j2ku = us(j2k);
@@ -212,7 +213,11 @@ fn rs_gibbs_run(state: Robj, fam: i32, off: &[f64], px: bool, theta0: &[f64], y:
         tp3: if q3u > 0 { Some(tau_prior(tp3_code, tp3_s, tp3_nu, tp3_a2).ok_or_else(|| Error::Other(format!("unknown tau prior code {tp3_code}")))?) } else { None },
         warmup: warmup as usize, iter: iter as usize, thin: thin.max(1) as usize, ukeep_every: ukeep_every.max(1) as usize,
         asis: (asis % 10).clamp(0, 2) as u8, mean_move: asis >= 10, nu2, nu3, z2, g2: &g2u, z3, g3: &g3u, shifts, rr, j2k: &j2ku,
+        w1, lw2, lw3,
     };
+    if (!w1.is_empty() && w1.len() != y.len()) || (!lw2.is_empty() && lw2.len() != j as usize) || (!lw3.is_empty() && lw3.len() != k as usize) {
+        return Err(Error::Other("sampling weights of the wrong length".into()));
+    }
     let nc = s2.len();
     let n = y.len();
     let inits: Vec<sampler::Init> = (0..nc).map(|c| sampler::Init {

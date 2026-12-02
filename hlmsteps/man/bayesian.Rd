@@ -136,6 +136,14 @@ The native sampler draws the fixed effects and all random effects
   covariance T / w, sampled on the same transformed data as the ML fit;
   [residuals()] and [posterior_predict()] return the data's own scale.
 
+  Bernoulli, binomial and Poisson outcomes with sampling weights (engine
+  "rust", two or three levels) give the pseudo-posterior of the same weighted
+  model as the PQL fit: each case's log-likelihood times its level-1 weight,
+  and random effects with covariance T / w at levels 2 and 3. With level-1
+  weights, logit models are then sampled as Poisson ones are (below), since
+  the Polya-Gamma draw needs whole numbers of trials. Checked against
+  duplicated cases (integer weights) and against JAGS (level-2 weights).
+
   Poisson outcomes (engine "rust") use Metropolis-Hastings steps with
   iteratively reweighted least squares proposals (Gamerman, 1997): one for the
   fixed effects, one for each unit's random effects at each level, and, during
