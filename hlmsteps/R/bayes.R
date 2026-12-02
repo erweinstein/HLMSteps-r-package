@@ -120,6 +120,13 @@
 #'   HLM's weighted model, level-1 variance sigma^2 / w and random effects with
 #'   covariance T / w, sampled on the same transformed data as the ML fit;
 #'   [residuals()] and [posterior_predict()] return the data's own scale.
+#'   Bernoulli, binomial and Poisson outcomes with sampling weights (engine
+#'   "rust", two or three levels) give the pseudo-posterior of the same weighted
+#'   model as the PQL fit: each case's log-likelihood times its level-1 weight,
+#'   and random effects with covariance T / w at levels 2 and 3. With level-1
+#'   weights, logit models are then sampled as Poisson ones are (below), since
+#'   the Polya-Gamma draw needs whole numbers of trials. Checked against
+#'   duplicated cases (integer weights) and against JAGS (level-2 weights).
 #'
 #'   Poisson outcomes (engine "rust") use Metropolis-Hastings steps with
 #'   iteratively reweighted least squares proposals (Gamerman, 1997): one for the
@@ -180,7 +187,9 @@ bayesian <- function(spec, chains = 3, iter = 2000, warmup = 1000, thin = 1, eng
   if (!is.null(spec$settings$weights)) {
     # HLM's weighted model (sigma^2 / w at level 1, T / w at the higher levels), fitted on the transformed data
     # as the ML fit is (.build): the sampler then sees an ordinary model (Nov 22)
-    if (!identical(fam, "normal")) stop("Bayesian estimation with sampling weights is implemented for normal outcomes")
+    # Bernoulli, binomial and Poisson outcomes (Dec 2, 2026): the pseudo-posterior of the same weighted model
+    # as the PQL fit, each case's log-likelihood times w1 and u ~ N(0, T / w) at levels 2 and 3, in the Rust sampler
+    if (!identical(fam, "normal") && engine %in% c("gibbs", "jags")) stop("Bayesian estimation with sampling weights and a non-normal outcome uses engine = \"rust\"")
     if (crossed || !is.null(spec$settings$hmlm)) stop("Bayesian estimation with sampling weights is implemented for two- and three-level models")
     if (random_effects == "t") stop("sampling weights aren't combined with t-distributed random effects, as yet")
     if (engine == "jags") stop("engine = \"jags\" doesn't take sampling weights; use \"rust\" or \"gibbs\"")
@@ -229,9 +238,16 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
 .bayes_design <- function(spec) {
   if (inherits(spec, "hlm_spec_crossed")) return(.bayes_design_crossed(spec))
   b <- .build(spec)
+  # non-normal outcomes with sampling weights: the data stay as they are and the weights go to the sampler
+  # (normal outcomes are sampled on the weighted, transformed data, as the ML fit is)
+  wts <- NULL
+  if (!is.null(b$weights) && !identical(spec$settings$family, "normal")) {
+    wts <- b$weights; sp0 <- spec; sp0$settings$weights <- NULL; b <- .build(sp0)
+    if (length(b$y) != length(wts$w1)) stop("sampling weights are missing for some cases")
+  }
   fz <- function(Z, g) if (ncol(Z)) .h3_zfac(Z, g, max(g), g, seq_along(g), FALSE) else NULL
   list(b = b, y = b$y, X = b$X, Z2 = b$Z2, Z3 = b$Z3, g2 = b$g2, g3 = b$g3, J = max(b$g2), K = if (!is.null(b$g3)) max(b$g3) else 0,
-       S2 = fz(b$Z2, b$g2), S3 = if (!is.null(b$g3)) fz(b$Z3, b$g3) else NULL)
+       S2 = fz(b$Z2, b$g2), S3 = if (!is.null(b$g3)) fz(b$Z3, b$g3) else NULL, wts = wts)
 }
 
 # two-way cross-classified (HCM2) models: the row effects take the place of the level-2
@@ -393,7 +409,8 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
 
 .run_gibbs_rs <- function(spec, d, st, pr, ps) {
   tnu <- if (identical(st$random_effects, "t")) as.numeric(st$t_df) else 0
-  if (tnu > 0 && isTRUE(st$interweave)) { op <- options(hlmsteps.interweave = "chol"); on.exit(options(op), add = TRUE) }
+  # t effects and sampling weights scale each unit's prior precision; the Cholesky interweaving step allows for that
+  if ((tnu > 0 || !is.null(d$wts)) && isTRUE(st$interweave)) { op <- options(hlmsteps.interweave = "chol"); on.exit(options(op), add = TRUE) }
   if (!.rust_available()) stop("engine = \"rust\" needs the compiled core (see hlm_backend()); use engine = \"gibbs\"")
   fam <- spec$settings$family; logit <- fam %in% c("bernoulli", "binomial"); pois <- fam == "poisson"
   y <- d$y; X <- d$X; N <- length(y); p <- ncol(X); q2 <- ncol(d$Z2); q3 <- ncol(d$Z3); J <- d$J; K <- d$K
@@ -450,7 +467,10 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
              .asis_mode(st, fam, y, nt), as.numeric(d$Z2), if (q2) as.integer(d$g2 - 1L) else integer(0),
              as.numeric(d$Z3), if (q3) as.integer(d$g3 - 1L) else integer(0),
              as.integer(shf), as.integer(shl), as.integer(sha), as.numeric(shv), as.integer(rra), as.integer(rrb), as.integer(j2k),
-             tnu * (q2 > 0), tnu * (q3 > 0), PACKAGE = "hlmsteps")
+             tnu * (q2 > 0), tnu * (q3 > 0),
+             if (!is.null(d$wts)) as.numeric(d$wts$w1) else numeric(0),
+             if (!is.null(d$wts) && q2) as.numeric(d$wts$w2) else numeric(0),
+             if (!is.null(d$wts) && q3 && !is.null(d$wts$w3)) as.numeric(d$wts$w3) else numeric(0), PACKAGE = "hlmsteps")
   acc <- if (pois) do.call(rbind, lapply(r$accept, function(a) stats::setNames(a, c("joint", "fixed", "level2", "level3")))) else NULL
   lam <- NULL
   if (tnu > 0) { lm <- Reduce(`+`, r$lambda) / length(r$lambda)
@@ -640,7 +660,7 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
   fx$p_sign <- vapply(seq_len(p), function(k) { v <- all[, k]; min(mean(v > 0), mean(v < 0)) }, 1)
   mkT <- function(prefix, lab) { q <- length(lab); Tm <- matrix(0, q, q, dimnames = list(lab, lab)); r <- summ[startsWith(summ$parameter, prefix), ]
     ij <- which(lower.tri(Tm, TRUE), arr.ind = TRUE); Tm[ij] <- r$mean; Tm[ij[, 2:1, drop = FALSE]] <- r$mean; Tm }
-  fit <- list(spec = spec, build = d$b, gamma = stats::setNames(fx$mean, colnames(d$X)), vcov = stats::cov(all[, seq_len(p), drop = FALSE]),
+  fit <- list(spec = spec, build = d$b, weighted_nonnormal = !is.null(d$wts), gamma = stats::setNames(fx$mean, colnames(d$X)), vcov = stats::cov(all[, seq_len(p), drop = FALSE]),
               sigma2 = if (fam == "normal" && any(summ$parameter == "sigma2")) summ$mean[summ$parameter == "sigma2"] else NA,
               tau2 = if (q2) mkT(pfx[1], lab2) else matrix(0, 0, 0), tau3 = if (three) mkT(pfx[2], lab3) else matrix(0, 0, 0),
               method = "Bayes", engine = engine, family = fam, n = length(d$y), J = d$J, K = if (three) d$K else NA,
@@ -677,6 +697,7 @@ print.hlm_bayes_fit <- function(x, digits = 6, ...) {
   if (!is.null(x$missing)) cat(sprintf("Missing data: drawn inside the sampler from a model for each incomplete variable (as in impute_smc()); missing values: %s\n",
                                         paste(sprintf("%s %d", names(x$missing$values), x$missing$values), collapse = ", ")))
   if (!is.null(x$build$weights)) cat("Sampling weights: HLM's weighted model (level-1 variance sigma^2 / w, random effects' covariance T / w; normalized weights)\n")
+  if (isTRUE(x$weighted_nonnormal)) cat("Sampling weights: HLM's weighted model (each case's log-likelihood times its level-1 weight, random effects' covariance T / w; normalized weights), a pseudo-posterior\n")
   if (!is.null(x$hmlm)) cat(sprintf("Level-1 covariance structure (HMLM): %s%s\n", x$hmlm$structure,
                                     switch(x$hmlm$structure, unrestricted = sprintf("; Delta: %s", if (pr$tau == "huangwand") "Huang-Wand" else "inverse-Wishart(T + 1, diag of ML variances)"),
                                            heterogeneous = "; one level-1 variance per occasion",
