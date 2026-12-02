@@ -146,7 +146,7 @@ print.hlm_fit <- function(x, full = FALSE, ...) { print(summary(x, full = full),
     }
     name <- if (three) .lvl3name(tab$l3[i]) else .lvl2name(tab$l2[i])
     left <- sprintf("%s%s, %s%s", if (three) "        " else "    ", name, G$g, lab)
-    cat(sprintf("%-34s %12s %12s %9s %8d %8s\n", left, .fmt(tab$coefficient[i]), .fmt(tab$se[i]),
+    cat(sprintf("%s %12s %12s %9s %8d %8s\n", format(left, width = 34), .fmt(tab$coefficient[i]), .fmt(tab$se[i]),
                 formatC(tab$t[i], format = "f", digits = 3), as.integer(tab$df[i]), .fmt_p(tab$p[i])))
   }
   if (any(endsWith(tab$effect, " *"))) cat('The "*" gammas have been constrained (each set is shown under its first member).\n')
@@ -259,11 +259,11 @@ print.summary_hlm_fit <- function(x, ...) {
   }
   if (!is.null(fit$fmi)) {
     cat("\nFraction of missing information", if (!is.null(fit$fmi_robust)) "(model-based, robust)", "\n")
-    for (k in seq_along(fit$fmi)) cat(sprintf("    %-10s %10.5f%s\n", x$fixed$effect[k], fit$fmi[k],
+    for (k in seq_along(fit$fmi)) cat(sprintf("    %s %10.5f%s\n", format(x$fixed$effect[k], width = 10), fit$fmi[k],
                                               if (!is.null(fit$fmi_robust)) sprintf(" %10.5f", fit$fmi_robust[k]) else ""))
     fv <- fit$fmi_vc
-    if (!is.null(fv$sigma2)) cat(sprintf("    %-10s %10.5f\n", G$s, fv$sigma2))
-    if (!is.null(fv$tau2)) for (i in seq_len(nrow(fv$tau2))) cat(sprintf("    %-10s %10.5f\n", paste0(G$t, "(", rownames(fit$tau2)[i], ")"), fv$tau2[i, i]))
+    if (!is.null(fv$sigma2)) cat(sprintf("    %s %10.5f\n", format(G$s, width = 10), fv$sigma2))
+    if (!is.null(fv$tau2)) for (i in seq_len(nrow(fv$tau2))) cat(sprintf("    %s %10.5f\n", format(paste0(G$t, "(", rownames(fit$tau2)[i], ")"), width = 10), fv$tau2[i, i]))
   }
   if (!is.null(fit$population_average)) {
     pa <- fit$population_average; tmp <- fit; tmp$gamma <- pa$gamma; tmp$vcov <- pa$vcov; tmp$vcov_robust <- pa$vcov_robust
@@ -276,7 +276,7 @@ print.summary_hlm_fit <- function(x, ...) {
     or <- data.frame(effect = x$fixed$effect, odds_ratio = exp(x$fixed$coefficient),
                      lower95 = exp(x$fixed$coefficient - stats::qt(0.975, x$fixed$df) * x$fixed$se),
                      upper95 = exp(x$fixed$coefficient + stats::qt(0.975, x$fixed$df) * x$fixed$se))
-    for (i in seq_len(nrow(or))) cat(sprintf("    %-10s %10.6f   (%.3f, %.3f)\n", or$effect[i], or$odds_ratio[i], or$lower95[i], or$upper95[i]))
+    for (i in seq_len(nrow(or))) cat(sprintf("    %s %10.6f   (%.3f, %.3f)\n", format(or$effect[i], width = 10), or$odds_ratio[i], or$lower95[i], or$upper95[i]))
   }
   vc <- x$vc
   cat("\nFinal estimation of variance components\n\n")

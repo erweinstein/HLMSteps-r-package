@@ -315,12 +315,12 @@ print.hlm_crossed_fit <- function(x, ...) {
   cat("\n")
   se <- sqrt(diag(x$vcov)); z <- x$gamma / se
   cat(sprintf("%-14s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", "d.f.", "p-value"))
-  for (i in seq_along(x$gamma)) cat(sprintf("%-14s %12s %12s %9.3f %8d %8s\n", names(x$gamma)[i], .fmt(x$gamma[i]), .fmt(se[i]), z[i], as.integer(x$df[i]), .fmt_p(p_t(z[i], x$df[i]))))
+  for (i in seq_along(x$gamma)) cat(sprintf("%s %12s %12s %9.3f %8d %8s\n", format(names(x$gamma)[i], width = 14), .fmt(x$gamma[i]), .fmt(se[i]), z[i], as.integer(x$df[i]), .fmt_p(p_t(z[i], x$df[i]))))
   if (identical(x$method, "PQL")) {
     lab <- if (x$family == "poisson") "Event rate ratio" else "Odds ratio"
     cat(sprintf("\n%-14s %12s %14s %20s\n", "Fixed effect", "Coefficient", lab, "95% interval"))
     for (i in seq_along(x$gamma)) { tq <- stats::qt(0.975, x$df[i])
-      cat(sprintf("%-14s %12s %14.6f %20s\n", names(x$gamma)[i], .fmt(x$gamma[i]), exp(x$gamma[i]),
+      cat(sprintf("%s %12s %14.6f %20s\n", format(names(x$gamma)[i], width = 14), .fmt(x$gamma[i]), exp(x$gamma[i]),
                   sprintf("(%.3f,%.3f)", exp(x$gamma[i] - tq * se[i]), exp(x$gamma[i] + tq * se[i])))) }
   }
   ii <- iteration_info(x); if (!is.null(ii)) cat("\n", ii$text, "\n", sep = "")

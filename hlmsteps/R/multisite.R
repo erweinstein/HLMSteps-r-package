@@ -160,7 +160,7 @@ print.hlm_multisite <- function(x, ...) {
     t <- f$gamma / se
     cat(title, "\n"); cat(sprintf("  %-20s %12s %10s %8s %6s %8s\n", "", "Coefficient", "SE", "t-ratio", "d.f.", "p-value"))
     pv <- 2 * stats::pt(-abs(t), df); pv <- if (pv < 0.001) "<0.001" else sprintf("%.3f", pv)
-    cat(sprintf("  %-20s %12.6f %10.6f %8.3f %6d %8s\n", paste0(lab, ", ", G$g), f$gamma, se, t, df, pv))
+    cat(sprintf("  %s %12.6f %10.6f %8.3f %6d %8s\n", format(paste0(lab, ", ", G$g), width = 20), f$gamma, se, t, df, pv))
   }
   tab(f$se, "Final estimation of fixed effects:"); tab(f$se_robust, "With robust standard errors:")
   cat(sprintf("\nVariance component: chi-square %.5f on %d d.f., p %.3f\n", f$chisq, f$chisq_df, stats::pchisq(f$chisq, f$chisq_df, lower.tail = FALSE)))

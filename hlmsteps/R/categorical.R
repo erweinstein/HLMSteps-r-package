@@ -329,7 +329,7 @@ vcov.hlm_cat_fit <- function(object, robust = FALSE, ...) if (robust) object$vco
         paste0("    ", .lvl2name(info$l2[i]), "/", if (info$l3[i] == "INTRCPT") "INTRCPT3" else info$l3[i], ", ", G$g, info$label[i], cg)
       else paste0("    ", .lvl2name(info$l2[i]), ", ", G$g, info$label[i], cg)
     }
-    cat(sprintf("%-34s %12s %12s %9s %8d %8s\n", left, .fmt(fe$coefficient[i]), .fmt(fe$se[i]),
+    cat(sprintf("%s %12s %12s %9s %8d %8s\n", format(left, width = 34), .fmt(fe$coefficient[i]), .fmt(fe$se[i]),
                 formatC(fe$t[i], format = "f", digits = 3), as.integer(fe$df[i]), .fmt_p(fe$p[i])))
   }
 }
@@ -360,7 +360,7 @@ print.hlm_cat_fit <- function(x, ...) {
   .cat_print_fixed(x, FALSE); .cat_print_fixed(x, TRUE)
   fe <- .cat_fixed(x); z <- stats::qt(0.975, fe$df)
   cat("\nOdds ratios: exp(coefficient), with 95% confidence intervals\n")
-  for (i in seq_len(nrow(fe))) cat(sprintf("    %-30s %10.6f   (%.3f, %.3f)\n", fe$effect[i], fe$odds_ratio[i],
+  for (i in seq_len(nrow(fe))) cat(sprintf("    %s %10.6f   (%.3f, %.3f)\n", format(fe$effect[i], width = 30), fe$odds_ratio[i],
                                          exp(fe$coefficient[i] - z[i] * fe$se[i]), exp(fe$coefficient[i] + z[i] * fe$se[i])))
   cat("\nFinal estimation of variance components\n\n")
   cat(sprintf("%-28s %10s %12s %7s %12s %8s\n", "Random Effect", "Standard", "Variance", "d.f.", "chi-square", "p-value"))

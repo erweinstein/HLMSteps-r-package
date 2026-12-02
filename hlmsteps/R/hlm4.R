@@ -314,8 +314,8 @@ print.hlm4_fit <- function(x, ...) {
   cat("\nFinal estimation of fixed effects\n\n")
   cat(sprintf("%-40s %12s %12s %9s %8s %8s\n", "Fixed Effect", "Coefficient", "Std. error", "t-ratio", "d.f.", "p-value"))
   st <- x$build$st; se <- sqrt(diag(x$vcov)); t <- x$gamma / se
-  for (i in seq_len(nrow(st))) cat(sprintf("%-40s %12.6f %12.6f %9.3f %8d %8s\n",
-    paste0(.lvl1name(st$l1[i], TRUE), "/", .lvl2name(st$l2[i]), "/", .lvl3name(st$l3[i]), "/", if (st$l4[i] == "INTRCPT") "INTRCPT4" else st$l4[i], ", ", dl, st$label[i]),
+  for (i in seq_len(nrow(st))) cat(sprintf("%s %12.6f %12.6f %9.3f %8d %8s\n",
+    format(paste0(.lvl1name(st$l1[i], TRUE), "/", .lvl2name(st$l2[i]), "/", .lvl3name(st$l3[i]), "/", if (st$l4[i] == "INTRCPT") "INTRCPT4" else st$l4[i], ", ", dl, st$label[i]), width = 40),
     x$gamma[i], se[i], t[i], as.integer(x$df[i]), .fmt_p(p_t(t[i], x$df[i]))))
   vc <- variance_components(x)
   for (lev in c(2, 3, 4)) { v <- vc[vc$level %in% (if (lev == 2) 1:2 else lev), ]; if (!nrow(v)) next
