@@ -133,10 +133,13 @@ plot_coef_ci <- function(fit, coef = "intercept", level = 2, units = NULL, n = 3
       nm <- if (key == "INTRCPT") "INTRCPT1" else key; L <- r$level2
       out <- data.frame(unit = L$L2ID, eb = L[[paste0("EC", nm)]], eb_se = sqrt(L[[paste0("PV2", k - 1, k - 1)]]), ols = L[[paste0("OL", nm)]] + L[[paste0("FV", nm)]], ols_se = NA)
     } else {
-      L <- r$level3; ec <- grep("^EC", names(L), value = TRUE); pv <- grep("^PV3", names(L), value = TRUE)
-      i <- if (key == "INTRCPT") 1 else { st <- colnames(fit$build$Z3); m <- match(paste0(key, "/INTRCPT"), st); if (is.na(m)) stop("'", coef, "' has no random level-3 intercept"); m }
-      code <- sub("^EC", "", ec[i]); pvn <- paste0("PV3", code, code)
-      out <- data.frame(unit = L$L3ID, eb = L[[ec[i]]], eb_se = sqrt(L[[pvn]]), ols = L[[paste0("OL", code)]] + L[[paste0("FV", code)]], ols_se = NA)
+      # the coefficient's level-3 intercept (beta_p0); its code is p0 in the files' names
+      L <- r$level3; p <- match(key, c("INTRCPT", toupper(fit$spec$l1$var))) - 1
+      if (is.na(p)) stop("'", coef, "' is not a level-1 coefficient")
+      code <- paste0(p, "0"); pvn <- paste0("PV3", code, code)
+      if (is.null(L[[pvn]])) stop("'", coef, "' has no random level-3 intercept")
+      ec <- paste0("EC", code)
+      out <- data.frame(unit = L$L3ID, eb = L[[ec]], eb_se = sqrt(L[[pvn]]), ols = L[[paste0("OL", code)]] + L[[paste0("FV", code)]], ols_se = NA)
     }
   } else stop("level must be 2 (or 3 for three-level models)")
   out$eb_lo <- out$eb - 1.96 * out$eb_se; out$eb_hi <- out$eb + 1.96 * out$eb_se
