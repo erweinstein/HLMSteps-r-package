@@ -13,7 +13,7 @@
 #'   and as a probability).
 #' @export
 predict_fixed <- function(fit, newdata) {
-  spec <- fit$spec; b <- fit$build; st <- b$st; three <- spec$levels == 3
+  spec <- .centering_as_fitted(fit$spec); b <- fit$build; st <- b$st; three <- spec$levels == 3
   nd <- as.data.frame(newdata); n <- nrow(nd)
   val1 <- function(v, center) {
     if (center == "group") return(if (v %in% names(nd)) nd[[v]] else rep(0, n))
@@ -41,6 +41,16 @@ predict_fixed <- function(fit, newdata) {
   if (identical(fit$family, "poisson")) data.frame(nd, log_rate = eta, rate = exp(eta))
   else if (isTRUE(fit$family %in% c("bernoulli", "binomial"))) data.frame(nd, logit = eta, probability = stats::plogis(eta))
   else data.frame(nd, predicted = eta)
+}
+
+# The level-2 centering the fit used: under HLM's conventions (compat = TRUE), a level-2
+# variable centered in one equation of a two-level model is centered in all (see .build())
+.centering_as_fitted <- function(spec) {
+  if (!isTRUE(spec$settings$compat) || !identical(spec$levels, 2)) return(spec)
+  cv <- unlist(lapply(spec$l2, function(eq) unname(eq$center))); vn <- unlist(lapply(spec$l2, function(eq) names(eq$center)))
+  mixed <- unique(vn[vn %in% vn[cv != "none"] & cv == "none"])
+  for (k in names(spec$l2)) for (v in intersect(mixed, spec$l2[[k]]$preds)) spec$l2[[k]]$center[[v]] <- "grand"
+  spec
 }
 
 #' Level-2 model graph

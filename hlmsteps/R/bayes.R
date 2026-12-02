@@ -706,7 +706,7 @@ print.hlm_bayes_fit <- function(x, digits = 6, ...) {
   fx <- x$fixed
   cat("\nFinal estimation of fixed effects (posterior summaries):\n\n")
   cat(sprintf("  %-30s %12s %10s %22s %7s %8s %8s %9s\n", "Fixed Effect", "Post. mean", "Post. SD", "95% credible interval", "R-hat", "ESS", "Tail ESS", "P(sign)"))
-  for (i in seq_len(nrow(fx))) cat(sprintf("  %-30s %12.6f %10.6f   (%9.4f, %9.4f) %7.3f %8.0f %8.0f %9.3f\n", fx$label[i], fx$mean[i], fx$sd[i], fx$lower[i], fx$upper[i], fx$rhat[i], fx$ess[i], fx$ess_tail[i], fx$p_sign[i]))
+  for (i in seq_len(nrow(fx))) cat(sprintf("  %s %12.6f %10.6f   (%9.4f, %9.4f) %7.3f %8.0f %8.0f %9.3f\n", format(fx$label[i], width = 30), fx$mean[i], fx$sd[i], fx$lower[i], fx$upper[i], fx$rhat[i], fx$ess[i], fx$ess_tail[i], fx$p_sign[i]))
   vc <- x$summary[-seq_len(nrow(fx)), ]
   if (nrow(vc)) {
     cat("\nFinal estimation of variance components (posterior summaries):\n\n")
