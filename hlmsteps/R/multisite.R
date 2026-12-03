@@ -22,6 +22,16 @@
       o <- stats::optim(c(log(s0), lt), f, control = list(reltol = 1e-15, maxit = 10000))
       if (is.null(best) || o$value < best$value) best <- o
     }
+    # Nelder-Mead stops a little short (about 1e-7 in tau): finish with Newton steps
+    for (it in 1:20) {
+      h <- 1e-4; p0 <- best$par; e <- diag(2) * h
+      g <- vapply(1:2, function(i) (f(p0 + e[, i]) - f(p0 - e[, i])) / (2 * h), 1)
+      H <- matrix(0, 2, 2)
+      for (i in 1:2) for (k in 1:2) H[i, k] <- (f(p0 + e[, i] + e[, k]) - f(p0 + e[, i] - e[, k]) - f(p0 - e[, i] + e[, k]) + f(p0 - e[, i] - e[, k])) / (4 * h^2)
+      st <- tryCatch(solve(H, g), error = function(e) NULL); if (is.null(st) || any(eigen(H, TRUE, TRUE)$values <= 0)) break
+      v <- f(p0 - st); if (!is.finite(v) || v > best$value) break
+      best$par <- p0 - st; done <- best$value - v < 1e-13 * abs(v); best$value <- v; if (done) break
+    }
     s2t <- exp(best$par)
   }
   s2 <- s2t[1]; ta <- s2t[2]; ga <- gg(s2, ta); v <- s2 + ta * Sx
