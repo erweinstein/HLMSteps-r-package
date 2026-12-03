@@ -284,7 +284,16 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
   orz <- function(r) if (length(r)) paste(r, collapse = " + ") else "0"
   l1 <- if ("INTRCPT" %in% .P(spec)) paste0(G$p, "0") else character(0)
   for (i in seq_len(nrow(spec$l1))) l1 <- c(l1, paste0(G$p, i, "*", .cname(spec$l1$var[i], spec$l1$center[i], 1, "")))
-  out <- c(out, "Level-1 model", paste0("    ", Y, " = ", orz(c(l1, "e"))), "Level-2 model")
+  fam <- .or(spec$settings$family, "normal")
+  # a non-normal outcome: the sampling model and link, then the linear predictor (added Dec 2)
+  lev1 <- switch(fam,
+    bernoulli = , binomial = c(if (fam == "binomial") paste0("    ", Y, " | ", G$p, " ~ Binomial(", toupper(.or(spec$settings$trials, "n")), "_tijk, phi_tijk)"),
+                               paste0("    Prob(", Y, " = 1 | ", G$p, ") = phi_tijk"),
+                               "    log[phi_tijk/(1 - phi_tijk)] = eta_tijk", paste0("    eta_tijk = ", orz(l1))),
+    poisson = c(paste0("    E(", Y, " | ", G$p, ") = ", if (!is.null(spec$settings$exposure)) paste0(toupper(spec$settings$exposure), "_tijk*"), "lambda_tijk"),
+                "    log[lambda_tijk] = eta_tijk", paste0("    eta_tijk = ", orz(l1))),
+    paste0("    ", Y, " = ", orz(c(l1, "e"))))
+  out <- c(out, "Level-1 model", lev1, "Level-2 model")
   for (p in .P(spec)) { pn <- .pnum(spec, p); eq <- spec$l2[[p]]
     r <- c(if (.has_int(eq)) paste0(G$b, pn, "0"), vapply(seq_along(eq$preds), function(s) paste0(G$b, pn, s, "*", nm(eq, s)), ""), if (eq$random) paste0("r", pn))
     out <- c(out, paste0("    ", G$p, pn, " = ", orz(r))) }
@@ -303,11 +312,16 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
 
 #' @export
 print.hlm4_fit <- function(x, ...) {
-  G <- .greek(); dl <- "\u03b4"
-  cat("Method of estimation: full maximum likelihood (four-level model, as HLM4)\n")
+  G <- .greek(); dl <- "\u03b4"; pql <- identical(x$method, "PQL")
+  if (pql) {
+    fam <- x$family
+    cat("Method of estimation: penalized quasi-likelihood (PQL, full ML on the working model; four-level model); ",
+        switch(fam, bernoulli = "Bernoulli outcome, logit link", binomial = "binomial outcome, logit link", poisson = "Poisson outcome, log link"), "\n", sep = "")
+  } else cat("Method of estimation: full maximum likelihood (four-level model, as HLM4)\n")
   cat("Level-1 units:", x$n, "  Level-2 units:", x$J, "  Level-3 units:", x$K, "  Level-4 units:", x$L, "\n\n")
   cat(.h4_equations(x$spec), sep = "\n")
-  cat("\n", G$s, " = ", formatC(x$sigma2, format = "f", digits = 5), "\n", sep = "")
+  if (!pql) cat("\n", G$s, " = ", formatC(x$sigma2, format = "f", digits = 5), "\n", sep = "")
+  else if (isTRUE(is.finite(x$sigma2))) cat("\n", G$s, " = ", formatC(x$sigma2, format = "f", digits = 5), " (over-dispersion)\n", sep = "")
   pt <- function(Tm, name) if (length(Tm)) { cat("\n", name, "\n", sep = ""); for (i in seq_len(nrow(Tm)))
     cat(sprintf("  %-28s", rownames(Tm)[i]), paste(formatC(Tm[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "") }
   pt(x$tau2, paste(G$t, G$p)); pt(x$tau3, paste(G$t, G$b)); pt(x$tau4, paste(G$t, G$g))
@@ -317,6 +331,14 @@ print.hlm4_fit <- function(x, ...) {
   for (i in seq_len(nrow(st))) cat(sprintf("%s %12.6f %12.6f %9.3f %8d %8s\n",
     format(paste0(.lvl1name(st$l1[i], TRUE), "/", .lvl2name(st$l2[i]), "/", .lvl3name(st$l3[i]), "/", if (st$l4[i] == "INTRCPT") "INTRCPT4" else st$l4[i], ", ", dl, st$label[i]), width = 40),
     x$gamma[i], se[i], t[i], as.integer(x$df[i]), .fmt_p(p_t(t[i], x$df[i]))))
+  if (pql) {
+    cat(if (x$family == "poisson") "\nEvent-rate ratios" else "\nOdds ratios", "(unit-specific model): exp(coefficient)\n")
+    for (i in seq_len(nrow(st))) {
+      q <- stats::qt(0.975, x$df[i])
+      cat(sprintf("    %s %10.6f   (%.3f, %.3f)\n", format(paste0(dl, st$label[i]), width = 10), exp(x$gamma[i]),
+                  exp(x$gamma[i] - q * se[i]), exp(x$gamma[i] + q * se[i])))
+    }
+  }
   vc <- variance_components(x)
   for (lev in c(2, 3, 4)) { v <- vc[vc$level %in% (if (lev == 2) 1:2 else lev), ]; if (!nrow(v)) next
     cat("\nFinal estimation of ", if (lev == 2) "level-1 and level-2" else paste0("level-", lev), " variance components\n\n", sep = "")
@@ -325,7 +347,12 @@ print.hlm4_fit <- function(x, ...) {
       if (is.na(v$df[i])) "" else as.integer(v$df[i]), if (is.na(v$chisq[i])) "" else sprintf("%.5f", v$chisq[i]),
       if (is.na(v$p[i])) "" else .fmt_p(v$p[i]), if (is.na(v$reliability[i])) "" else sprintf("%.3f", v$reliability[i])))
   }
-  cat("\nDeviance = ", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters = ", x$npar, "\n", sep = "")
+  if (pql) {
+    cat("\n(PQL gives no deviance: its likelihood is only approximate.)\n")
+    it <- x$iter_info
+    if (!is.null(it)) cat("Converged after ", it$iterations, " macro iterations (updates of the working model) and ", it$micro,
+                          " micro iterations within them.\n", sep = "")
+  } else cat("\nDeviance = ", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters = ", x$npar, "\n", sep = "")
   invisible(x)
 }
 
@@ -345,6 +372,15 @@ print.hlm4_fit <- function(x, ...) {
               deviance = NA, n = length(b$y), J = max(b$g2), K = max(b$g3), L = max(b$g4), method = "PQL", converged = f$converged,
               npar = NA, family = spec$settings$family, iterations = f$iterations, random_part = f$rp)
   fit$df <- .h4_df(fit)
+  fit$iter_info <- f$iter
+  # the final working model: the data times sqrt(v(mu)), the working variate as the
+  # outcome, sigma^2 = 1 (or the over-dispersion); the reliabilities, chi-squares and
+  # residual files come from it, as HLM2's and HLM3's do for PQL fits (added Dec 2)
+  sw <- sqrt(f$w); bw <- b
+  bw$y <- f$z * sw; bw$X <- b$X * sw; bw$Z2 <- b$Z2 * sw; bw$Z3 <- b$Z3 * sw; bw$Z4 <- b$Z4 * sw
+  fit$working <- bw; fit$working_z <- f$z; fit$working_w <- f$w
+  fit$unit_ols <- tryCatch(.h4_vc(c(fit[setdiff(names(fit), c("build", "sigma2"))], list(build = bw, sigma2 = if (f$od) f$s2 else 1))),
+                           error = function(e) NULL)
   class(fit) <- c("hlm4_fit", "hlm_fit")
   fit
 }

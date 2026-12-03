@@ -40,15 +40,30 @@
 #'   from the posterior variance and their formula has not been found.
 #' @export
 residuals.hlm4_fit <- function(object, level = 2, compat = isTRUE(object$spec$settings$compat), ...) {
-  if (!identical(.or(object$spec$settings$family, "normal"), "normal"))
-    stop("residual files for non-normal outcomes aren't available yet (they need checking against HLM's)")
   b <- object$build; spec <- object$spec; D <- spec$data; d <- b$d
-  facs <- list(list(Z = b$Z2, g = b$g2, T = object$tau2), list(Z = b$Z3, g = b$g3, T = object$tau3), list(Z = b$Z4, g = b$g4, T = object$tau4))
-  po <- .re_eb(b$X, b$y, object$gamma, object$sigma2, facs)
+  pql <- identical(object$method, "PQL")
+  # a PQL fit (added Dec 2): the EB effects and posterior variances of the final working
+  # model (the data times sqrt(v(mu)), sigma^2 = 1 or the over-dispersion), as HLM2's and
+  # HLM3's PQL files; its level-1 file has L1RESID = (y - mu)/v(mu), FITVAL = eta (offset
+  # left out) and SIGMA, as HLM2's
+  bw <- if (pql) object$working else b
+  s2 <- if (pql && !isTRUE(is.finite(object$sigma2))) 1 else object$sigma2
+  facs <- list(list(Z = bw$Z2, g = b$g2, T = object$tau2), list(Z = bw$Z3, g = b$g3, T = object$tau3), list(Z = bw$Z4, g = b$g4, T = object$tau4))
+  po <- .re_eb(bw$X, bw$y, object$gamma, s2, facs)
   qs <- c(ncol(b$Z2), ncol(b$Z3), ncol(b$Z4)); Us <- c(max(b$g2), max(b$g3), max(b$g4))
   pr <- function(z) unlist(lapply(z, function(e) if (is.list(e)) c(e$preds, pr(e)) else NULL))
   used <- unique(c(spec$outcome, spec$l1$var, pr(spec$l2), pr(spec$l3), pr(spec$l4)))
   vars <- function(levs) unlist(lapply(levs, function(l) intersect(D[[paste0("l", l, "vars")]], used)))
+  if (level == 1 && pql) {
+    fam <- .family(spec$settings$family)
+    nt <- if (is.null(spec$settings$trials)) rep(1, length(b$y)) else d[[spec$settings$trials]]
+    off <- if (is.null(spec$settings$exposure)) 0 else log(d[[spec$settings$exposure]])
+    eta <- drop(b$X %*% object$gamma) + object$random_part
+    mu <- fam$mu(eta + off, nt); v <- fam$v(mu, nt)
+    out <- data.frame(L4ID = d[[D$id4]], L3ID = d[[D$id3]], L2ID = d[[D$id2]], L1RESID = (b$y - mu) / v, FITVAL = eta, SIGMA = sqrt(s2))
+    for (v in vars(1:4)) out[[toupper(v)]] <- d[[v]]
+    return(out)
+  }
   if (level == 1) {
     fv <- po$fitted
     if (compat) { k3 <- which(b$st$s > 0); if (length(k3)) fv <- fv - drop(b$X[, k3, drop = FALSE] %*% object$gamma[k3]) }

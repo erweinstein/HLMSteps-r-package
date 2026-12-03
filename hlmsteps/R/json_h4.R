@@ -69,6 +69,12 @@
   if (nonnormal) {
     fam <- spec$settings$family
     lev[[1]]$link <- switch(fam, bernoulli = , binomial = "logit", poisson = "log")
+    y <- toupper(spec$outcome)
+    lev[[1]]$preamble <- switch(fam,
+      bernoulli = c(paste0("Prob(", y, "_ijkl = 1 | \u03c0_jkl) = \u03c6_ijkl"), "log[\u03c6_ijkl/(1 - \u03c6_ijkl)] = \u03b7_ijkl"),
+      binomial = c(paste0(y, "_ijkl | \u03c0_jkl ~ Binomial(", toupper(.or(spec$settings$trials, "n")), "_ijkl, \u03c6_ijkl)"),
+                   "log[\u03c6_ijkl/(1 - \u03c6_ijkl)] = \u03b7_ijkl"),
+      poisson = c(paste0("E(", y, "_ijkl | \u03c0_jkl) = \u03bb_ijkl"), "log[\u03bb_ijkl] = \u03b7_ijkl"))
     lev[[1]]$preamble_mathml <- .mml_preamble(fam, toupper(spec$outcome), "ijkl", G$p, "jkl",
                                               if (!is.null(spec$settings$trials)) toupper(spec$settings$trials))
   }

@@ -107,8 +107,10 @@
                df = vapply(k, function(z) g(df, z), 1), chisq = vapply(k, function(z) g(ch, z), 1),
                reliability = vapply(k, function(z) g(rel, z), 1), stringsAsFactors = FALSE)
   }
-  out <- rbind(mk(2, fit$tau2, "r", u$chisq2, u$chisq_df2, u$reliability2),
-               data.frame(level = 1, effect = "level-1, e", sd = sqrt(fit$sigma2), variance = fit$sigma2, df = NA, chisq = NA, reliability = NA),
+  # (no level-1 row for a PQL fit, whose level-1 variance is fixed by the outcome's distribution)
+  e1 <- if (!identical(fit$method, "PQL") || isTRUE(is.finite(fit$sigma2)))
+    data.frame(level = 1, effect = "level-1, e", sd = sqrt(fit$sigma2), variance = fit$sigma2, df = NA, chisq = NA, reliability = NA)
+  out <- rbind(mk(2, fit$tau2, "r", u$chisq2, u$chisq_df2, u$reliability2), e1,
                mk(3, fit$tau3, "u", u$chisq3, u$chisq_df3, u$reliability3), mk(4, fit$tau4, "v", u$chisq4, u$chisq_df4, u$reliability4))
   out$p <- ifelse(is.na(out$chisq), NA, p_chisq(out$chisq, out$df, compat))
   rownames(out) <- NULL
