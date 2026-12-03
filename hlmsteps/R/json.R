@@ -899,7 +899,12 @@ serve <- function(input = file("stdin"), output = stdout()) {
     return(.resid_file(r, level, format))
   }
   three <- isTRUE(fit$spec$levels == 3)
-  if (inherits(fit, "hmlm_fit") && level == "level1") stop("HMLM and HMLM2 write no level-1 residual file")
+  if (inherits(fit, "hmlm_fit")) {
+    # HMLM2 writes one residual file, for the level-3 units; HMLM writes none
+    if (!three) stop("two-level HMLM writes no residual file; residual files are for HMLM2 (three-level) models")
+    if (level != "level3") stop("HMLM2 writes one residual file, for the level-3 units")
+    return(.resid_file(stats::residuals(fit), level, format))
+  }
   r <- switch(level,
     level1 = residuals_level1(fit),
     level2 = if (three) residuals3(fit)$level2 else stats::residuals(fit),

@@ -78,6 +78,7 @@ variance_components <- function(fit) {
   if (inherits(fit, "hlm4_fit")) return(.h4_vc_table(fit))
   if (fit$spec$levels == 2) {
     u <- fit$unit_ols; rand <- colnames(fit$build$Z2)
+    if (inherits(fit, "hmlm_fit")) rand <- colnames(fit$tau2)   # (an unrestricted HMLM model has no tau)
     tau <- diag(fit$tau2)
     out <- if (!length(rand)) data.frame(effect = character(0), sd = numeric(0), variance = numeric(0), df = numeric(0), chisq = numeric(0)) else
       data.frame(effect = paste0(vapply(rand, .lvl1name, "", FALSE), ", u", match(rand, c("INTRCPT", toupper(fit$spec$l1$var))) - 1),
@@ -90,8 +91,10 @@ variance_components <- function(fit) {
     t2 <- diag(fit$tau2); t3 <- diag(fit$tau3)
     P <- c("INTRCPT", toupper(fit$spec$l1$var))
     lab2 <- colnames(fit$build$Z2); lab3 <- colnames(fit$build$Z3)
+    if (inherits(fit, "hmlm_fit")) lab2 <- colnames(fit$tau2)
     u <- fit$unit_ols
-    out <- data.frame(level = 2, effect = paste0(vapply(lab2, .lvl1name, "", TRUE), ", r", match(lab2, P) - 1),
+    out <- if (!length(lab2)) data.frame(level = numeric(0), effect = character(0), sd = numeric(0), variance = numeric(0), df = numeric(0), chisq = numeric(0)) else
+      data.frame(level = 2, effect = paste0(vapply(lab2, .lvl1name, "", TRUE), ", r", match(lab2, P) - 1),
                       sd = sqrt(t2), variance = t2,
                       df = if (!is.null(u)) u$chisq_df2 else NA, chisq = if (!is.null(u)) u$chisq2 else NA,
                       stringsAsFactors = FALSE)
