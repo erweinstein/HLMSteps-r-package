@@ -218,7 +218,12 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
 
 .run_hlm4 <- function(spec, tol = 1e-12) {
   if (.nonnormal(spec)) return(.run_hlm4_pql(spec))
-  b <- .h4_build(spec); pr <- .h4_prep(b); pr$s2fix <- spec$settings$sigma2_fixed
+  b <- .h4_build(spec)
+  # equality constraints on the fixed effects (HLM4's constrain:): fit with X C, then report
+  # delta = C delta_free (C V C' and the full model's d.f.), as at two and three levels
+  C <- .constraint_matrix(spec$settings$constraints, colnames(b$X)); bfull <- b
+  if (!is.null(C)) b$X <- b$X %*% C
+  pr <- .h4_prep(b); pr$s2fix <- spec$settings$sigma2_fixed
   q2 <- pr$q2; q3 <- pr$q3; q4 <- pr$q4; diag_only <- spec$settings$tau == "diagonal"
   n2 <- .ntheta(q2, diag_only); n3 <- .ntheta(q3, diag_only); n4 <- .ntheta(q4, diag_only)
   Ls <- function(th) list(.theta_to_L(th[seq_len(n2)], q2, diag_only), .theta_to_L(th[n2 + seq_len(n3)], q3, diag_only),
@@ -240,8 +245,10 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
   ev_all <- ev_all + .or(.oc(r2)[["ev"]], 0)
   L <- Ls(best$par); fin <- .h4_dev(L[[1]], L[[2]], L[[3]], pr, detail = TRUE); s2 <- fin$s2
   mkT <- function(Lm, lab) { Tm <- s2 * tcrossprod(Lm); dimnames(Tm) <- list(lab, lab); Tm }
-  g <- stats::setNames(fin$gamma, colnames(b$X)); V <- s2 * chol2inv(fin$R); dimnames(V) <- list(names(g), names(g))
-  fit <- list(spec = spec, build = b, gamma = g, vcov = V, vcov_robust = NULL, sigma2 = s2,
+  g <- fin$gamma; V <- s2 * chol2inv(fin$R)
+  if (!is.null(C)) { g <- drop(C %*% g); V <- C %*% V %*% t(C); b <- bfull }
+  g <- stats::setNames(g, colnames(b$X)); dimnames(V) <- list(names(g), names(g))
+  fit <- list(spec = spec, build = b, gamma = g, vcov = V, vcov_robust = NULL, sigma2 = s2, constraint = C,
               tau2 = mkT(L[[1]], colnames(b$Z2)), tau3 = mkT(L[[2]], colnames(b$Z3)), tau4 = mkT(L[[3]], colnames(b$Z4)),
               deviance = fin$dev, n = pr$n, J = pr$J, K = pr$K3, L = pr$K4, method = "ML", converged = isTRUE(best$conv_ok),
               npar = pr$p + is.null(pr$s2fix) + (if (diag_only) q2 + q3 + q4 else (q2 * (q2 + 1) + q3 * (q3 + 1) + q4 * (q4 + 1)) / 2))
@@ -328,12 +335,17 @@ print.hlm4_fit <- function(x, ...) {
   cat("\nFinal estimation of fixed effects\n\n")
   cat(sprintf("%-40s %12s %12s %9s %8s %8s\n", "Fixed Effect", "Coefficient", "Std. error", "t-ratio", "d.f.", "p-value"))
   st <- x$build$st; se <- sqrt(diag(x$vcov)); t <- x$gamma / se
-  for (i in seq_len(nrow(st))) cat(sprintf("%s %12.6f %12.6f %9.3f %8d %8s\n",
-    format(paste0(.lvl1name(st$l1[i], TRUE), "/", .lvl2name(st$l2[i]), "/", .lvl3name(st$l3[i]), "/", if (st$l4[i] == "INTRCPT") "INTRCPT4" else st$l4[i], ", ", dl, st$label[i]), width = 40),
+  # with constraints, as HLM: each set of equal effects once, under its first member, marked "*"
+  shown <- seq_len(nrow(st)); star <- rep("", nrow(st))
+  if (!is.null(x$constraint)) {
+    C <- x$constraint; star[rowSums(C[, colSums(C) > 1, drop = FALSE]) > 0] <- " *"; shown <- which(.shown(x))
+  }
+  for (i in shown) cat(sprintf("%s %12.6f %12.6f %9.3f %8d %8s\n",
+    format(paste0(.lvl1name(st$l1[i], TRUE), "/", .lvl2name(st$l2[i]), "/", .lvl3name(st$l3[i]), "/", if (st$l4[i] == "INTRCPT") "INTRCPT4" else st$l4[i], ", ", dl, st$label[i], star[i]), width = 40),
     x$gamma[i], se[i], t[i], as.integer(x$df[i]), .fmt_p(p_t(t[i], x$df[i]))))
   if (pql) {
     cat(if (x$family == "poisson") "\nEvent-rate ratios" else "\nOdds ratios", "(unit-specific model): exp(coefficient)\n")
-    for (i in seq_len(nrow(st))) {
+    for (i in shown) {
       q <- stats::qt(0.975, x$df[i])
       cat(sprintf("    %s %10.6f   (%.3f, %.3f)\n", format(paste0(dl, st$label[i]), width = 10), exp(x$gamma[i]),
                   exp(x$gamma[i] - q * se[i]), exp(x$gamma[i] + q * se[i])))
@@ -364,11 +376,17 @@ print.hlm4_fit <- function(x, ...) {
   b <- .h4_build(spec); diag_only <- spec$settings$tau == "diagonal"
   fz <- function(Z, g) list(Z = .h3_zfac(Z, g, max(g), g, seq_along(g), FALSE), q = ncol(Z), U = max(g))
   facs <- list(fz(b$Z2, b$g2), fz(b$Z3, b$g3), fz(b$Z4, b$g4))
-  f <- .pql_xc(spec, b, facs, rep(diag_only, 3))
-  lab <- colnames(b$X); g <- stats::setNames(drop(f$gamma), lab); V <- as.matrix(f$V); dimnames(V) <- list(lab, lab)
+  # equality constraints: PQL with X C, reported as delta = C delta_free (as .run_hlm4())
+  C <- .constraint_matrix(spec$settings$constraints, colnames(b$X)); bc <- b
+  if (!is.null(C)) bc$X <- b$X %*% C
+  f <- .pql_xc(spec, bc, facs, rep(diag_only, 3))
+  g <- drop(f$gamma); V <- as.matrix(f$V)
+  if (!is.null(C)) { g <- drop(C %*% g); V <- C %*% V %*% t(C) }
+  lab <- colnames(b$X); g <- stats::setNames(g, lab); dimnames(V) <- list(lab, lab)
   mkT <- function(Tm, l) { Tm <- as.matrix(Tm); dimnames(Tm) <- list(l, l); Tm }
   fit <- list(spec = spec, build = b, gamma = g, vcov = V, vcov_robust = NULL, sigma2 = if (f$od) f$s2 else NA,
               tau2 = mkT(f$T[[1]], colnames(b$Z2)), tau3 = mkT(f$T[[2]], colnames(b$Z3)), tau4 = mkT(f$T[[3]], colnames(b$Z4)),
+              constraint = C,
               deviance = NA, n = length(b$y), J = max(b$g2), K = max(b$g3), L = max(b$g4), method = "PQL", converged = f$converged,
               npar = NA, family = spec$settings$family, iterations = f$iterations, random_part = f$rp)
   fit$df <- .h4_df(fit)

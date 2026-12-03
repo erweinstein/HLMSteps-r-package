@@ -353,12 +353,15 @@ run_model <- function(spec, tol = 1e-12) {
   hlm_em <- NULL
   if (isTRUE(spec$settings$firc_hlm)) {
     # HLM's own FIRC iterations (see R/firc_hlm.R), started from the ML fit
-    if (diag_only || !is.null(C) || !is.null(b$weights)) stop("firc(compat = TRUE) is implemented for unstructured tau without constraints or weights")
+    if (diag_only || !is.null(C) || (!is.null(b$weights) && firc3)) stop("firc(compat = TRUE) is implemented for unstructured tau without constraints (or, at three levels, weights)")
     b0 <- .build(spec); s2m <- fin$s2
     if (!firc3) {
       icol <- which(colnames(b0$Z2) == "INTRCPT"); q <- ncol(b0$Z2)
       T0 <- matrix(0, q, q); T0[-icol, -icol] <- s2m * tcrossprod(fin$L2); T0[icol, icol] <- 1e4
-      hlm_em <- .firc_hlm_em(b0$y, b0$X, b0$Z2, b0$g2, icol, start = list(T = T0, s2 = s2m, g = fin$gamma))
+      # with sampling weights: HLM2's EM on the transformed data, sigma^2 = SS / (N - q)
+      # (exact against HLM2 on HSB, Dec 3, 2026)
+      hlm_em <- .firc_hlm_em(b0$y, b0$X, b0$Z2, b0$g2, icol, start = list(T = T0, s2 = s2m, g = fin$gamma),
+                             s2_df = if (!is.null(b0$weights)) q else 0)
       th <- .th_of(.L_of(.schur(hlm_em$T, icol), hlm_em$s2))
     } else {
       icol <- which(grepl("INTRCPT", colnames(b0$Z3)))[1]; q <- ncol(b0$Z3)

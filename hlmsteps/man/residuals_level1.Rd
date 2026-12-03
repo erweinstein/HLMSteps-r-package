@@ -23,8 +23,9 @@ sufficient data); SIGMA = the estimated level-1 standard deviation; then the
 (centered) level-1 predictors, the outcome and the level-2 predictors.
 For FIRC runs the unit intercepts are their posterior means under a flat prior
 (and their own OLS estimates). For weighted runs FITVAL uses u = u*/sqrt(w2);
-HLM 8.2 (`compat = TRUE`) applies the transformed-scale u* (and sqrt(w2) times
-the OLS coefficients) to the unweighted predictors instead.
+HLM 8.2 (`compat = TRUE`) applies the transformed-scale u* to the unweighted
+predictors instead, and for OLS_FITVAL sqrt(w2) times the w1-weighted regression
+of y minus the other coefficients' fixed part over sqrt(w2).
 Three-level models: HLM3's level-1 file (L3ID, L2ID, L1RESID, FITVAL, SIGMA, the
 level-1 predictors, the outcome, then the model's level-2 and level-3 variables;
 no OLS_FITVAL), with FITVAL from the EB estimates of [residuals3()] (in weighted

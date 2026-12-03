@@ -135,9 +135,9 @@ plot_coef_ci <- function(fit, coef = "intercept", level = 2, units = NULL, n = 3
   } else if (level == 2 && fit$spec$levels == 2) {
     b <- fit$build; r <- residuals(fit); k <- match(key, colnames(b$Z2)); if (is.na(k)) stop("'", coef, "' is not a random coefficient")
     nm <- if (key == "INTRCPT") "INTRCPT1" else key
-    # the coefficient's place among the file's EB columns (a FIRC file has the fixed intercept's first)
-    kf <- match(paste0("EB", nm), grep("^EB", names(r), value = TRUE))
-    u <- fit$unit_ols; pvn <- paste0("PV", kf - 1, kf - 1)
+    # the PV column's number: the coefficient's place in HLM's order (see .pv_index)
+    kf <- .pv_index(fit$spec, key)
+    u <- fit$unit_ols; pvn <- paste0("PV", kf, kf)
     out <- data.frame(unit = r$L2ID, eb = r[[paste0("EC", nm)]], eb_se = sqrt(r[[pvn]]), ols = ifelse(u$suff, u$beta[, k], NA), ols_se = ifelse(u$suff, sqrt(u$Vdiag[, k]), NA))
   } else if (fit$spec$levels == 3) {
     r <- residuals3(fit)

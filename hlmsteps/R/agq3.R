@@ -155,7 +155,12 @@
     out <- .agq3_loglik_rs(par, b, p, q2, q3, gh2, gh3, diag_only, fam, off, nt, per_unit)
     if (!is.null(out)) return(out)
   }
-  .agq3_loglik_r(par, b, p, q2, q3, gh2, gh3, diag_only, fam, off, nt, state, per_unit)
+  # a trial point where a level-3 unit's Newton system is singular (the optimizer has
+  # stepped far out, e.g. to linear predictors so extreme that v(mu) underflows) can't be
+  # evaluated: return a hopeless value, as for a non-positive-definite tau, so that the
+  # search backs off (nlminb treats such points as +Inf) rather than stopping with an error
+  tryCatch(.agq3_loglik_r(par, b, p, q2, q3, gh2, gh3, diag_only, fam, off, nt, state, per_unit),
+           error = function(e) if (per_unit) stop(e) else -1e100)
 }
 
 # Rust version (src/rust/src/agq.rs): the same algorithm one level-3 unit at a
@@ -297,7 +302,9 @@
       repeat { np <- par + lam * step; nf <- f(np); if (nf <= fv + 1e-10 || lam < 1e-3) break; lam <- lam / 2 }
       if (nf > fv + 1e-10) { ok <- FALSE; break }
       dec <- fv - nf; par <- np; fv <- nf; n_newton <- n_newton + 1
-      if (max(abs(lam * step)) < 1e-7 || dec < 1e-9) break
+      # (the Newton steps on the full rule meet the convergence criterion: converged, whatever
+      # the cheaper stage-1 search reported, e.g. after backing off an unusable trial point)
+      if (max(abs(lam * step)) < 1e-7 || dec < 1e-9) { conv <- TRUE; break }
     }
   }
   if (!ok) { r <- .nlminb_guarded(par, f, control = list(rel.tol = 1e-12, eval.max = 2000, iter.max = 500)); par <- r$par; conv <- r$convergence == 0 }

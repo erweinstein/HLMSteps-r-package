@@ -13,12 +13,14 @@ constrain_fixed(spec, ...)
 }
 \description{
 Each argument is a set of fixed effects, named by their labels as printed
-(e.g. "01" for gamma_01, or "101" in three-level models), that are
-estimated as one common value. As in HLM, the output lists each set once,
-under its first member, marked with "*"; the other members are dropped from
-the table, and their equation's degrees of freedom count only the fixed
-effects still shown in it. Call with no sets to remove all constraints.
-Linear (normal-outcome) models only, as yet.
+(e.g. "01" for gamma_01, "101" in three-level models or "1001" for delta_1001
+in four-level models), that are estimated as one common value. As in HLM, the
+output lists each set once, under its first member, marked with "*"; the other
+members are dropped from the table, and their equation's degrees of freedom
+count only the fixed effects still shown in it. Call with no sets to remove all
+constraints. Linear models and Bernoulli, binomial and Poisson models fitted by
+PQL. HLM4 8.2 ignores a constrain: line (checked Dec 3, 2026), so four-level
+constrained fits have no HLM counterpart; they keep the full model's d.f.
 }
 \examples{
 # gamma_01 = gamma_11 and gamma_02 = gamma_12 (HLM's CONSTRAIN:0,1,2,0,1,2)

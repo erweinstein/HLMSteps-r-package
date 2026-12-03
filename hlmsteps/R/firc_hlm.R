@@ -41,7 +41,10 @@
   out
 }
 .brep <- function(M, n) array(rep(M, each = n), c(n, dim(M)))
-.firc_hlm_em <- function(y, X, Zt, gt, icol, Z2 = NULL, g2 = NULL, start, maxit = 200000, tol = 1e-11, fix_s2 = NULL, accel = TRUE, conv_schur = FALSE) {
+.firc_hlm_em <- function(y, X, Zt, gt, icol, Z2 = NULL, g2 = NULL, start, maxit = 200000, tol = 1e-11, fix_s2 = NULL, accel = TRUE, conv_schur = FALSE,
+                         s2_df = 0) {
+  # s2_df: sigma^2 = (expected SS) / (N - s2_df); HLM2's weighted runs use N - q, q the
+  # number of random effects, the unit intercept included (checked on HSB, Dec 3, 2026)
   # fix_s2: keep sigma^2 at this value (PQL working models). accel: SQUAREM extrapolation
   # (off in PQL runs, where an intercept can drift without limit). conv_schur: judge
   # convergence by the slopes' conditional covariance, T2 and sigma^2, leaving out the
@@ -90,7 +93,7 @@
       ee <- ee - 2 * .bmm(.btr(mr), c2)[, 1, 1] + 2 * .bmm(.bmm(.btr(mu), .btr(S23)), mr)[, 1, 1] +
         .bmm(.bmm(.btr(mr), S22), mr)[, 1, 1] + rowSums(S22 * Vr, dims = 1) + 2 * rowSums(.btr(S23) * .btr(Cru), dims = 1)
     }
-    s2n <- if (is.null(fix_s2)) sum(ee) / N else fix_s2
+    s2n <- if (is.null(fix_s2)) sum(ee) / (N - s2_df) else fix_s2
     list(T = Tn, T2 = if (q2) T2n else NULL, s2 = s2n, g = g, mk = mk, mr = if (q2) mr else NULL)
   }
   pack <- function(e) c(e$T, if (q2) e$T2, e$s2)

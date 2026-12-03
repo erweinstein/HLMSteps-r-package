@@ -385,3 +385,18 @@ test_that("firc(compat = TRUE) matches HLM3 with YEAR random at levels 2 and 3",
   near(c(coef(b), b$tau3[1], b$tau2[c(1, 2, 4)], b$sigma2), c(0.761486, -0.001553, 0.00862, 0.67773, 0.05119, 0.01133, 0.30154), 1e-5)
   near(b$deviance, 16363.799734, 5e-5)
 })
+
+test_that("three-level AGQ backs off an unusable trial point (a coefficient random at level 3 only; slow)", {
+  skip_on_cran()
+  # EG, CNT (Poisson), YEAR random over schools only: the stage-1 search steps to a point where
+  # a school's Newton system is singular; it used to stop with "system is exactly singular".
+  # Reference: the HLMSteps app's built-in engine (Dec 3, 2026)
+  eg <- hlm_data(read.csv(x("eg1.csv.gz")), read.csv(x("eg2.csv.gz")), read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
+  s <- hlm_model(eg, "cnt") |> outcome_distribution("poisson") |> level1("year") |> level2("intercept", random = TRUE) |> level2("year", random = FALSE) |>
+    level3("intercept", "intercept", "lowinc", center = "grand", random = TRUE) |> level3("year", "intercept", "lowinc", center = "grand", random = TRUE) |>
+    estimation(method = "AGQ")
+  f <- run_model(s)
+  expect_true(f$converged)
+  near(coef(f), c(0.683049, -0.005064, 0.312063, 0.000608), 2e-6); near(sqrt(diag(vcov(f))), c(0.022311, 0.000813, 0.007955, 0.000282), 2e-6)
+  near(c(f$tau2, f$tau3), c(0.026837, 0.021276, -0.005600, -0.005600, 0.001553), 2e-6); near(deviance(f), 22476.4436, 2e-3)
+})

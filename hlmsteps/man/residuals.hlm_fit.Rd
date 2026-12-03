@@ -22,7 +22,9 @@ One row per level-2 unit, with HLM's column names:
   \item{OL*}{the unit's own OLS coefficient minus its fitted value (units with sufficient data)}
   \item{FV*}{fitted value of each coefficient from its level-2 equation}
   \item{EC*}{empirical Bayes coefficients, FV + EB}
-  \item{PVpq}{posterior (co)variances of the residuals, including uncertainty in the fixed effects}
+  \item{PVpq}{posterior (co)variances of the residuals, including uncertainty in the fixed effects;
+    p and q are the level-1 coefficients' places in HLM's command file, which lists the
+    level-1 predictors in the data's order (INTRCPT1 is 0), as HLM2 numbers them}
   \item{PVCpq}{posterior (co)variances of the EB coefficients}
   \item{MDIST}{Mahalanobis distance of the EB residuals, u'(T - PV)^-1 u}
   \item{CHIPCT}{expected value of MDIST for a chi-square Q-Q plot: the chi-square
