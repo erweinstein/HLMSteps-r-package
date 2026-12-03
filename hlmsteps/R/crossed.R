@@ -375,6 +375,7 @@ MASS_ginv <- function(A) { s <- svd(A); d <- ifelse(s$d > 1e-10 * max(s$d), 1 / 
   b <- .cc_build(spec); fam <- .family(spec$settings$family)
   nt <- if (is.null(spec$settings$trials)) rep(1, b$n) else b$d[[spec$settings$trials]]
   off <- if (is.null(spec$settings$exposure)) rep(0, b$n) else log(b$d[[spec$settings$exposure]])
+  od <- isTRUE(spec$settings$overdispersion)    # sigma^2 estimated instead of fixed at 1
   if (b$qr + b$qc == 0) stop("the model has no random effects")
   g <- if (fam$link == "log") stats::glm.fit(b$X, b$y, offset = off, family = stats::poisson())$coefficients else
     stats::glm.fit(b$X, b$y / nt, weights = nt, offset = off, family = stats::binomial())$coefficients
@@ -382,7 +383,7 @@ MASS_ginv <- function(A) { s <- svd(A); d <- ifelse(s$d > 1e-10 * max(s$d), 1 / 
   for (it in 1:500) {
     eta <- drop(b$X %*% g) + off + rp
     mu <- fam$mu(eta, nt); w <- fam$v(mu, nt); z <- eta - off + (b$y - mu) / w
-    fin <- .cc_fit(b, "ML", w = w, yy_ = z, th0 = th, fix_s2 = TRUE)
+    fin <- .cc_fit(b, "ML", w = w, yy_ = z, th0 = th, fix_s2 = !od)
     th <- fin$th; gnew <- drop(fin$gamma); rp <- drop(b$Z %*% fin$u)
     micro <- micro + .or(fin$iter$iterations, 0) + .or(fin$iter$check, 0)
     ch <- max(abs(gnew - g)); g <- gnew
@@ -390,9 +391,9 @@ MASS_ginv <- function(A) { s <- svd(A); d <- ifelse(s$d > 1e-10 * max(s$d), 1 / 
   }
   out <- .cc_result(spec, b, fin, "PQL")
   sw <- sqrt(w); e <- (z - drop(b$X %*% g)) * sw
-  chi <- .cc_chisq(e, 1, out$tau_row, b$zrm * sw, b$rid, b$zcm * sw, b$cid)
+  chi <- .cc_chisq(e, if (od) fin$s2 else 1, out$tau_row, b$zrm * sw, b$rid, b$zcm * sw, b$cid)
   out$chisq <- .cc_chisq_df(chi, b)
-  out$sigma2 <- NA; out$deviance <- NA; out$npar <- NA
+  out$sigma2 <- if (od) fin$s2 else NA; out$deviance <- NA; out$npar <- NA
   out$family <- spec$settings$family; out$iterations <- it; out$converged <- it < 500
   out$iter_info <- .iter_pql(it, micro)
   out$w <- w; out$fin$u <- fin$u
