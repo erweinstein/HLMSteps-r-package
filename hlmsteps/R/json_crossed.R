@@ -78,7 +78,10 @@ crossed_spec_to_list <- function(spec) {
       list(l2coef = if (q == "THETA") "intercept" else tolower(q), predictors = as.list(z$preds), random = isTRUE(z$random),
            predictors_random = as.list(z$preds_random)) })
     out })
-  list(outcome = spec$outcome, distribution = if (!is.null(spec$settings$family)) list(family = spec$settings$family),
+  st <- spec$settings
+  dist <- if (!is.null(st$family)) Filter(Negate(is.null), list(family = st$family, trials = st$trials, exposure = st$exposure,
+                                                              categories = st$categories, overdispersion = st$overdispersion))
+  list(outcome = spec$outcome, distribution = dist,
        level1 = lapply(seq_len(nrow(spec$l1)), function(i) list(var = spec$l1$var[i], center = spec$l1$center[i])),
        equations = eqs, unit_center = if (length(spec$settings$unit_center)) as.list(spec$settings$unit_center),
        estimation = c(list(method = spec$settings$method), if (kind == "hcm3") list(cumulative = isTRUE(spec$settings$cumulative))))
