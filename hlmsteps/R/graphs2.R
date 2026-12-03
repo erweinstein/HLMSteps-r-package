@@ -121,7 +121,18 @@ plot_residuals <- function(fit, type = c("box", "predicted"), units = NULL, n = 
 #' @export
 plot_coef_ci <- function(fit, coef = "intercept", level = 2, units = NULL, n = 30, sort = c("id", "eb", "ols"), plot = TRUE) {
   sort <- match.arg(sort); key <- if (tolower(coef) %in% c("intercept", "intrcpt1")) "INTRCPT" else toupper(coef)
-  if (level == 2 && fit$spec$levels == 2) {
+  if (inherits(fit, "hmlm_fit")) {
+    # HMLM2's residual file is for the level-3 units: their EB coefficients (as fitted, not
+    # HMLM2 8.2's file, which has 0 in its EC columns); two-level HMLM writes none
+    r <- stats::residuals(fit, compat = FALSE)
+    if (level != 3) stop("HMLM2's residual file is for the level-3 units: graph the level-3 coefficients (level 3)")
+    p <- match(key, c("INTRCPT", toupper(fit$spec$l1$var))) - 1
+    if (is.na(p)) stop("'", coef, "' is not a level-1 coefficient")
+    a <- match(paste0(key, "/INTRCPT"), colnames(fit$build$Z3))
+    if (is.na(a)) stop("'", coef, "' has no random level-3 intercept")
+    pvn <- paste0("PV", a - 1, a - 1)
+    out <- data.frame(unit = r$L3ID, eb = r[[paste0("EC", p, "0")]], eb_se = sqrt(r[[pvn]]), ols = NA_real_, ols_se = NA_real_)
+  } else if (level == 2 && fit$spec$levels == 2) {
     b <- fit$build; r <- residuals(fit); k <- match(key, colnames(b$Z2)); if (is.na(k)) stop("'", coef, "' is not a random coefficient")
     nm <- if (key == "INTRCPT") "INTRCPT1" else key
     u <- fit$unit_ols; pvn <- paste0("PV", k - 1, k - 1)
