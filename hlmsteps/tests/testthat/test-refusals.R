@@ -48,3 +48,11 @@ test_that("a level-1 variance model takes a diagonal tau", {
   expect_equal(f$tau2[1, 2], 0)
   expect_equal(f$npar, 4 + 2 + 1 + 1)
 })
+
+test_that("FIRC with no random slope prints no empty heading for the SEs of tau", {
+  f <- run_model(hlm_model(hsb(), "mathach") |> level1("ses", "group") |> level2("intercept", random = TRUE) |>
+                   level2("ses", "sector") |> firc() |> estimation("ML"))
+  out <- capture.output(print(f))
+  expect_true(any(grepl("Standard error of", out)))
+  expect_false(any(grepl("Standard errors of", out)))
+})
