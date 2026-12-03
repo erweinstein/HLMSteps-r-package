@@ -58,8 +58,8 @@
     for (s in c("row", "col")) if (any(toupper(sets[[s]]) == toupper(nm))) return(s)
     stop("'", nm, "' is not a row or column variable in the data")
   }
-  if (!is.null(dist) && !dist$family %in% c("bernoulli", "poisson", "ordinal", "multinomial"))
-    stop("cross-classified models take normal, Bernoulli, Poisson, ordinal or multinomial outcomes")
+  if (!is.null(dist) && !dist$family %in% c("bernoulli", "binomial", "poisson", "ordinal", "multinomial"))
+    stop("cross-classified models take normal, Bernoulli, binomial, Poisson, ordinal or multinomial outcomes")
   cen_note <- character(0); ucen <- character(0)
   # the right side of a rowcol: line -> row/col predictors, their random flags, randomb/randomc
   rc_eq <- function(rhs, where) {
@@ -155,7 +155,7 @@
   }
   cum <- identical(tolower(.or(one("deflection"), "independent")), "cumulative")
   if (cum && kind != "hcm3") warn <- c(warn, "deflection:cumulative is for HCM3 models and was ignored.")
-  model <- Filter(Negate(is.null), list(outcome = outcome, distribution = if (!is.null(dist)) list(family = dist$family),
+  model <- Filter(Negate(is.null), list(outcome = outcome, distribution = dist,
     level1 = level1, equations = eqs, unit_center = if (length(ucen)) as.list(unique(ucen)),
     estimation = c(list(method = "ML"), if (kind == "hcm3") list(cumulative = cum))))
   used <- c("level1", "rowcol", "clus", "level2", "nonlin", "fixsigma2", "title", "deflection", "hypoth", paste0("gamma", 1:5),
@@ -205,9 +205,13 @@
     }
   }
   for (t in thold) out <- c(out, if (kind == "hlmhcm") c(paste0("level2:", t, "=INTRCPT2"), "rowcol:INTRCPT2=theta") else paste0("rowcol:", t, "=theta"))
-  out <- c(out, paste0("nonlin:", switch(fam, normal = "n", bernoulli = "bernoulli", poisson = "poisson",
-                                         ordinal = paste0("ordinal,", spec$settings$categories), multinomial = paste0("multinomial,", spec$settings$categories))))
-  out <- c(out, if (fam == "normal") c("numit:100", "stopval:0.0000010000") else c("macroit:100", "microit:20", "stopmacro:0.0001000000", "stopmicro:0.0000010000", "fixsigma2:1"),
+  st <- spec$settings
+  out <- c(out, paste0("nonlin:", switch(fam, normal = "n", bernoulli = "bernoulli", binomial = paste0("binomial,", up(st$trials)),
+                                         poisson = if (is.null(st$exposure)) "poisson" else paste0("poisson,", up(st$exposure)),
+                                         ordinal = paste0("ordinal,", st$categories), multinomial = paste0("multinomial,", st$categories))))
+  # (fixsigma2:1: no over-dispersion)
+  out <- c(out, if (fam == "normal") c("numit:100", "stopval:0.0000010000") else c("macroit:100", "microit:20", "stopmacro:0.0001000000", "stopmicro:0.0000010000",
+                                                                               if (!isTRUE(st$overdispersion)) "fixsigma2:1"),
            "fixtau:3", switch(kind, crossed = "fixdelta:3", hcm3 = c("fixdelta1:3", "fixdelta2:3"), hlmhcm = c("fixdelta:3", "fixomega:3")), "accel:5",
            if (kind != "hlmhcm") paste0("deflection:", if (isTRUE(x$estimation$cumulative)) "cumulative" else "independent"),
            .cmd_hyp_lines(hypotheses), "resfil1:n", if (kind == "hlmhcm") "resfil2:n", "resrow:n", "rescol:n", if (kind == "hcm3") "resclus:n",
