@@ -304,11 +304,27 @@ run_model <- function(spec, tol = 1e-12) {
   if (!is.null(spec$settings$weights) && spec$settings$family != "normal" &&
       (spec$settings$family %in% c("multinomial", "ordinal") || spec$settings$method != "PQL"))
     stop("sampling weights with a non-normal outcome are available for Bernoulli, binomial and Poisson models estimated by PQL")
+  # (until Dec 3, 2026 the categorical fit dropped the fixed intercepts and kept mean-zero
+  # random intercepts: not FIRC)
+  if (spec$settings$family %in% c("multinomial", "ordinal") && isTRUE(spec$settings[["firc"]]))
+    stop("FIRC with an ordinal or multinomial outcome isn't available: FIRC is fitted for linear, Bernoulli, binomial and Poisson models")
   if (spec$settings$family %in% c("multinomial", "ordinal")) return(.run_pql_cat(spec))
   if (spec$settings$family %in% c("bernoulli", "binomial", "poisson")) return(.run_bernoulli(spec))
   # (this failed with "non-conformable arrays" until Dec 3, 2026)
   if (!is.null(spec$settings$hetero) && isTRUE(spec$settings[["firc"]])) stop("FIRC with a model for the level-1 variance isn't available")
+  # (this failed with "the leading minor of order 1 is not positive" until Dec 3, 2026)
+  if (!is.null(spec$settings$hetero) && !is.null(spec$settings$vknown)) stop("known level-1 variances can't be combined with a model for the level-1 variance")
+  # (until Dec 3, 2026 the weights were used for the homogeneous comparison model only and the
+  # variance model was fitted unweighted. HLM 8.2 does fit this model, e.g. HSB with w1 and w2
+  # and log(sigma^2) on FEMALE, but its weighted estimates haven't been reproduced: the
+  # transformed-data likelihood gets the gammas to about 3 decimals and alpha_1 to 2, but not
+  # alpha_0, the taus or HLM's deviances)
+  if (!is.null(spec$settings$hetero) && !is.null(spec$settings$weights))
+    stop("a model for the level-1 variance with sampling weights isn't available as yet (HLM 8.2's weighted estimates haven't been reproduced)")
   if (!is.null(spec$settings$hetero)) return(.run_hetero(spec))
+  # (until Dec 3, 2026 these were ignored without a word)
+  if (!is.null(spec$settings$vknown) && (!is.null(spec$settings$weights) || length(spec$settings$constraints) || isTRUE(spec$settings[["firc"]])))
+    stop("known level-1 variances can't be combined with sampling weights, constraints or FIRC, as yet")
   if (!is.null(spec$settings$vknown)) return(.run_vknown(spec))
   if (!is.null(spec$settings$hmlm)) return(.run_hmlm(spec))
   if (!is.null(spec$settings$spatial)) return(.run_spatial(spec))
