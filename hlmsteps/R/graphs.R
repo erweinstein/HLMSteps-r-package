@@ -13,6 +13,7 @@
 #'   and as a probability).
 #' @export
 predict_fixed <- function(fit, newdata) {
+  if (inherits(fit, "hlm4_fit")) return(.predict_fixed4(fit, newdata))
   spec <- .centering_as_fitted(fit$spec); b <- fit$build; st <- b$st; three <- spec$levels == 3
   nd <- as.data.frame(newdata); n <- nrow(nd)
   val1 <- function(v, center) {
@@ -36,6 +37,33 @@ predict_fixed <- function(fit, newdata) {
     eq2 <- spec$l2[[key]]
     if (st$q[k] > 0) { v <- eq2$preds[st$q[k]]; x <- x * val2(v, eq2$center[[v]]) }
     if (three && st$s[k] > 0) { eq3 <- spec$l3[[paste0(key, "/", st$l2[k])]]; w <- eq3$preds[st$s[k]]; x <- x * val3(w, eq3$center[[w]]) }
+    eta <- eta + fit$gamma[k] * x
+  }
+  if (identical(fit$family, "poisson")) data.frame(nd, log_rate = eta, rate = exp(eta))
+  else if (isTRUE(fit$family %in% c("bernoulli", "binomial"))) data.frame(nd, logit = eta, probability = stats::plogis(eta))
+  else data.frame(nd, predicted = eta)
+}
+
+# predict_fixed() for four-level models: every fixed effect's predictors at each level,
+# centered as fitted (grand means over the units of the predictor's level), unlisted
+# predictors at 0. (Until Dec 2 four-level fits went through the two-level code, which
+# counted each level-3 and level-4 predictor's effect as if the predictor were 1.)
+.predict_fixed4 <- function(fit, newdata) {
+  spec <- fit$spec; b <- fit$build; st <- b$st
+  nd <- as.data.frame(newdata); n <- nrow(nd)
+  val <- function(v, center, g) {
+    if (!(v %in% names(nd))) return(rep(0, n))
+    m <- if (identical(center, "grand")) mean(b$d[[v]][!duplicated(g)]) else 0
+    nd[[v]] - m
+  }
+  term <- function(eq, k, g) { v <- eq$preds[k]; val(v, eq$center[[v]], g) }
+  eta <- numeric(n)
+  for (k in seq_len(nrow(st))) {
+    key <- st$l1[k]
+    x <- if (key == "INTRCPT") rep(1, n) else { i <- match(key, toupper(spec$l1$var)); val(spec$l1$var[i], spec$l1$center[i], seq_len(nrow(b$d))) }
+    if (st$q[k] > 0) x <- x * term(spec$l2[[key]], st$q[k], b$g2)
+    if (st$s[k] > 0) x <- x * term(spec$l3[[st$k3[k]]], st$s[k], b$g3)
+    if (st$t[k] > 0) x <- x * term(spec$l4[[st$k4[k]]], st$t[k], b$g4)
     eta <- eta + fit$gamma[k] * x
   }
   if (identical(fit$family, "poisson")) data.frame(nd, log_rate = eta, rate = exp(eta))
@@ -83,7 +111,8 @@ plot_level2 <- function(fit, x, at = list(), also = list(), range = NULL, n = 50
   at <- lapply(names(at), function(v) {
     a <- at[[v]]
     if (identical(a, "quartiles")) {
-      src <- if (v %in% names(b$u2)) b$u2[[v]] else b$u3[[v]]
+      # (over the level-2 units; a higher-level variable at each one's unit)
+      src <- if (inherits(fit, "hlm4_fit")) b$d[[v]][!duplicated(b$g2)] else if (v %in% names(b$u2)) b$u2[[v]] else b$u3[[v]]
       stats::quantile(src, c(0.25, 0.75), names = FALSE)
     } else a
   }) |> stats::setNames(names(at))
