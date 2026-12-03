@@ -137,7 +137,8 @@ print.hlm_spec_crossed <- function(x, ...) {
 #'   "REML" (two-way crossed models only).
 #' @param cumulative three-level (HCM3) models only: `TRUE` for HCM3's cumulative
 #'   Z-structure, in which column and cluster effects carry over to the row's later
-#'   records (e.g. teacher effects that persist into later years).
+#'   records (e.g. teacher effects that persist into later years). By default the
+#'   specification's own setting (`crossed_spec_from_list()`'s `estimation$cumulative`).
 #' @param time three-level models only: variable that orders each row's records for the
 #'   cumulative Z-structure. By default the order of the level-1 data is used (HCM3
 #'   uses the order of its level-1 file).
@@ -149,7 +150,7 @@ print.hlm_spec_crossed <- function(x, ...) {
 #'   (eta = y + X theta + Z u, a slip in HLMHCM 8.2); `FALSE` (default) computes them as
 #'   intended.
 #' @export
-run_crossed <- function(spec, method = "ML", cumulative = FALSE, time = NULL, diagonal = character(0), compat = FALSE) {
+run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$cumulative), time = NULL, diagonal = character(0), compat = FALSE) {
   spec <- .apply_unit_center(spec)
   if (!is.null(spec$settings$bayes)) {
     if (spec$data$levels %in% c("hcm3", "hlmhcm")) {

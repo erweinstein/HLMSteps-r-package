@@ -7,7 +7,7 @@
 run_crossed(
   spec,
   method = "ML",
-  cumulative = FALSE,
+  cumulative = isTRUE(spec$settings$cumulative),
   time = NULL,
   diagonal = character(0),
   compat = FALSE
@@ -21,7 +21,8 @@ run_crossed(
 
 \item{cumulative}{three-level (HCM3) models only: `TRUE` for HCM3's cumulative
 Z-structure, in which column and cluster effects carry over to the row's later
-records (e.g. teacher effects that persist into later years).}
+records (e.g. teacher effects that persist into later years). By default the
+specification's own setting (\code{crossed_spec_from_list()}'s \code{estimation$cumulative}).}
 
 \item{time}{three-level models only: variable that orders each row's records for the
 cumulative Z-structure. By default the order of the level-1 data is used (HCM3
