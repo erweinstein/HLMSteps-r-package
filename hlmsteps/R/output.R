@@ -23,6 +23,10 @@ deviance.hlm_fit <- function(object, compat = object$spec$settings$compat, ...) 
     p <- if (!is.null(object$constraint)) ncol(object$constraint) else length(object$gamma)
     nn <- if (object$method == "REML") object$n - p else object$n
     if (nn %% 2 == 1) d <- d - log(2 * pi)
+    # weighted FIRC (HLM2, checked Dec 3 on HSB to 1e-5): HLM's value also takes off sum_j log w2j
+    # (the deviance already has q sum log w2 off, as in other weighted runs; HLM's q counts the
+    # unit intercept)
+    if (isTRUE(object$build$firc) && !is.null(object$weights) && identical(object$spec$levels, 2)) d <- d - sum(log(object$build$weights$w2))
   }
   d
 }

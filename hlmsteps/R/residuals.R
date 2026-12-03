@@ -9,7 +9,9 @@
 #'   \item{OL*}{the unit's own OLS coefficient minus its fitted value (units with sufficient data)}
 #'   \item{FV*}{fitted value of each coefficient from its level-2 equation}
 #'   \item{EC*}{empirical Bayes coefficients, FV + EB}
-#'   \item{PVpq}{posterior (co)variances of the residuals, including uncertainty in the fixed effects}
+#'   \item{PVpq}{posterior (co)variances of the residuals, including uncertainty in the fixed effects;
+#'     p and q are the level-1 coefficients' places in HLM's command file, which lists the
+#'     level-1 predictors in the data's order (INTRCPT1 is 0), as HLM2 numbers them}
 #'   \item{PVCpq}{posterior (co)variances of the EB coefficients}
 #'   \item{MDIST}{Mahalanobis distance of the EB residuals, u'(T - PV)^-1 u}
 #'   \item{CHIPCT}{expected value of MDIST for a chi-square Q-Q plot: the chi-square
@@ -135,8 +137,9 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
   nma <- ifelse(coefs == "INTRCPT", "INTRCPT1", coefs)
   for (k in seq_along(coefs)) out[[paste0("FV", nma[k])]] <- fvall[[k]]
   for (k in seq_along(coefs)) out[[paste0("EC", nma[k])]] <- fvall[[k]] + (if (coefs[k] %in% rand) EB[, match(coefs[k], rand)] else 0)
-  for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PV", a - 1, bb - 1)]] <- vapply(PV, function(m) m[a, bb], 1)
-  if (!weighted && !ml) for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PVC", a - 1, bb - 1)]] <- vapply(PVC, function(m) m[a, bb], 1)
+  pix <- .pv_index(spec, rand)
+  for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PV", pix[a], pix[bb])]] <- vapply(PV, function(m) m[a, bb], 1)
+  if (!weighted && !ml) for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PVC", pix[a], pix[bb])]] <- vapply(PVC, function(m) m[a, bb], 1)
   if (weighted) {
     # HLM2 leaves these out (missing) for weighted runs
     for (v in c("CHIPCT", "MDIST", "LNTOTVAR", "OLSRSVAR", "MDRSVAR", paste0("OL", nm))) out[[v]] <- NA_real_
@@ -144,6 +147,14 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
   l2used <- unique(unlist(lapply(spec$l2, `[[`, "preds")))
   for (v in l2used) out[[toupper(v)]] <- b$u2[[v]]
   out
+}
+
+# HLM2 numbers the PV columns by the level-1 coefficients' places in the command file,
+# which lists them in the data's order (INTRCPT1 first): with FEMALE fixed before SES
+# random, SES's variance is PV22 (checked Dec 3 on HLM2's weighted HSB files)
+.pv_index <- function(spec, rand) {
+  v <- toupper(spec$l1$var); v <- v[order(match(tolower(v), tolower(spec$data$l1vars)))]
+  match(rand, c("INTRCPT", v)) - 1
 }
 
 # FIRC (two-level linear): the unit intercepts have a flat prior, the other random
@@ -205,9 +216,21 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
   out$MDRSVAR <- 0.5 * log((vapply(idx, function(i) ss(r_noint, i), 1) + 1) / (nj - 1))
   for (k in seq_len(q)) out[[paste0("EB", nm[k])]] <- EB[, k]
   for (k in seq_len(q)) out[[paste0("OL", nm[k])]] <- OL[, k] - fv[, k]
-  for (k in which(oth)) out[[paste0("FV", nm[k])]] <- fv[, k]
-  for (k in which(oth)) out[[paste0("EC", nm[k])]] <- fv[, k] + EB[, k]
-  for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PV", a - 1, bb - 1)]] <- vapply(PV, function(m) m[a, bb], 1)
+  if (!is.null(fit$weights)) {
+    # weighted (HLM2, checked Dec 3): as in its other weighted files, CHIPCT, MDIST, the
+    # dispersion columns and the OL columns are missing, and FV and EC are given for every
+    # level-1 coefficient but the unit intercept, random or not (EC = FV when not random)
+    for (v in c("CHIPCT", "MDIST", "LNTOTVAR", "OLSRSVAR", "MDRSVAR", paste0("OL", nm))) out[[v]] <- NA_real_
+    coefs <- setdiff(unique(st$l1), "INTRCPT")
+    fva <- lapply(coefs, function(p) drop(as.matrix(b$W2[[p]]) %*% g[st$l1 == p]))
+    for (k in seq_along(coefs)) out[[paste0("FV", coefs[k])]] <- fva[[k]]
+    for (k in seq_along(coefs)) out[[paste0("EC", coefs[k])]] <- fva[[k]] + (if (coefs[k] %in% rand) EB[, match(coefs[k], rand)] else 0)
+  } else {
+    for (k in which(oth)) out[[paste0("FV", nm[k])]] <- fv[, k]
+    for (k in which(oth)) out[[paste0("EC", nm[k])]] <- fv[, k] + EB[, k]
+  }
+  pix <- .pv_index(spec, rand)
+  for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PV", pix[a], pix[bb])]] <- vapply(PV, function(m) m[a, bb], 1)
   for (v in unique(unlist(lapply(spec$l2, `[[`, "preds")))) out[[toupper(v)]] <- b$u2[[v]]
   attr(out, "firc") <- list(build = b, EB = EB, OL = OL)
   out
@@ -222,8 +245,9 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
 #' (centered) level-1 predictors, the outcome and the level-2 predictors.
 #' For FIRC runs the unit intercepts are their posterior means under a flat prior
 #' (and their own OLS estimates). For weighted runs FITVAL uses u = u*/sqrt(w2);
-#' HLM 8.2 (`compat = TRUE`) applies the transformed-scale u* (and sqrt(w2) times
-#' the OLS coefficients) to the unweighted predictors instead.
+#' HLM 8.2 (`compat = TRUE`) applies the transformed-scale u* to the unweighted
+#' predictors instead, and for OLS_FITVAL sqrt(w2) times the w1-weighted regression
+#' of y minus the other coefficients' fixed part over sqrt(w2).
 #' Three-level models: HLM3's level-1 file (L3ID, L2ID, L1RESID, FITVAL, SIGMA, the
 #' level-1 predictors, the outcome, then the model's level-2 and level-3 variables;
 #' no OLS_FITVAL), with FITVAL from the EB estimates of [residuals3()] (in weighted
@@ -246,9 +270,19 @@ residuals_level1 <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
   if (isTRUE(b$firc)) {
     # FIRC: the unit intercepts' posterior means (flat prior) and own OLS estimates
     fa <- attr(r2, "firc"); b <- fa$build; st <- b$st; rand <- colnames(b$Z2)
-    fv <- drop(b$X %*% fit$gamma) + rowSums(b$Z2 * fa$EB[b$g2, , drop = FALSE])
+    EB <- fa$EB; OL <- fa$OL
+    if (!is.null(fit$weights)) {
+      # weighted: back to the data's own scale, u = u*/sqrt(w2) (the unit intercepts too);
+      # HLM 8.2 (compat = TRUE) applies u* and its own OLS rule (.ols_hlm_w) to the
+      # unweighted predictors, as in its other weighted files (checked Dec 3)
+      s1 <- sqrt(b$weights$w1); sw2 <- sqrt(b$weights$w2)
+      b$X <- b$X / s1; b$y <- b$y / s1; b$Z2 <- b$Z2 / s1 * sw2[b$g2]
+      if (!compat) { EB <- EB / sw2; OL <- OL / sw2 }
+      else OL <- .ols_hlm_w(b, b$weights$w1, sw2, fit$gamma, !(st$l1 %in% rand), !is.na(OL[, 1]))
+    }
+    fv <- drop(b$X %*% fit$gamma) + rowSums(b$Z2 * EB[b$g2, , drop = FALSE])
     nonr <- !(st$l1 %in% rand)
-    olsfv <- (if (any(nonr)) drop(b$X[, nonr, drop = FALSE] %*% fit$gamma[nonr]) else 0) + rowSums(b$Z2 * fa$OL[b$g2, , drop = FALSE])
+    olsfv <- (if (any(nonr)) drop(b$X[, nonr, drop = FALSE] %*% fit$gamma[nonr]) else 0) + rowSums(b$Z2 * OL[b$g2, , drop = FALSE])
     out <- data.frame(L2ID = b$d[[spec$data$id2]], L1RESID = b$y - fv, FITVAL = fv, OLS_FITVAL = olsfv, SIGMA = sqrt(fit$sigma2))
     for (i in seq_len(nrow(spec$l1))) out[[toupper(spec$l1$var[i])]] <- b$x1[[toupper(spec$l1$var[i])]]
     out[[toupper(spec$outcome)]] <- b$y
@@ -257,25 +291,41 @@ residuals_level1 <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
   }
   rand <- colnames(b$Z2); nm <- ifelse(rand == "INTRCPT", "INTRCPT1", rand)
   EB <- as.matrix(r2[, paste0("EB", nm), drop = FALSE])
-  wsc <- 1
   if (!is.null(fit$weights)) {
     # weighted runs: back to the data's own scale, u = u* / sqrt(w2). HLM 8.2
-    # (compat = TRUE) applies the transformed-scale coefficients u* and
-    # sqrt(w2) beta_OLS to the unweighted predictors instead (checked Nov 14).
+    # (compat = TRUE) applies the transformed-scale coefficients u* (checked Nov 14)
+    # and its own OLS rule (.ols_hlm_w, Dec 3) to the unweighted predictors instead.
     s1 <- sqrt(b$weights$w1); sw2 <- sqrt(b$weights$w2)
     b$X <- b$X / s1; b$y <- b$y / s1; b$Z2 <- b$Z2 / s1 * sw2[b$g2]
-    if (compat) wsc <- sw2 else EB <- EB / sw2
+    if (!compat) EB <- EB / sw2
   }
   fixed <- drop(b$X %*% fit$gamma)
   fv <- fixed + rowSums(b$Z2 * EB[b$g2, , drop = FALSE])
   u <- fit$unit_ols
   nonr <- !(st$l1 %in% rand)
   fixed_nonr <- if (any(nonr)) drop(b$X[, nonr, drop = FALSE] %*% fit$gamma[nonr]) else 0
-  olsfv <- fixed_nonr + rowSums(b$Z2 * (u$beta * wsc)[b$g2, , drop = FALSE])
+  beta <- if (!is.null(fit$weights) && compat) .ols_hlm_w(b, b$weights$w1, sw2, fit$gamma, nonr, u$suff) else u$beta
+  olsfv <- fixed_nonr + rowSums(b$Z2 * beta[b$g2, , drop = FALSE])
   out <- data.frame(L2ID = b$d[[spec$data$id2]], L1RESID = b$y - fv, FITVAL = fv, OLS_FITVAL = olsfv, SIGMA = sqrt(fit$sigma2))
   for (i in seq_len(nrow(spec$l1))) out[[toupper(spec$l1$var[i])]] <- b$x1[[toupper(spec$l1$var[i])]]
   out[[toupper(spec$outcome)]] <- b$y
   for (v in unique(unlist(lapply(spec$l2, `[[`, "preds")))) out[[toupper(v)]] <- b$d[[v]]
+  out
+}
+
+# HLM 8.2's unit OLS coefficients in weighted level-1 files (checked Dec 3 on HSB to its
+# printed digits, FIRC and not): sqrt(w2j) times the w1-weighted regression on the random
+# coefficients' predictors of y minus the fixed part of the other coefficients over
+# sqrt(w2j), i.e. the transformed model's regression with those columns scaled like Z.
+# b holds the data's own scale; ok marks the units with OLS estimates.
+.ols_hlm_w <- function(b, w1, sw2, gamma, nonr, ok) {
+  q <- ncol(b$Z2); out <- matrix(NA_real_, length(ok), q)
+  fn <- if (any(nonr)) drop(b$X[, nonr, drop = FALSE] %*% gamma[nonr]) else rep(0, length(b$y))
+  idx <- split(seq_along(b$y), b$g2)
+  for (j in which(ok)) {
+    i <- idx[[j]]; Z <- b$Z2[i, , drop = FALSE]
+    out[j, ] <- sw2[j] * drop(solve(crossprod(Z, Z * w1[i]), crossprod(Z, w1[i] * (b$y[i] - fn[i] / sw2[j]))))
+  }
   out
 }
 

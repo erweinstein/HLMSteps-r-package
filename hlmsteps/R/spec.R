@@ -199,12 +199,14 @@ level3 <- function(spec, coef = "intercept", l2coef = "intercept", predictors = 
 #' Constrain fixed effects to be equal (HLM's "Constraint of fixed effects")
 #'
 #' Each argument is a set of fixed effects, named by their labels as printed
-#' (e.g. "01" for gamma_01, or "101" in three-level models), that are
-#' estimated as one common value. As in HLM, the output lists each set once,
-#' under its first member, marked with "*"; the other members are dropped from
-#' the table, and their equation's degrees of freedom count only the fixed
-#' effects still shown in it. Call with no sets to remove all constraints.
-#' Linear (normal-outcome) models only, as yet.
+#' (e.g. "01" for gamma_01, "101" in three-level models or "1001" for delta_1001
+#' in four-level models), that are estimated as one common value. As in HLM, the
+#' output lists each set once, under its first member, marked with "*"; the other
+#' members are dropped from the table, and their equation's degrees of freedom
+#' count only the fixed effects still shown in it. Call with no sets to remove all
+#' constraints. Linear models and Bernoulli, binomial and Poisson models fitted by
+#' PQL. HLM4 8.2 ignores a constrain: line (checked Dec 3, 2026), so four-level
+#' constrained fits have no HLM counterpart; they keep the full model's d.f.
 #' @param spec model so far.
 #' @param ... character vectors of gamma labels, one per set of equal effects.
 #' @examples
@@ -329,14 +331,18 @@ firc <- function(spec, on = TRUE, compat = FALSE) {
   rows <- list(); Q <- list()
   keep <- colnames(b$Z2) != "INTRCPT"
   Xn <- list(); yn <- list(); Zn <- list(); gn <- list(); cst <- 0
+  # the unit intercepts' column: 1, or with sampling weights the weighted one (sqrt(w1) /
+  # sqrt(w2)), which the fixed intercept multiplies in the transformed model (projecting out
+  # a constant instead left part of each intercept in the data; checked against HLM2, Dec 3, 2026)
+  acol <- if (!is.null(b$weights)) b$Z2[, "INTRCPT"] else rep(1, length(b$y))
   for (j in seq_along(idx)) {
     i <- idx[[j]]; n <- length(i); if (n < 2) next
-    Qj <- qr.Q(qr(matrix(1, n, 1)), complete = TRUE)[, -1, drop = FALSE]
+    Qj <- qr.Q(qr(matrix(acol[i], n, 1)), complete = TRUE)[, -1, drop = FALSE]
     Xn[[j]] <- crossprod(Qj, b$X[i, , drop = FALSE]); yn[[j]] <- drop(crossprod(Qj, b$y[i]))
     Zj <- crossprod(Qj, b$Z2[i, keep, drop = FALSE])
     # a predictor that doesn't vary within the unit projects to (numerically) zero
     Zj[, sqrt(colSums(Zj^2)) < 1e-8 * pmax(1, sqrt(colSums(b$Z2[i, keep, drop = FALSE]^2)))] <- 0
-    Zn[[j]] <- Zj; gn[[j]] <- rep(j, n - 1); cst <- cst + log(2 * pi * n)
+    Zn[[j]] <- Zj; gn[[j]] <- rep(j, n - 1); cst <- cst + log(2 * pi * sum(acol[i]^2))
   }
   b2 <- b
   b2$X <- do.call(rbind, Xn); b2$y <- unlist(yn); b2$Z2 <- do.call(rbind, Zn); colnames(b2$Z2) <- colnames(b$Z2)[keep]
