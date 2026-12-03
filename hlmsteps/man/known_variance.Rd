@@ -20,5 +20,6 @@ squared standard error, and the level-2 equation models the true effects.
 Two-level linear models, REML or ML. Reproduces HLM 8.2's estimates,
 standard errors, chi-square test and reliability. HLM's printed deviance
 leaves out the known variances' sum(log v) (and has its usual parity
-offset); `deviance(fit, compat = TRUE)` gives HLM's number.
+offset); `deviance(fit, compat = TRUE)` gives HLM's number. Not combined with
+sampling weights, constraints or FIRC, as yet.
 }

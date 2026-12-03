@@ -5,7 +5,9 @@
 #'
 #' @param spec model so far (two-level, normal outcome).
 #' @param predictors level-1 (or level-2) variables in the model for
-#'   log(sigma^2). Estimation is by full ML, as in HLM.
+#'   log(sigma^2). Estimation is by full ML, as in HLM. A diagonal tau is allowed;
+#'   sampling weights aren't, as yet (HLM 8.2's weighted estimates haven't been
+#'   reproduced).
 #' @export
 level1_variance <- function(spec, predictors) {
   if (spec$levels != 2 || !identical(spec$settings$family, "normal")) stop("for two-level linear models")
@@ -86,7 +88,8 @@ level1_variance <- function(spec, predictors) {
 #' Two-level linear models, REML or ML. Reproduces HLM 8.2's estimates,
 #' standard errors, chi-square test and reliability. HLM's printed deviance
 #' leaves out the known variances' sum(log v) (and has its usual parity
-#' offset); `deviance(fit, compat = TRUE)` gives HLM's number.
+#' offset); `deviance(fit, compat = TRUE)` gives HLM's number. Not combined with
+#' sampling weights, constraints or FIRC, as yet.
 #' @param spec model so far.
 #' @param variable name of the level-1 variable holding the known variances.
 #' @export

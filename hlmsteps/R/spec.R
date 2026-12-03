@@ -268,6 +268,8 @@ constrain_fixed <- function(spec, ...) {
 #' outcome (PQL, two or three levels), `compat = TRUE` runs HLM's iterations on
 #' each working model and gives HLM's unit-specific and population-average
 #' results (checked Nov 24, 2026, against HLM2 and HLM3 runs).
+#' Non-normal outcomes are fitted by PQL only (the full-ML methods don't integrate
+#' out the fixed intercepts); ordinal and multinomial outcomes aren't available.
 #' @param spec model so far.
 #' @param on TRUE to use fixed intercepts, FALSE to go back to a random intercept.
 #' @param compat TRUE for HLM's FIRC estimates (see Details).

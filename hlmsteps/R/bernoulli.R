@@ -170,6 +170,12 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
 
 .run_bernoulli <- function(spec) {
   if (spec$settings$method == "PQL") return(.run_pql(spec))
+  # (both were ignored without a word until Dec 3, 2026: AGQ and the Laplace methods fitted
+  # the model without over-dispersion, and with FIRC a random intercept centred at 0)
+  if (isTRUE(spec$settings$overdispersion))
+    stop("over-dispersion is estimated by PQL only (as in HLM): the full-ML methods (AGQ, Laplace, EM-Laplace) have no over-dispersion parameter")
+  if (isTRUE(spec$settings[["firc"]]))
+    stop("FIRC with a non-normal outcome is fitted by PQL only (as in HLM): the full-ML methods (AGQ, Laplace, EM-Laplace) don't integrate out the units' fixed intercepts")
   if (spec$settings$method == "EMLaplace2") return(.run_emlaplace2(spec))
   if (spec$levels == 3) {
     if (spec$settings$method == "AGQ") return(.run_agq3(spec, .build(spec)))

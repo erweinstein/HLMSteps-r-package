@@ -10,7 +10,9 @@ level1_variance(spec, predictors)
 \item{spec}{model so far (two-level, normal outcome).}
 
 \item{predictors}{level-1 (or level-2) variables in the model for
-log(sigma^2). Estimation is by full ML, as in HLM.}
+log(sigma^2). Estimation is by full ML, as in HLM. A diagonal tau is allowed;
+sampling weights aren't, as yet (HLM 8.2's weighted estimates haven't been
+reproduced).}
 }
 \description{
 Model the level-1 variance (heterogeneous sigma^2)
