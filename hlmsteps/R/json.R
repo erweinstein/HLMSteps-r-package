@@ -699,7 +699,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
         graph_units = .serve_graph_units(store, req, fit_for),
         box = .serve_box(store, req, fit_for),
         coef_ci = {
-          f <- fit_for(req)
+          f <- .graphable(fit_for(req))
           g <- plot_coef_ci(f, .or(req$coef, "intercept"), level = .or(req$level, 2), n = .or(req$n, 30),
                             sort = .or(req$sort, "id"), plot = FALSE)
           idv <- if (isTRUE(req$level == 3)) f$spec$data$id3 else f$spec$data$id2   # (not `id`: that is the request's)
@@ -707,7 +707,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
                rows = lapply(seq_len(nrow(g)), function(i) lapply(as.list(g[i, ]), function(v) if (is.factor(v)) as.character(v) else unname(v))))
         },
         resid_scatter = {
-          r <- .l1_resid(fit_for(req)); lo <- stats::lowess(r$fitted, r$residual)
+          r <- .l1_resid(.graphable(fit_for(req))); lo <- stats::lowess(r$fitted, r$residual)
           keep <- if (nrow(r) > 4000) unique(round(seq(1, nrow(r), length.out = 4000))) else seq_len(nrow(r))   # spread over the file
           th <- unique(round(seq(1, length(lo$x), length.out = min(200, length(lo$x)))))
           list(x = r$fitted[keep], y = r$residual[keep], n = nrow(r), shown = length(keep),
@@ -857,7 +857,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
                residual_variance = l$residual_variance, text = utils::capture.output(print(l)))
         },
         profile = {
-          p <- profile_likelihood(fit_for(req),
+          p <- profile_likelihood(.graphable(fit_for(req)),
                                   points = .or(req$points, 20), lower = req$lower, upper = req$upper)
           list(tau_hat = p$tau_hat, limits = as.list(p$limits), effect = p$effect, profile = p$profile,
                eb = lapply(seq_len(nrow(p$eb)), function(i) unname(p$eb[i, ])))
@@ -951,10 +951,16 @@ serve <- function(input = file("stdin"), output = stdout()) {
 
 # one line per level-2 unit: the data ("data": `y` against `x`, plot_data()) or the
 # units' fitted level-1 equations from their EB coefficients ("level1", plot_level1())
+# the graphs that use a model's residuals need an estimated level-1 variance
+.graphable <- function(f) {
+  if (!is.null(f$spec$settings$vknown)) stop("these graphs are for models with an estimated level-1 variance")
+  f
+}
+
 .serve_graph_units <- function(store, req, fit_for) {
   n <- .or(req$n, 12); x <- req$x
   if (identical(req$kind, "level1")) {
-    f <- fit_for(req)
+    f <- .graphable(fit_for(req))
     if (!isTRUE(f$spec$levels == 2) || !identical(.or(f$family, "normal"), "normal")) stop("the level-1 equation graph is for two-level linear models")
     id <- f$spec$data$id2
     us <- .pick_units(f$build$u2[[id]], NULL, n)
@@ -975,7 +981,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
 .serve_box <- function(store, req, fit_for) {
   n <- .or(req$n, 30)
   if (identical(req$kind, "residuals")) {
-    f <- fit_for(req); r <- .l1_resid(f); unit <- r$unit; y <- r$residual
+    f <- .graphable(fit_for(req)); r <- .l1_resid(f); unit <- r$unit; y <- r$residual
     ylab <- "Level-1 residual"; id <- f$spec$data$id2
   } else {
     d <- .get_data(store, req$data); id <- d$id2
