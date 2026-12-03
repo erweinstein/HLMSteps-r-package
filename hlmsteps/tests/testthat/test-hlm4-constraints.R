@@ -33,3 +33,17 @@ test_that("four-level constraints with a Bernoulli outcome (PQL)", {
   expect_equal(unname(f$gamma["0001"]), unname(f$gamma["1001"]))
   expect_equal(unname(f$gamma[c("0000", "0001", "1000")]), c(-2.863116, 0.090760, 1.287593), tolerance = 1e-5)
 })
+
+test_that("a four-level ordinal or multinomial model is refused, not fitted as normal", {
+  l1 <- r(1); l1$yc <- findInterval(l1$y, stats::quantile(l1$y, c(1, 2) / 3))
+  d <- hlm_data(l1, r(2), r(3), id2 = "stid", id3 = "clid", level4 = r(4), id4 = "schid")
+  s <- hlm_model(d, "yc") |> outcome_distribution("ordinal", categories = 3) |> level1("time")
+  expect_error(run_model(s), "two- and three-level")
+})
+
+test_that("a four-level non-normal model asks for PQL rather than getting it silently", {
+  l1 <- r(1); l1$hi <- as.integer(l1$y > stats::median(l1$y))
+  d <- hlm_data(l1, r(2), r(3), id2 = "stid", id3 = "clid", level4 = r(4), id4 = "schid")
+  s <- hlm_model(d, "hi") |> outcome_distribution("bernoulli") |> level1("time") |> estimation(method = "AGQ")
+  expect_error(run_model(s), "fitted by PQL")
+})

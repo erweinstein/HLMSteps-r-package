@@ -137,9 +137,9 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
   nma <- ifelse(coefs == "INTRCPT", "INTRCPT1", coefs)
   for (k in seq_along(coefs)) out[[paste0("FV", nma[k])]] <- fvall[[k]]
   for (k in seq_along(coefs)) out[[paste0("EC", nma[k])]] <- fvall[[k]] + (if (coefs[k] %in% rand) EB[, match(coefs[k], rand)] else 0)
-  pix <- .pv_index(spec, rand)
-  for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PV", pix[a], pix[bb])]] <- vapply(PV, function(m) m[a, bb], 1)
-  if (!weighted && !ml) for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PVC", pix[a], pix[bb])]] <- vapply(PVC, function(m) m[a, bb], 1)
+  pix <- .pv_index(spec, rand); o <- order(pix)
+  for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PV", pix[o[a]], pix[o[bb]])]] <- vapply(PV, function(m) m[o[a], o[bb]], 1)
+  if (!weighted && !ml) for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PVC", pix[o[a]], pix[o[bb]])]] <- vapply(PVC, function(m) m[o[a], o[bb]], 1)
   if (weighted) {
     # HLM2 leaves these out (missing) for weighted runs
     for (v in c("CHIPCT", "MDIST", "LNTOTVAR", "OLSRSVAR", "MDRSVAR", paste0("OL", nm))) out[[v]] <- NA_real_
@@ -150,8 +150,10 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
 }
 
 # HLM2 numbers the PV columns by the level-1 coefficients' places in the command file,
-# which lists them in the data's order (INTRCPT1 first): with FEMALE fixed before SES
-# random, SES's variance is PV22 (checked Dec 3 on HLM2's weighted HSB files)
+# which lists them in the data's order (INTRCPT1 first, 0 even when the model has no
+# intercept), and writes them in that order: with FEMALE fixed before SES random, SES's
+# variance is PV22; with FEMALE and SES random and no intercept, PV11, PV21, PV22
+# (checked Dec 3 on HLM2's HSB files)
 .pv_index <- function(spec, rand) {
   v <- toupper(spec$l1$var); v <- v[order(match(tolower(v), tolower(spec$data$l1vars)))]
   match(rand, c("INTRCPT", v)) - 1
@@ -229,8 +231,8 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
     for (k in which(oth)) out[[paste0("FV", nm[k])]] <- fv[, k]
     for (k in which(oth)) out[[paste0("EC", nm[k])]] <- fv[, k] + EB[, k]
   }
-  pix <- .pv_index(spec, rand)
-  for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PV", pix[a], pix[bb])]] <- vapply(PV, function(m) m[a, bb], 1)
+  pix <- .pv_index(spec, rand); o <- order(pix)
+  for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PV", pix[o[a]], pix[o[bb]])]] <- vapply(PV, function(m) m[o[a], o[bb]], 1)
   for (v in unique(unlist(lapply(spec$l2, `[[`, "preds")))) out[[toupper(v)]] <- b$u2[[v]]
   attr(out, "firc") <- list(build = b, EB = EB, OL = OL)
   out
@@ -367,7 +369,10 @@ residuals3 <- function(fit) {
     # with a flat prior (HLM3's files, checked Nov 28 on EG: EB00 = its posterior mean,
     # FV00 = 0, the joint posterior covariance in PV3). With HLM's FIRC iterations
     # (firc(compat = TRUE)) the slopes' prior is their covariance given the intercept.
-    b$Z3 <- cbind(`INTRCPT/INTRCPT` = .or(fit$z3_intercept, 1), b$Z3); q3 <- ncol(b$Z3)
+    # (a weighted run's intercept column is scaled as Z3 is, sqrt(w1)/sqrt(w3); it was 1 until
+    # Dec 3, 2026)
+    z3i <- if (weighted && is.null(fit$z3_intercept)) sqrt(b$weights$w1) / sqrt(b$weights$w3[b$g3]) else .or(fit$z3_intercept, 1)
+    b$Z3 <- cbind(`INTRCPT/INTRCPT` = z3i, b$Z3); q3 <- ncol(b$Z3)
     T3s <- if (!is.null(fit$firc_hlm$T)) .schur(fit$firc_hlm$T, .or(fit$firc_hlm$iE, 1)) else T3
   }
   EB2 <- matrix(NA, J, q2); PV2 <- vector("list", J)

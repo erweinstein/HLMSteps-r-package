@@ -306,6 +306,8 @@ run_model <- function(spec, tol = 1e-12) {
     stop("sampling weights with a non-normal outcome are available for Bernoulli, binomial and Poisson models estimated by PQL")
   if (spec$settings$family %in% c("multinomial", "ordinal")) return(.run_pql_cat(spec))
   if (spec$settings$family %in% c("bernoulli", "binomial", "poisson")) return(.run_bernoulli(spec))
+  # (this failed with "non-conformable arrays" until Dec 3, 2026)
+  if (!is.null(spec$settings$hetero) && isTRUE(spec$settings[["firc"]])) stop("FIRC with a model for the level-1 variance isn't available")
   if (!is.null(spec$settings$hetero)) return(.run_hetero(spec))
   if (!is.null(spec$settings$vknown)) return(.run_vknown(spec))
   if (!is.null(spec$settings$hmlm)) return(.run_hmlm(spec))
@@ -425,6 +427,9 @@ run_model <- function(spec, tol = 1e-12) {
     fit$gamma <- fit$gamma[keep]; fit$vcov <- fit$vcov[keep, keep, drop = FALSE]; fit$vcov_robust <- fit$vcov_robust[keep, keep, drop = FALSE]
     fit$df <- fit$df[keep]; fit$build$X <- b$X[, keep, drop = FALSE]; fit$build$st <- b$st[keep, , drop = FALSE]
     fit$build$firc3 <- TRUE; fit$npar <- fit$npar - length(fc); fit$spec <- spec
+    # (with constraints, C's rows and columns for the fixed intercepts go too: the
+    # tables failed on the untrimmed C until Dec 3, 2026)
+    if (!is.null(fit$constraint)) { C3 <- fit$constraint[keep, , drop = FALSE]; fit$constraint <- C3[, colSums(C3) > 0, drop = FALSE] }
   }
   if (!is.null(b$weights)) {
     # HLM's deviance for a weighted run (checked on three runs): the deviance
@@ -459,17 +464,30 @@ run_model <- function(spec, tol = 1e-12) {
       df <- df[rep1]
     }
   } else {
+    # HLM3 (checked Dec 3 on EG runs with a coefficient random at level 3 but not at level 2,
+    # with FIRC and with constraints): a gamma in a random level-3 equation has K - (its
+    # equation's gammas); one whose coefficient is random at level 2 only, J - K * (level-3
+    # random effects of coefficients random at level 2) - (gammas in this class); any other,
+    # N - J * (level-2 random effects) - K * (all level-3 random effects) - (gammas in this
+    # class). FIRC's fixed level-3 intercepts count as the random effect they replace, not as
+    # gammas. Constrained gammas count as usual (HLM3: gamma001 = gamma101 and gamma101 =
+    # gamma110 leave the d.f. unchanged); with FIRC, HLM3 gave gamma100 and gamma101* 59, not
+    # 58, under gamma101 = gamma110 (one run; its rule isn't known).
     K <- fit$K
+    firc3 <- isTRUE(spec$settings[["firc"]])
     R2 <- sum(vapply(spec$l2, `[[`, TRUE, "random"))
-    R3 <- sum(vapply(spec$l3, `[[`, TRUE, "random"))
+    r3eq <- function(k) isTRUE(spec$l3[[k]]$random) || (firc3 && k == "INTRCPT/INTRCPT")
+    eqs3 <- names(spec$l3)
+    R3 <- sum(vapply(eqs3, r3eq, TRUE))
+    R32 <- sum(vapply(eqs3, function(k) r3eq(k) && isTRUE(spec$l2[[sub("/.*", "", k)]]$random), TRUE))
     key3 <- paste0(st$l1, "/", st$l2)
-    nonr3 <- vapply(key3, function(k) !spec$l3[[k]]$random, TRUE)
-    nonr2 <- vapply(st$l1, function(k) !spec$l2[[k]]$random, TRUE)
-    F3 <- sum(nonr3 & !nonr2); F2 <- sum(nonr2)
+    r3 <- vapply(key3, r3eq, TRUE)
+    r2 <- vapply(st$l1, function(k) isTRUE(spec$l2[[k]]$random), TRUE)
+    cnt <- !grepl("^\\.FIRC", st$l3)
+    F3 <- sum(cnt & !r3 & r2); F2 <- sum(cnt & !r3 & !r2)
     for (k in seq_len(nrow(st))) {
-      eq3 <- spec$l3[[key3[k]]]
-      df[k] <- if (eq3$random) K - length(eq3$preds) - .has_int(eq3)
-               else if (!nonr2[k]) J - K * R3 - F3
+      df[k] <- if (r3[k]) K - sum(cnt & key3 == key3[k])
+               else if (r2[k]) J - K * R32 - F3
                else N - J * R2 - K * R3 - F2
     }
   }
