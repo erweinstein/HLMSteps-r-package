@@ -59,6 +59,7 @@
 #' @param ... unused.
 #' @export
 residuals.hlm_crossed_fit <- function(object, level = c("row", "col", "cluster", "level2", "level1"), ...) {
+  if (inherits(object, "hlm_crossed_cat_fit")) stop("residual files and graphs are available for linear, Bernoulli, binomial and Poisson outcomes")
   level <- match.arg(level); b <- object$build; spec <- object$spec; D <- spec$data; d <- b$d
   po <- .cc_post(object)
   hc3 <- inherits(object, "hlm_hcm3_fit"); hh <- inherits(object, "hlm_hlmhcm_fit")

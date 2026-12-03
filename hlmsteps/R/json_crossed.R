@@ -99,6 +99,12 @@ crossed_results <- function(fit) {
     info[[length(info) + 1]] <- list(coef = P[p], term = "INTRCPT", type = "intercept")
     for (v in e$row) info[[length(info) + 1]] <- list(coef = P[p], term = toupper(v), type = "row")
     for (v in e$col) info[[length(info) + 1]] <- list(coef = P[p], term = toupper(v), type = "col") }
+  if (inherits(fit, "hlm_crossed_cat_fit")) {
+    # ordinal: the thresholds after the fixed effects; multinomial: each category's fixed effects in turn
+    Cc <- fit$categories - 1
+    info <- if (identical(fit$family, "multinomial")) unlist(lapply(seq_len(Cc) - 1, function(m) lapply(info, function(z) c(z, list(category = m)))), recursive = FALSE)
+            else c(info, lapply(seq_len(Cc - 1) + 1, function(m) list(coef = "THRESHOLD", term = paste0("THOLD", m), type = "threshold")))
+  }
   se <- sqrt(diag(fit$vcov)); z <- fit$gamma / se
   fixed <- lapply(seq_along(fit$gamma), function(i) c(info[[i]], list(effect = names(fit$gamma)[i], coefficient = unname(fit$gamma[i]),
     se = unname(se[i]), t = unname(z[i]), df = unname(fit$df[i]), p = unname(p_t(z[i], fit$df[i])))))
@@ -109,7 +115,7 @@ crossed_results <- function(fit) {
                                   df = if (!is.null(dfs)) unname(dfs[k]), chisq = if (!is.null(chi)) unname(chi[k]),
                                   p = if (!is.null(chi)) unname(p_chisq(chi[k], dfs[k])))
   add(fit$tau_row, fit$chisq$row, fit$chisq$row_dfs, "row"); add(fit$tau_col, fit$chisq$col, fit$chisq$col_dfs, "col")
-  list(model = "HCM2", method = fit$method, family = .or(fit$family, "normal"), n = fit$n, rows = fit$rows, cols = fit$cols,
+  list(model = "HCM2", method = fit$method, family = .or(fit$family, "normal"), categories = fit$categories, n = fit$n, rows = fit$rows, cols = fit$cols,
        iterations = iteration_info(fit),
        equations = .cc_equations(sp), fixed = fixed, sigma2 = if (isTRUE(is.finite(fit$sigma2))) fit$sigma2,
        tau_row = mat(fit$tau_row), tau_col = mat(fit$tau_col), variance = vc,
