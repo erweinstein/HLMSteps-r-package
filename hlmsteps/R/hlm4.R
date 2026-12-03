@@ -217,6 +217,9 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
 }
 
 .run_hlm4 <- function(spec, tol = 1e-12) {
+  # (an ordinal or multinomial outcome was fitted as if it were normal until Dec 3, 2026)
+  if (isTRUE(spec$settings$family %in% c("ordinal", "multinomial")))
+    stop("ordinal and multinomial outcomes are available for two- and three-level models")
   if (.nonnormal(spec)) return(.run_hlm4_pql(spec))
   b <- .h4_build(spec)
   # equality constraints on the fixed effects (HLM4's constrain:): fit with X C, then report
@@ -373,6 +376,9 @@ print.hlm4_fit <- function(x, ...) {
 # HLM4 8.2 itself stops with "a near singularity is likely" on every such model tried,
 # so these are checked against the same estimator in HLM2/HLM3 form instead).
 .run_hlm4_pql <- function(spec) {
+  # (asking for AGQ or Laplace got PQL silently until Dec 3, 2026)
+  if (!.or(spec$settings$method, "PQL") %in% c("PQL", "ML", "REML"))
+    stop("four-level models with a Bernoulli, binomial or Poisson outcome are fitted by PQL (as HLM4 offers), not by ", spec$settings$method)
   b <- .h4_build(spec); diag_only <- spec$settings$tau == "diagonal"
   fz <- function(Z, g) list(Z = .h3_zfac(Z, g, max(g), g, seq_along(g), FALSE), q = ncol(Z), U = max(g))
   facs <- list(fz(b$Z2, b$g2), fz(b$Z3, b$g3), fz(b$Z4, b$g4))

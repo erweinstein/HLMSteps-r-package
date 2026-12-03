@@ -42,3 +42,22 @@ test_that("weighted level-1 file's OLS_FITVAL follows HLM2's rule (non-FIRC)", {
   expect_equal(r1$OLS_FITVAL[i], c(6.940840437, 9.307215453, 11.718818172), tolerance = 1e-6)
   expect_true(all(c("PV00", "PV20", "PV22") %in% names(residuals(f))))
 })
+
+test_that("PV columns are numbered and ordered as HLM2 writes them, with no level-1 intercept too", {
+  s <- hlm_model(hw, "mathach") |> level1("ses") |> level1("female") |> level1(intercept = FALSE) |>
+    level2("ses", "sector", random = TRUE) |> level2("female", "sector", random = TRUE)
+  r <- residuals(run_model(s))
+  expect_equal(grep("^PVC?[0-9]", names(r), value = TRUE), c("PV11", "PV21", "PV22", "PVC11", "PVC21", "PVC22"))
+})
+
+test_that("three-level d.f. follow HLM3 with a coefficient random at level 3 only, with and without FIRC", {
+  eg <- hlm_data(read.csv(x("eg1.csv.gz")), read.csv(x("eg2.csv.gz")), read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
+  s <- hlm_model(eg, "math") |> level1("year") |> level2("intercept", "female", random = TRUE) |> level2("year", "female") |>
+    level3("intercept", "intercept", random = TRUE) |> level3("year", "intercept", "lowinc", center = "grand", random = TRUE)
+  # HLM3 8.2 (Dec 3, 2026): 59, 1660, 58, 58, 5388 and, with FIRC, 1660, 58, 58, 5388
+  expect_equal(unname(run_model(s)$df), c(59, 1660, 58, 58, 5388))
+  f <- run_model(firc(s)); expect_equal(unname(f$df), c(1660, 58, 58, 5388))
+  # (constraints with FIRC used to fail in the tables)
+  fc <- run_model(constrain_fixed(firc(s), c("101", "110")))
+  expect_equal(nrow(fixed_effects(fc)), 3); expect_equal(fixed_effects(fc)$effect[3], "γ101 *")
+})

@@ -201,8 +201,11 @@
       (if (is.na(info$category[r])) spec else specs[[info$category[r] + 1]])$l3[[paste0(info$l1[r], "/", info$l2[r])]])
     rand3 <- vapply(eq3, function(e) !is.null(e) && isTRUE(e$random), TRUE)
     F3 <- sum(!rand3 & random_l1); F2 <- sum(!rand3 & !random_l1)
+    # (HLM3's rule, as in .fixed_df(): the second class counts only the level-3 random effects
+    # of coefficients random at level 2; they differ when one is random at level 3 only)
+    q32 <- sum(sub("/.*", "", colnames(Z3)) %in% colnames(Z))
     df <- vapply(seq_len(nrow(info)), function(r)
-      if (rand3[r]) K - length(eq3[[r]]$preds) - 1 else if (random_l1[r]) J - K * q3 - F3 else n - J * qq - K * q3 - F2, 1)
+      if (rand3[r]) K - length(eq3[[r]]$preds) - 1 else if (random_l1[r]) J - K * q32 - F3 else n - J * qq - K * q3 - F2, 1)
   }
   names(df) <- xlab
   rinfo <- if (fam == "multinomial") do.call(rbind, lapply(0:(C - 1), function(m)
