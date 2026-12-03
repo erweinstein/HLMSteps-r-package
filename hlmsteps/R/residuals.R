@@ -50,6 +50,7 @@
 #' @export
 residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compat), ...) {
   fit <- object
+  if (!is.null(fit$spec$settings$vknown)) stop("residual files for models with known level-1 variances aren't available as yet")
   if (fit$spec$levels != 2) stop("residual files are implemented for two-level models")
   if (!identical(.or(fit$spec$settings$family, "normal"), "normal")) return(.residuals_pql(fit, 2))
   if (isTRUE(fit$build$firc) || !is.null(fit$weights)) {
@@ -236,6 +237,7 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
 #'   doesn't do this).
 #' @export
 residuals_level1 <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
+  if (!is.null(fit$spec$settings$vknown)) stop("residual files for models with known level-1 variances aren't available as yet")
   if (fit$spec$levels == 3) return(.residuals3_level1(fit))
   if (fit$spec$levels == 2 && !identical(.or(fit$spec$settings$family, "normal"), "normal")) return(.residuals_pql(fit, 1, compat = !missing(compat) && isTRUE(compat)))
   if (fit$spec$levels != 2 || !identical(fit$spec$settings$family, "normal")) stop("implemented for two-level linear models")

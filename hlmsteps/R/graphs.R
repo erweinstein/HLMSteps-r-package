@@ -170,9 +170,12 @@ plot_level1 <- function(fit, x, units = NULL, also = list(), points = TRUE, plot
       cols <- st$l1 == p
       v <- sum(b$W2[[p]][j, ] * fit$gamma[cols])
       if (p %in% rand) v <- v + r2[j, paste0("EB", if (p == "INTRCPT") "INTRCPT1" else p)]
+      # FIRC: the unit's own (fixed) intercept, as its residual file gives it
+      if (isTRUE(b$firc) && p == "INTRCPT") v <- v + r2[j, "EBINTRCPT1"]
       v
     }, 1)
-    rows <- b$g2 == j
+    # (a FIRC build's g2 numbers the projected records, n_j - 1 per unit; b$d keeps the original ones)
+    rows <- if (isTRUE(b$firc)) b$d[[id]] == u else b$g2 == j
     nd <- data.frame(xs); names(nd) <- x
     for (v in names(also)) nd[[v]] <- also[[v]](xs)
     yhat <- if ("INTRCPT" %in% P) coef[["INTRCPT"]] else 0
