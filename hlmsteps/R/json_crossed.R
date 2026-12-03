@@ -25,8 +25,10 @@ crossed_spec_from_list <- function(x, data) {
   if (is.null(x$outcome)) stop("choose the outcome")
   kind <- .or(data$levels, "crossed")
   spec <- hlm_model_crossed(data, x$outcome)
-  fam <- x$distribution$family
-  if (!is.null(fam) && !identical(fam, "normal")) spec <- outcome_distribution(spec, fam)
+  ds <- x$distribution; fam <- ds$family
+  if (!is.null(fam) && !identical(fam, "normal"))
+    spec <- outcome_distribution(spec, fam, exposure = ds$exposure, trials = ds$trials,
+                                 categories = ds$categories, overdispersion = isTRUE(ds$overdispersion))
   for (v in .as_records(x$level1)) spec <- level1_crossed(spec, v$var, center = .or(v$center, "none"))
   ch <- function(z) as.character(unlist(z))
   rc <- function(spec, coef, e, l2coef = NULL)
