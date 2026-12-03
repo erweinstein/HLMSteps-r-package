@@ -12,7 +12,8 @@
   if (inherits(object, c("hlm_hcm3_fit", "hlm_hlmhcm_fit"))) {
     m <- ncol(f$Lam); Ai <- Matrix::solve(f$ch, Matrix::Diagonal(m), system = "A")
     P <- as.matrix(f$Lam %*% Ai %*% Matrix::t(f$Lam)) * f$s2
-    fitted <- drop(b$X %*% f$gamma) + drop(as.matrix(f$Z %*% f$u))
+    # (a PQL fit's f$Z is the weighted working model's: its unweighted Z u is f$rp)
+    fitted <- drop(b$X %*% f$gamma) + if (!is.null(f$rp)) f$rp else drop(as.matrix(f$Z %*% f$u))
     return(list(u = f$u, P = P, fitted = fitted, s2 = f$s2))
   }
   L <- as.matrix(Matrix_bdiag(kronecker(f$Lr, diag(b$R)), kronecker(f$Lc, diag(b$C))))
