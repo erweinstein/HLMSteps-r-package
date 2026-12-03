@@ -13,6 +13,9 @@
 #'   and as a probability).
 #' @export
 predict_fixed <- function(fit, newdata) {
+  # (an ordinal or multinomial fit's fixed effects are on the logits of several categories;
+  # until Dec 2 this gave a line on no scale at all)
+  if (inherits(fit, "hlm_cat_fit")) stop("residual files and graphs are available for linear, Bernoulli, binomial and Poisson outcomes")
   if (inherits(fit, "hlm4_fit")) return(.predict_fixed4(fit, newdata))
   spec <- .centering_as_fitted(fit$spec); b <- fit$build; st <- b$st; three <- spec$levels == 3
   nd <- as.data.frame(newdata); n <- nrow(nd)
