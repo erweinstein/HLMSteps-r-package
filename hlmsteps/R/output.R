@@ -200,7 +200,8 @@ print.summary_hlm_fit <- function(x, ...) {
   nm2 <- function(v) vapply(v, function(k) .lvl1name(k, three), "")
   T2 <- fit$tau2; rownames(T2) <- colnames(T2) <- nm2(rownames(T2))
   pt(T2, if (three) paste(G$t, G$p) else G$t)
-  if (!is.null(se)) { S <- se$tau2; dimnames(S) <- dimnames(T2); cat("\nStandard errors of ", if (three) paste(G$t, G$p) else G$t, "\n", sep = "")
+  # (no heading without a tau, e.g. FIRC with no random slope; printed empty until Dec 3, 2026)
+  if (!is.null(se) && length(se$tau2)) { S <- se$tau2; dimnames(S) <- dimnames(T2); cat("\nStandard errors of ", if (three) paste(G$t, G$p) else G$t, "\n", sep = "")
     for (i in seq_len(nrow(S))) cat(sprintf("  %-22s", rownames(S)[i]), paste(formatC(S[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "") }
   gsr <- isTRUE(spec$settings$ci_gridsearch) && !three && nrow(fit$tau2) == 1
   ci <- if (!three) tryCatch(.tau_ci(fit, isTRUE(spec$settings$compat), ns_rule = isTRUE(spec$settings$compat) && !gsr), error = function(e) NULL) else NULL
