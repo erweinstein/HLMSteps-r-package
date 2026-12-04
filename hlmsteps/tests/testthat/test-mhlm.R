@@ -87,3 +87,10 @@ test_that("hlm_results() gives the app each outcome's fixed effects with HLM's h
   expect_identical(unlist(r$model$multivariate$outcomes), c("Y1", "Y2"))
   expect_silent(jsonlite::toJSON(r, auto_unbox = TRUE, null = "null", na = "null"))
 })
+
+test_that("settings the multivariate fit doesn't take are refused, not left out", {
+  d <- mh_data(); r <- read_hlm_command(blocks(c2 = "A"), d)
+  s <- hlm_spec_from_list(r$model, d)
+  expect_error(run_model(sampling_weights(s, "X")), "fitted without sampling weights")
+  expect_error(run_model(level1_variance(s, "X")), "a model for the level-1 variance")
+})

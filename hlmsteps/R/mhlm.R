@@ -66,6 +66,12 @@ multivariate <- function(spec, outcomes, random = NULL, compat = FALSE) {
 
 .run_mhlm <- function(spec, tol = 1e-12, maxit = 500) {
   mh <- spec$settings$mhlm; outs <- mh$outcomes; K <- length(outs)
+  # settings the multivariate fit doesn't take (it had left them out without a word)
+  st <- spec$settings
+  bad <- c(if (!is.null(st$weights)) "sampling weights", if (length(st$constraints)) "constraints", if (isTRUE(st[["firc"]])) "FIRC",
+           if (length(st$hetero)) "a model for the level-1 variance", if (!is.null(st$vknown)) "known level-1 variances",
+           if (!is.null(st$spatial)) "spatial dependence")
+  if (length(bad)) stop("the multivariate model (HLM2's mhlm:y) is fitted without ", paste(bad, collapse = ", "), " in hlmsteps")
   compat <- isTRUE(mh$compat) || isTRUE(spec$settings$compat)   # compat = TRUE in estimation() too, as for files read from HLM
   D <- spec$data; J_all <- nrow(D$l2)
   # records with every outcome observed (HLM's run-time deletion)
