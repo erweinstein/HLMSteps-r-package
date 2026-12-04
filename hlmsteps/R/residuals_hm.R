@@ -20,12 +20,14 @@ residuals.hmlm_fit <- function(object, compat = isTRUE(object$spec$settings$comp
     h <- object$hmlm_others$unrestricted
     if (is.null(h)) h <- .hm_fit1(s, "unrestricted")
   }
-  fin <- .hm_dev(h$nat, s, h$structure, detail = TRUE)
+  # (each unit's V from the estimates themselves: for averaged results, the averaged Delta,
+  # T3 and gamma; until Dec 4, 2026 V and gamma were the first fit's, T3 the averaged one)
   T3 <- h$u$T3; q3 <- ncol(b$Z3); st <- b$st; g <- h$gamma; K <- max(b$g3)
   e <- b$y - drop(b$X %*% g)
   EB <- matrix(0, K, q3); PV <- vector("list", K)
   for (k in seq_along(s$top)) {
-    i <- s$top[[k]]; kk <- b$g3[i[1]]; Z3 <- b$Z3[i, , drop = FALSE]; Vi <- solve(fin$parts[[k]]$V)
+    i <- s$top[[k]]; kk <- b$g3[i[1]]; Z3 <- b$Z3[i, , drop = FALSE]; o <- s$occ[i]
+    Vi <- solve(h$u$Delta[o, o, drop = FALSE] * outer(b$g2[i], b$g2[i], "==") + Z3 %*% T3 %*% t(Z3))
     EB[kk, ] <- T3 %*% t(Z3) %*% Vi %*% e[i]; PV[[kk]] <- T3 - T3 %*% t(Z3) %*% Vi %*% Z3 %*% T3
   }
   keys <- unique(paste0(st$l1, "/", st$l2))

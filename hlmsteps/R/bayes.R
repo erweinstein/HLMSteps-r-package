@@ -196,6 +196,10 @@ bayesian <- function(spec, chains = 3, iter = 2000, warmup = 1000, thin = 1, eng
   }
   if (isTRUE(spec$settings[["firc"]]) || !is.null(spec$settings$hetero) || length(spec$settings$constraints))
     stop("Bayesian estimation is implemented for models without FIRC, heterogeneous level-1 variance (other than HMLM's) or constraints, as yet")
+  # (until Dec 4, 2026 the sampler ignored these: it drew sigma^2 for known variances and
+  # left out spatial dependence)
+  if (!is.null(spec$settings$vknown) || !is.null(spec$settings$spatial))
+    stop("Bayesian estimation isn't available with known level-1 variances or spatial dependence")
   spec$settings$bayes <- list(chains = as.integer(chains), iter = as.integer(iter), warmup = as.integer(warmup), thin = as.integer(thin),
                               engine = engine, priors = priors, seed = seed, keep_u = keep_u, interweave = isTRUE(interweave),
                               random_effects = random_effects, t_df = t_df, missing = missing, aux = aux)

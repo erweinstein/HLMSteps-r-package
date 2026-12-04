@@ -490,6 +490,7 @@ hlm_results <- function(fit) {
     txt = , dat = .read_delim(path),
     dta = { if (!requireNamespace("haven", quietly = TRUE)) stop("reading .dta files needs the haven package"); as.data.frame(haven::zap_labels(haven::read_dta(path))) },
     sav = { if (!requireNamespace("haven", quietly = TRUE)) stop("reading .sav files needs the haven package"); as.data.frame(haven::zap_labels(haven::read_sav(path))) },
+    xpt = { if (!requireNamespace("haven", quietly = TRUE)) stop("reading .xpt files needs the haven package"); as.data.frame(haven::zap_labels(haven::read_xpt(path))) },
     stop("unsupported file type: .", ext))
 }
 
@@ -716,6 +717,9 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         bayes = {
           crossed <- isTRUE(req$crossed)
+          # (until Dec 4, 2026 the sampler used the first outcome or data set alone)
+          if (length(unlist(req$model$plausible_values)) || isTRUE(req$model$imputed_files))
+            stop("Bayesian estimation isn't available with plausible values or multiply imputed data files")
           spec <- if (crossed) crossed_spec_from_list(req$model, .get_data(store, req$data)) else hlm_spec_from_list(req$model, .get_data(store, req$data))
           pr <- if (is.null(req$tau_prior) || identical(req$tau_prior, "default")) bayes_priors() else bayes_priors(tau = req$tau_prior)
           bs <- bayesian(spec, chains = .or(req$chains, 3), iter = .or(req$iter, 2000), warmup = .or(req$warmup, 1000),

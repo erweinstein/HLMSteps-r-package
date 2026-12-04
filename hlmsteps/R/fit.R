@@ -288,7 +288,18 @@
 #' @param spec model specification.
 #' @param tol relative convergence tolerance for the optimizer.
 #' @export
+.hmlm_settings_msg <- "an HMLM model can't be combined with sampling weights, a model for the level-1 variance, FIRC, known level-1 variances, constraints or spatial dependence"
+
+.spatial_settings_msg <- "spatial dependence can't be combined with sampling weights, a model for the level-1 variance, FIRC, known level-1 variances, constraints, plausible values or imputed data, as yet"
+
 run_model <- function(spec, tol = 1e-12) {
+  # (until Dec 4, 2026 the spatial fit ignored these settings: weights, a level-1 variance
+  # model and constraints shaped only the ordinary model shown beside it, known variances
+  # skipped the spatial model, and averaged results kept the first fit's spatial estimates)
+  st <- spec$settings
+  if (!is.null(st$spatial) && (!is.null(st$weights) || !is.null(st$hetero) || isTRUE(st[["firc"]]) || !is.null(st$vknown) ||
+                               length(st$constraints) || !is.null(st$autoimpute)))
+    stop(.spatial_settings_msg)
   if (!is.null(spec$settings$autoimpute)) {
     # HLM's automatic imputation (autoimpute:): impute, fit each data set, average
     # (until Dec 4, 2026 Bayesian and four-level models ignored it without a word)
@@ -300,6 +311,13 @@ run_model <- function(spec, tol = 1e-12) {
   stopifnot(inherits(spec, "hlm_spec"))
   if (inherits(spec, "hlm4_spec")) return(.run_hlm4(spec, tol))
   if (!is.null(spec$settings$mhlm)) return(.run_mhlm(spec))
+  # (until Dec 4, 2026 these were ignored by HMLM fits, or ran another model instead: known
+  # variances fitted a V-known model, a level-1 variance model failed)
+  if (!is.null(spec$settings$hmlm)) {
+    st <- spec$settings
+    if (!is.null(st$weights) || !is.null(st$hetero) || isTRUE(st[["firc"]]) || !is.null(st$vknown) || length(st$constraints) || !is.null(st$spatial))
+      stop(.hmlm_settings_msg)
+  }
   if (length(spec$settings$constraints) && (!is.null(spec$settings$hetero) || spec$settings$family %in% c("multinomial", "ordinal") ||
       (spec$settings$family != "normal" && spec$settings$method != "PQL")))
     stop("constraints on fixed effects are available for linear models with homogeneous level-1 variance and for PQL estimation of non-normal models, as yet")

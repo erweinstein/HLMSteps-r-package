@@ -52,6 +52,7 @@
 #'   `$fmi_vc` (sigma^2 and tau).
 #' @export
 hlm_combine <- function(x, outcomes = NULL, compat = NULL, data = NULL) {
+  if (inherits(x, "hlm_spec") && !is.null(x$settings$spatial)) stop(.spatial_settings_msg)
   if (inherits(x, "hlm_spec") && !is.null(x$settings$autoimpute) && (!is.null(data) || length(outcomes)))
     stop("automatic imputation can't be combined with plausible values or multiply imputed data files")
   fits <- if (inherits(x, "hlm_spec") && !is.null(data)) {
@@ -143,6 +144,21 @@ hlm_combine <- function(x, outcomes = NULL, compat = NULL, data = NULL) {
     h$z <- h$coef / h$se; h$p <- 2 * stats::pnorm(-abs(h$z))
     h$deviance_hom <- h$npar_hom <- h$chisq <- h$df <- h$p_hom <- NA
     out$hetero <- h
+  }
+  # HMLM and HMLM2 (Dec 4, 2026; until then the level-1 structure, Delta and their SEs were the
+  # first fit's, with its model comparison): the structure's parameters, tau and Delta averaged
+  # elementwise, their SEs by Rubin's rules; no comparison of structures (it needs deviances)
+  if (all(vapply(fits, inherits, TRUE, "hmlm_fit"))) {
+    h <- fits[[1]]$hmlm
+    for (nm in c("sig", "tau", "T3", "Delta")) if (length(h$u[[nm]])) {
+      E <- lapply(fits, function(f) as.matrix(f$hmlm$u[[nm]])); d <- dim(E[[1]]); A <- array(unlist(E), c(d, M))
+      h$u[[nm]][] <- apply(A, 1:2, mean)
+      S <- lapply(fits, function(f) f$hmlm$u_se[[nm]])
+      if (all(vapply(S, function(z) length(z) > 0, TRUE)))
+        h$u_se[[nm]][] <- sqrt(Reduce(`+`, lapply(S, function(z) as.matrix(z)^2)) / M + (1 + 1 / M) * apply(A, 1:2, stats::var))
+    }
+    h$gamma[] <- out$gamma
+    out$hmlm <- h; out$hmlm_others <- list(); out$se_tau <- NULL
   }
   out$deviance <- NA; out$population_average <- NULL
   out$combined <- list(M = M, outcomes = vapply(fits, function(f) f$spec$outcome, ""), imputed_data = !is.null(data) && inherits(x, "hlm_spec"))
