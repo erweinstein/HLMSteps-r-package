@@ -44,7 +44,10 @@ HLM does for a plausible-value or multiple-imputation run:
   separately for the model-based and robust standard errors;
 * sigma^2 and tau: averages, with standard errors by Rubin's rules (fits by
   full ML);
-* reliabilities and variance-component chi-squares: averages.
+* reliabilities and variance-component chi-squares: averages;
+* a model for the level-1 variance (level1_variance()): its coefficients
+  averaged, with standard errors by Rubin's rules, and no test of
+  homogeneity (the residual files keep the first fit's level-1 variances).
 
 The fraction of missing information for each fixed effect is Rubin's
 (r + 2/(nu + 3)) / (r + 1). HLM 8.2 prints a different number: it puts

@@ -14,7 +14,10 @@
 #'   separately for the model-based and robust standard errors;
 #' * sigma^2 and tau: averages, with standard errors by Rubin's rules (fits by
 #'   full ML);
-#' * reliabilities and variance-component chi-squares: averages.
+#' * reliabilities and variance-component chi-squares: averages;
+#' * a model for the level-1 variance (level1_variance()): its coefficients
+#'   averaged, with standard errors by Rubin's rules, and no test of
+#'   homogeneity (the residual files keep the first fit's level-1 variances).
 #'
 #' The fraction of missing information for each fixed effect is Rubin's
 #' (r + 2/(nu + 3)) / (r + 1). HLM 8.2 prints a different number: it puts
@@ -105,6 +108,17 @@ hlm_combine <- function(x, outcomes = NULL, compat = NULL, data = NULL) {
     }
     dimnames(fv$tau2) <- dimnames(out$tau2)
     out$se_tau <- se_out; out$fmi_vc <- fv
+  }
+  # a model for the level-1 variance: its coefficients averaged, their SEs by Rubin's rules,
+  # and no test of homogeneity (the residual files keep the first fit's variances)
+  if (all(vapply(fits, function(f) !is.null(f$hetero), TRUE))) {
+    h <- fits[[1]]$hetero; k <- length(h$coef)
+    A <- matrix(unlist(lapply(fits, function(f) f$hetero$coef)), k)
+    Wa <- rowMeans(matrix(unlist(lapply(fits, function(f) f$hetero$se^2)), k))
+    h$coef[] <- rowMeans(A); h$se[] <- sqrt(Wa + (1 + 1 / M) * apply(A, 1, stats::var))
+    h$z <- h$coef / h$se; h$p <- 2 * stats::pnorm(-abs(h$z))
+    h$deviance_hom <- h$npar_hom <- h$chisq <- h$df <- h$p_hom <- NA
+    out$hetero <- h
   }
   out$deviance <- NA; out$population_average <- NULL
   out$combined <- list(M = M, outcomes = vapply(fits, function(f) f$spec$outcome, ""), imputed_data = !is.null(data) && inherits(x, "hlm_spec"))

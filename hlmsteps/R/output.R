@@ -253,6 +253,12 @@ print.summary_hlm_fit <- function(x, ...) {
   cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\n")
     cat("Number of estimated parameters =", fit$npar, "\n")
   } else if (!is.null(fit$combined)) {
+    if (!is.null(fit$hetero)) {
+      # averaged coefficients (hlm_combine()); no test of homogeneity
+      h <- fit$hetero
+      cat("\nModel for level-1 variance: log(", G$s, ") = ", paste0("a", seq_along(h$coef) - 1, c("", paste0("*", names(h$coef)[-1])), collapse = " + "), "\n", sep = "")
+      for (k in seq_along(h$coef)) cat(sprintf("  %-12s a%d  %10.5f  SE %9.6f  z %8.3f  p %s\n", names(h$coef)[k], k - 1, h$coef[k], h$se[k], h$z[k], .fmt_p(h$p[k])))
+    }
     if (isTRUE(fit$combined$imputed_data)) cat("\nThe averaged results for this run over", fit$combined$M, "imputed data sets\n")
     else cat("\nThe averaged results for this run over", fit$combined$M, "data sets or plausible values (",
         paste(toupper(fit$combined$outcomes), collapse = ", "), ")\n")

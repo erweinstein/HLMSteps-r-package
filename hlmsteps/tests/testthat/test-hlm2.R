@@ -322,6 +322,13 @@ test_that("plausible values are combined by Rubin's rules, as in HLM2", {
   r <- (4 / 3) * apply(g, 1, var) / diag(W); nu <- as.integer(2 * (1 + 1 / r)^2)
   expect_equal(unname(f$df), unname(pmin(nu, f$fits[[1]]$df)))
   expect_output(print(f), "Fraction of missing information")
+  # a model for the level-1 variance: its coefficients averaged, SEs by Rubin's rules
+  fh <- hlm_combine(level1_variance(s, "female"), c("pv1", "pv2", "pv3"))
+  A <- sapply(fh$fits, function(x) x$hetero$coef); Wa <- rowMeans(sapply(fh$fits, function(x) x$hetero$se^2))
+  expect_equal(unname(fh$hetero$coef), unname(rowMeans(A)))
+  expect_equal(unname(fh$hetero$se), unname(sqrt(Wa + (4 / 3) * apply(A, 1, var))))
+  out <- capture.output(print(fh))
+  expect_true(any(grepl("Model for level-1 variance", out)) && !any(grepl("Test of homogeneity", out)))
 })
 
 test_that("sampling weights follow HLM's normalization and model (to about 1e-4)", {
