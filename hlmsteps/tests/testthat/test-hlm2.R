@@ -464,3 +464,14 @@ test_that("population-average estimates follow HLM's one-step rule (Poisson, bin
             level2("intercept", "sector") |> level2("ses", random = TRUE))
   near(p$g, c(-0.785725, 0.853400, 0.585697), 3e-4); near(p$se, c(0.083886, 0.122308, 0.040452), 2e-5)
 })
+
+test_that("the homogeneity test of a known-variance model is HLM2's (homvar:y, Dec 4)", {
+  # HLM 8.2 on HSB with V = 2 + 3 FEMALE: chi-square 469.05375, 159 d.f., deviance 104572.858892
+  h <- h1; h$vk <- 2 + 3 * h$female
+  d <- hlm_data(h, read.csv(system.file("extdata", "hsb2.csv", package = "hlmsteps")), id2 = "id")
+  f <- run_model(hlm_model(d, "mathach") |> level1("ses", "group") |> level2("intercept", "sector") |>
+                   known_variance("vk") |> estimation(compat = TRUE))
+  ht <- homogeneity_test(f)
+  expect_lt(abs(ht$chisq - 469.05375), 2e-4); expect_equal(ht$df, 159)
+  expect_lt(abs(deviance(f, compat = TRUE) - 104572.858892), 1e-3)
+})

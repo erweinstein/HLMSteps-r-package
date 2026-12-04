@@ -182,7 +182,19 @@ homogeneity_test <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
     stop("the homogeneity test is for two-level linear models without weights or a level-1 variance model")
   u <- fit$unit_ols; q <- ncol(fit$build$Z2); nj <- as.numeric(lengths(split(seq_along(fit$build$y), fit$build$g2)))
   ok <- u$suff & nj > q
-  f <- nj[ok] - q; ls2 <- log((u$ssr[ok] + 1) / f)
+  ssr <- u$ssr
+  if (!is.null(vk <- fit$spec$settings$vknown)) {
+    # known level-1 variances (HLM2 8.2 with homvar:y, checked Dec 4): each unit's residual
+    # sum of squares weighted by 1/v, i.e. on the data scaled to unit level-1 variance
+    b <- fit$build; v <- b$d[[vk]]; rand <- colnames(b$Z2); nonr <- !(b$st$l1 %in% rand)
+    ys <- b$y - if (any(nonr)) drop(b$X[, nonr, drop = FALSE] %*% fit$gamma[nonr]) else 0
+    idx <- split(seq_along(b$y), b$g2)
+    ssr <- vapply(seq_along(idx), function(j) {
+      if (!u$suff[j]) return(NA_real_)
+      i <- idx[[j]]; r <- ys[i] - drop(b$Z2[i, , drop = FALSE] %*% u$beta[j, ]); sum(r^2 / v[i])
+    }, 1)
+  }
+  f <- nj[ok] - q; ls2 <- log((ssr[ok] + 1) / f)
   d <- (ls2 - sum(f * ls2) / sum(f)) / sqrt(2 / f)
   H <- sum(d^2); df <- sum(ok) - 1
   list(chisq = H, df = df, p = p_chisq(H, df, compat), units = sum(ok))
