@@ -205,8 +205,12 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
   # HLM2 (Nov 28, HSB Bernoulli with 37 single-sex schools): MDIST is missing when
   # Tp - PV isn't positive definite, and those units take the lowest ranks for CHIPCT
   # (missing too), whose quantiles still use all J units
+  # (positive definite up to rounding: a slope variance estimated at 0 makes Tp - PV singular,
+  # and the eigenvalue left by rounding, of either sign, says nothing; Dec 4)
   MD <- vapply(seq_len(J), function(j) {
-    A <- Tp - PV[[j]]; ch <- tryCatch(chol((A + t(A)) / 2), error = function(e) NULL)
+    A <- (Tp - PV[[j]] + t(Tp - PV[[j]])) / 2; ev <- eigen(A, symmetric = TRUE, only.values = TRUE)$values
+    if (min(ev) <= 1e-10 * max(abs(ev))) return(NA_real_)
+    ch <- tryCatch(chol(A), error = function(e) NULL)
     if (is.null(ch)) NA_real_ else sum(backsolve(ch, EB[j, ], transpose = TRUE)^2) }, 1)
   rk <- rank(ifelse(is.na(MD), -Inf, MD), ties.method = "first")
   out <- data.frame(L2ID = b$u2[[spec$data$id2]], NJ = nj, CHIPCT = ifelse(is.na(MD), NA_real_, .chipct((rk - 0.5) / J, q)), MDIST = MD)
