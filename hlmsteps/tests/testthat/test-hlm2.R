@@ -475,3 +475,22 @@ test_that("the homogeneity test of a known-variance model is HLM2's (homvar:y, D
   expect_lt(abs(ht$chisq - 469.05375), 2e-4); expect_equal(ht$df, 159)
   expect_lt(abs(deviance(f, compat = TRUE) - 104572.858892), 1e-3)
 })
+
+test_that("hlm_combine() averages fits without robust SEs and ordinal fits (Dec 4)", {
+  set.seed(12); h <- h1
+  h$hi1 <- as.integer(h$mathach > 13); h$hi2 <- ifelse(runif(nrow(h)) < 0.9, h$hi1, 1 - h$hi1)
+  h$o1 <- cut(h$mathach, c(-Inf, 9, 16, Inf), labels = FALSE) - 1; h$o2 <- ifelse(runif(nrow(h)) < 0.9, h$o1, sample(0:2, nrow(h), TRUE))
+  d <- hlm_data(h, read.csv(system.file("extdata", "hsb2.csv", package = "hlmsteps")), id2 = "id")
+  s <- hlm_model(d, "hi1") |> outcome_distribution("bernoulli") |> level1("ses", "group") |> level2("intercept", "sector") |> estimation("Laplace")
+  f <- hlm_combine(s, c("hi1", "hi2"))
+  expect_null(f$vcov_robust); expect_null(f$df_robust)
+  g <- sapply(f$fits, coef); expect_equal(unname(coef(f)), unname(rowMeans(g)))
+  expect_output(print(f), "Fraction of missing information")
+  so <- hlm_model(d, "o1") |> outcome_distribution("ordinal", categories = 3) |> level1("ses", "group") |> level2("intercept", "sector")
+  fo <- hlm_combine(so, c("o1", "o2"))
+  expect_s3_class(fo, "hlm_cat_fit")
+  go <- sapply(fo$fits, coef); W <- Reduce(`+`, lapply(fo$fits, vcov)) / 2
+  expect_equal(unname(sqrt(diag(vcov(fo)))), unname(sqrt(diag(W) + 1.5 * apply(go, 1, var))))
+  out <- capture.output(print(fo))
+  expect_true(any(grepl("averaged results", out)) && !any(grepl("PQL gives no deviance", out)))
+})

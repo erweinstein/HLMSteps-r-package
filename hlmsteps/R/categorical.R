@@ -293,9 +293,11 @@ vcov.hlm_cat_fit <- function(object, robust = FALSE, ...) if (robust) object$vco
 .cat_fixed <- function(fit, robust = FALSE) {
   V <- if (robust) fit$vcov_robust else fit$vcov
   se <- sqrt(diag(V)); t <- fit$gamma / se; info <- fit$info
+  # (averaged results, hlm_combine(): Rubin's d.f. for the robust SEs)
+  df <- unname(if (robust && !is.null(fit$df_robust)) fit$df_robust else fit$df)
   data.frame(category = info$category, l1 = info$l1, l2 = info$l2, effect = info$effect,
-             coefficient = unname(fit$gamma), se = unname(se), t = unname(t), df = unname(fit$df),
-             p = p_t(unname(t), unname(fit$df)), odds_ratio = exp(unname(fit$gamma)), stringsAsFactors = FALSE)
+             coefficient = unname(fit$gamma), se = unname(se), t = unname(t), df = df,
+             p = p_t(unname(t), df), odds_ratio = exp(unname(fit$gamma)), stringsAsFactors = FALSE)
 }
 
 .cat_varcomp <- function(fit) {
@@ -360,8 +362,21 @@ print.hlm_cat_fit <- function(x, ...) {
   vc <- .cat_varcomp(x)
   cat(sprintf("\n%-28s %s\n", "Random coefficient", "Reliability estimate"))
   for (i in seq_len(nrow(vc))) cat(sprintf("  %-28s %8.3f\n", if (vc$level[i] == 2) lab[i] else vc$effect[i], vc$reliability[i]))
+  cmb <- x$combined
+  if (!is.null(cmb)) {
+    if (isTRUE(cmb$imputed_data)) cat("\nThe averaged results for this run over", cmb$M, "imputed data sets\n")
+    else cat("\nThe averaged results for this run over", cmb$M, "data sets or plausible values (", paste(toupper(cmb$outcomes), collapse = ", "), ")\n")
+    cat("(Standard errors by Rubin's rules; no deviance is given for averaged results.)\n")
+  }
   .cat_print_fixed(x, FALSE); .cat_print_fixed(x, TRUE)
+  # (HLM's note under the robust table when any d.f. is below 20, as for other models)
+  if (any(.cat_fixed(x, TRUE)$df < 20, na.rm = TRUE))
+    cat("\nThe robust standard errors are appropriate for datasets having a moderate to large number\nof level-2 units. These data do not meet this criterion.\n")
   fe <- .cat_fixed(x); z <- stats::qt(0.975, fe$df)
+  if (!is.null(x$fmi)) {
+    cat("\nFraction of missing information (model-based, robust) \n")
+    for (k in seq_along(x$fmi)) cat(sprintf("    %s %10.5f %10.5f\n", format(fe$effect[k], width = 30), x$fmi[k], x$fmi_robust[k]))
+  }
   cat("\nOdds ratios: exp(coefficient), with 95% confidence intervals\n")
   for (i in seq_len(nrow(fe))) cat(sprintf("    %s %10.6f   (%.3f, %.3f)\n", format(fe$effect[i], width = 30), fe$odds_ratio[i],
                                          exp(fe$coefficient[i] - z[i] * fe$se[i]), exp(fe$coefficient[i] + z[i] * fe$se[i])))
@@ -382,7 +397,7 @@ print.hlm_cat_fit <- function(x, ...) {
     cat(sprintf("%-28s %10s %12s %7d %12s %8s\n", nm, formatC(vc$sd[i], format = "f", digits = 5), formatC(vc$variance[i], format = "f", digits = 5),
                 as.integer(vc$df[i]), formatC(vc$chisq[i], format = "f", digits = 5), .fmt_p(vc$p[i])))
   }
-  cat("\n(PQL gives no deviance, as in HLM.)\n")
+  if (is.null(cmb)) cat("\n(PQL gives no deviance, as in HLM.)\n")
   invisible(x)
 }
 

@@ -18,6 +18,11 @@
 #' * a model for the level-1 variance (level1_variance()): its coefficients
 #'   averaged, with standard errors by Rubin's rules, and no test of
 #'   homogeneity (the residual files keep the first fit's level-1 variances).
+#' 
+#' Fits by full ML (AGQ, Laplace, Laplace-6, EM-Laplace-2) have no robust standard
+#' errors, so only the model-based ones are combined. Ordinal and multinomial fits
+#' combine the same way (thresholds included), with their tau, reliabilities and
+#' chi-squares averaged.
 #'
 #' The fraction of missing information for each fixed effect is Rubin's
 #' (r + 2/(nu + 3)) / (r + 1). HLM 8.2 prints a different number: it puts
@@ -56,16 +61,21 @@ hlm_combine <- function(x, outcomes = NULL, compat = NULL, data = NULL) {
     lapply(outcomes, function(v) { s <- x; s$outcome <- v; run_model(s) })
   } else x
   if (length(fits) && all(vapply(fits, inherits, TRUE, "mhlm_fit"))) return(.combine_mhlm(fits, compat = isTRUE(compat) || isTRUE(fits[[1]]$spec$settings$mhlm$compat)))
-  if (!all(vapply(fits, inherits, TRUE, "hlm_fit"))) stop("x must be a specification or a list of fitted models")
+  # (ordinal and multinomial fits combine the same way: γ, thresholds included, τ, and the
+  # chi-squares and reliabilities)
+  cat_fits <- all(vapply(fits, inherits, TRUE, "hlm_cat_fit"))
+  if (!cat_fits && !all(vapply(fits, inherits, TRUE, "hlm_fit"))) stop("x must be a specification or a list of fitted models")
   M <- length(fits)
   G <- sapply(fits, `[[`, "gamma"); if (is.null(dim(G))) G <- matrix(G, nrow = 1)
   B <- if (nrow(G) == 1) matrix(stats::var(G[1, ])) else stats::cov(t(G))
   W <- Reduce(`+`, lapply(fits, `[[`, "vcov")) / M
-  Wr <- Reduce(`+`, lapply(fits, `[[`, "vcov_robust")) / M
+  # (fits by full ML, AGQ or a Laplace method, have no robust SEs)
+  robust <- all(vapply(fits, function(f) !is.null(f$vcov_robust), TRUE))
+  Wr <- if (robust) Reduce(`+`, lapply(fits, `[[`, "vcov_robust")) / M
   out <- fits[[1]]
   out$gamma <- stats::setNames(rowMeans(G), names(fits[[1]]$gamma))
-  out$vcov <- W + (1 + 1 / M) * B; out$vcov_robust <- Wr + (1 + 1 / M) * B
-  dimnames(out$vcov) <- dimnames(out$vcov_robust) <- dimnames(fits[[1]]$vcov)
+  out$vcov <- W + (1 + 1 / M) * B; dimnames(out$vcov) <- dimnames(fits[[1]]$vcov)
+  if (robust) { out$vcov_robust <- Wr + (1 + 1 / M) * B; dimnames(out$vcov_robust) <- dimnames(fits[[1]]$vcov) }
   if (is.null(compat)) compat <- isTRUE(fits[[1]]$spec$settings$compat)
   df1 <- fits[[1]]$df
   rub <- function(Wd) {
@@ -74,10 +84,10 @@ hlm_combine <- function(x, outcomes = NULL, compat = NULL, data = NULL) {
     nu <- ifelse(is.na(nu) | nu <= 0 | nu > df1, df1, nu)
     list(df = nu, fmi = stats::setNames(if (compat) (lam + 2 / (nu + 3)) / (lam + 1) else (r + 2 / (nu + 3)) / (r + 1), names(out$gamma)))
   }
-  a <- rub(diag(W)); ar <- rub(diag(Wr))
+  a <- rub(diag(W)); ar <- if (robust) rub(diag(Wr))
   out$df <- a$df; out$df_robust <- ar$df; out$fmi <- a$fmi; out$fmi_robust <- ar$fmi
   avg <- function(get) Reduce(`+`, lapply(fits, get)) / M
-  out$sigma2 <- avg(function(f) f$sigma2)
+  if (!cat_fits) out$sigma2 <- avg(function(f) f$sigma2)
   out$tau2 <- avg(function(f) f$tau2)
   if (!is.null(fits[[1]]$tau3)) out$tau3 <- avg(function(f) f$tau3)
   if (!is.null(fits[[1]]$unit_ols)) {
