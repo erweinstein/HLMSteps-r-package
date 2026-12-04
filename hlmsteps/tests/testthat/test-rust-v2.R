@@ -125,3 +125,21 @@ test_that("the logit scale move leaves the posterior in place and speeds up mixi
   expect_lt(max(abs(a$summary$mean - b$summary$mean) / se), 4)
   expect_false(identical(a$draws, b$draws))
 })
+
+test_that("the level-3 residual kernel stays accurate with a nearly singular T3", {
+  # (the Woodbury form through T3^-1 lost every digit here: a PQL Poisson fit on EG with
+  # YEAR random at level 3 only, correlation -0.999, found Dec 3, 2026)
+  skip_if_not(hlm_backend() == "rust")
+  x <- function(f) system.file("extdata", f, package = "hlmsteps")
+  eg <- hlm_data(read.csv(x("eg1.csv.gz")), read.csv(x("eg2.csv.gz")), read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
+  s <- hlm_model(eg, "math") |> level1("year", "group") |> level2("intercept", random = TRUE) |> level2("year") |>
+    level3("intercept", "intercept", random = TRUE) |> level3("year", "intercept", random = TRUE) |> estimation("ML")
+  f <- run_model(s)
+  f$tau3[] <- c(0.0323126, -0.00805528, -0.00805528, 0.00200812)
+  a <- residuals3(f)$level3
+  old <- options(hlmsteps.backend = "r"); on.exit(options(old))
+  b <- residuals3(f)$level3
+  expect_equal(a$EB00, b$EB00, tolerance = 1e-8)
+  expect_equal(a$EB10, b$EB10, tolerance = 1e-8)
+  expect_equal(a$PV30000, b$PV30000, tolerance = 1e-8)
+})
