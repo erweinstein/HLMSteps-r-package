@@ -20,5 +20,8 @@ Adds HLM2's spatial dependence model: the level-2 random intercepts are
 spatially autoregressive, b0 = rho W b0 + u, with W the row-standardized
 contiguity matrix. As in HLM, only the intercept may be random, and the
 model is estimated by full maximum likelihood; the output also shows the
-ordinary model and the likelihood-ratio test of rho = 0.
+ordinary model and the likelihood-ratio test of rho = 0. It can't be combined
+with sampling weights, a model for the level-1 variance, FIRC, known level-1
+variances, constraints, plausible values or imputed data (run_model() and
+hlm_combine() stop).
 }
