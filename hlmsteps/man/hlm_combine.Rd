@@ -49,7 +49,13 @@ HLM does for a plausible-value or multiple-imputation run:
 * reliabilities and variance-component chi-squares: averages;
 * a model for the level-1 variance (level1_variance()): its coefficients
   averaged, with standard errors by Rubin's rules, and no test of
-  homogeneity (the residual files keep the first fit's level-1 variances).
+  homogeneity (the residual files keep the first fit's level-1 variances);
+* HMLM and HMLM2 (level1_covariance()): the level-1 structure's parameters,
+  Delta, tau and the level-3 tau averaged element by element, with standard
+  errors by Rubin's rules; no deviance and no comparison of structures (an
+  HMLM2 residual file uses the averaged estimates).
+
+The spatial dependence model can't be averaged (hlm_combine() stops).
 
 Fits by full ML (AGQ, Laplace, Laplace-6, EM-Laplace-2) have no robust standard
 errors, so only the model-based ones are combined. Ordinal and multinomial fits
