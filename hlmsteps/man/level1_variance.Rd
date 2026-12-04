@@ -10,9 +10,11 @@ level1_variance(spec, predictors)
 \item{spec}{model so far (two-level, normal outcome).}
 
 \item{predictors}{level-1 (or level-2) variables in the model for
-log(sigma^2). Estimation is by full ML, as in HLM. A diagonal tau is allowed;
-sampling weights aren't, as yet (HLM 8.2's weighted estimates haven't been
-reproduced).}
+log(sigma^2). Estimation is by full ML, as in HLM. A diagonal tau is allowed.
+With sampling weights ([sampling_weights()]) the model is fitted by ML on the
+weighted data; with `estimation(compat = TRUE)` as HLM 8.2 does (its variance
+model's equation takes the residuals on the original scale; checked on HLM runs
+taken to convergence, which its default iteration limits stop well short of).}
 }
 \description{
 Model the level-1 variance (heterogeneous sigma^2)

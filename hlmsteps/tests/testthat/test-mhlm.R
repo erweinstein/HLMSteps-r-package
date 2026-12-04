@@ -94,3 +94,18 @@ test_that("settings the multivariate fit doesn't take are refused, not left out"
   expect_error(run_model(sampling_weights(s, "X")), "fitted without sampling weights")
   expect_error(run_model(level1_variance(s, "X")), "a model for the level-1 variance")
 })
+
+test_that("plausible values take the place of the first outcome (HLM 8.2 runs only the first)", {
+  l1 <- x("sim_mhlm_l1.csv"); l1$Y1B <- l1$Y1 + 0.5 * sin(seq_len(nrow(l1)))
+  d <- hlm_data(l1, x("sim_mhlm_l2.csv"), id2 = "ID", missing = "keep")
+  s <- hlm_model(d, "Y1") |> level1("X") |> level2("intercept", "A", random = TRUE) |> multivariate(c("Y1", "Y2"))
+  f <- hlm_combine(s, outcomes = c("Y1", "Y1B"))
+  f1 <- run_model(s); s2 <- s; s2$outcome <- "Y1B"; s2$settings$mhlm$outcomes[1] <- "Y1B"; names(s2$settings$mhlm$random)[1] <- "Y1B"
+  f2 <- run_model(s2)
+  expect_equal(unname(coef(f)), unname((coef(f1) + coef(f2)) / 2), tolerance = 1e-10)
+  expect_gt(max(abs(coef(f1) - coef(f2))), 1e-3)          # (until Dec 4 both fits used Y1)
+  expect_equal(f$imputations, 2)
+  expect_error(hlm_combine(s, outcomes = c("Y1", "Y2")), "take the place of the first outcome")
+  s$settings$autoimpute <- list(m = 2)
+  expect_error(hlm_combine(s, outcomes = c("Y1", "Y1B")), "can't be combined")
+})

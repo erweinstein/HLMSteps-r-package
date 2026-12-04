@@ -246,10 +246,12 @@ print.summary_hlm_fit <- function(x, ...) {
   if (!is.na(x$deviance)) {
     if (!is.null(fit$hetero)) {
     h <- fit$hetero
+    # (both deviances as printed: with compat = TRUE, HLM's parity shortfall on both; until
+    # Dec 4, 2026 only the heterogeneous model's had it)
     cat("\nModel for level-1 variance: log(", G$s, ") = ", paste0("a", seq_along(h$coef) - 1, c("", paste0("*", names(h$coef)[-1])), collapse = " + "), "\n", sep = "")
     for (k in seq_along(h$coef)) cat(sprintf("  %-12s a%d  %10.5f  SE %9.6f  z %8.3f  p %s\n", names(h$coef)[k], k - 1, h$coef[k], h$se[k], h$z[k], .fmt_p(h$p[k])))
     cat(sprintf("\nTest of homogeneity of level-1 variance\n  Homogeneous %s: deviance %.5f (%d parameters)\n  Heterogeneous %s: deviance %.5f (%d parameters)\n  chi-square = %.5f, d.f. = %d, p-value = %s\n",
-                G$s, h$deviance_hom, as.integer(h$npar_hom), G$s, x$deviance, as.integer(fit$npar), h$chisq, as.integer(h$df), .fmt_p(h$p_hom)))
+                G$s, h$deviance_hom - (fit$deviance - x$deviance), as.integer(h$npar_hom), G$s, x$deviance, as.integer(fit$npar), h$chisq, as.integer(h$df), .fmt_p(h$p_hom)))
   }
   cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\n")
     cat("Number of estimated parameters =", fit$npar, "\n")

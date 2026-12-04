@@ -151,8 +151,16 @@
       f$ld + f$yMy - sum(gg * f$XMy)
     }
     # loose tolerance while the fixed effects are still moving, tight at the end
-    rn <- .nlminb_guarded(th, dev, control = list(rel.tol = if (it > 1 && ch < 1e-5) 1e-12 else 1e-6)); th <- rn$par
-    micro <- micro + .or(rn$iterations, 0)
+    if (it > 1 && ch < 1e-4) {
+      # (Newton steps from the previous estimates once the fixed effects change by less than
+      # 1e-4, as in .run_pql() and the HLMSteps engine; Dec 4, 2026)
+      pn <- .newton_polish(th, dev, skip_tiny = TRUE); th <- pn$par; micro <- micro + pn$iterations
+    } else {
+      rn <- .nlminb_guarded(th, dev, control = list(rel.tol = if (it > 1 && ch < 1e-5) 1e-12 else 1e-6))
+      micro <- micro + .or(rn$iterations, 0)
+      # (Newton steps finish the search, as the HLMSteps engine's does)
+      pn <- .newton_polish(rn$par, dev); th <- pn$par; micro <- micro + pn$iterations
+    }
     l <- Ls(th); Tm <- tcrossprod(l$L2); T3 <- tcrossprod(l$L3)
     f <- .profile(pr, l$L2, l$L3, per_top = TRUE); R <- chol(f$XMX)
     gnew <- drop(backsolve(R, backsolve(R, f$XMy, transpose = TRUE)))

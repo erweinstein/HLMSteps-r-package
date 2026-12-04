@@ -36,7 +36,9 @@
 #' @param x either a model specification (from [hlm_model()] and the level
 #'   functions) or a list of fitted models.
 #' @param outcomes with a specification: the level-1 variables holding the
-#'   plausible values; the model is fitted to each in turn.
+#'   plausible values; the model is fitted to each in turn. In a multivariate model
+#'   ([multivariate()]) each takes the place of the first outcome. Not with automatic
+#'   imputation (`autoimpute:`), nor with `data`.
 #' @param compat TRUE for HLM's fractions of missing information (see
 #'   above); by default, the `compat` setting of the model.
 #' @param data with a specification: a list of two or more data sets (from
@@ -50,6 +52,8 @@
 #'   `$fmi_vc` (sigma^2 and tau).
 #' @export
 hlm_combine <- function(x, outcomes = NULL, compat = NULL, data = NULL) {
+  if (inherits(x, "hlm_spec") && !is.null(x$settings$autoimpute) && (!is.null(data) || length(outcomes)))
+    stop("automatic imputation can't be combined with plausible values or multiply imputed data files")
   fits <- if (inherits(x, "hlm_spec") && !is.null(data)) {
     # multiply imputed data files (HLM's "#MULTIPLE IMPUTATION MDM:" runs): the same model on each data set
     if (!is.list(data) || inherits(data, "hlm_data")) stop("data must be a list of data sets from hlm_data() or hlm_data_mdm()")
@@ -58,7 +62,17 @@ hlm_combine <- function(x, outcomes = NULL, compat = NULL, data = NULL) {
     lapply(data, function(d) run_model(hlm_spec_from_list(lst, d)))
   } else if (inherits(x, "hlm_spec")) {
     if (length(outcomes) < 2) stop("give two or more outcome variables (plausible values)")
-    lapply(outcomes, function(v) { s <- x; s$outcome <- v; run_model(s) })
+    # (the multivariate model: each plausible value takes the place of the first outcome; until
+    # Dec 4, 2026 the fits all used the first outcome. HLM 8.2 runs only the first plausible
+    # value of a multivariate model and writes an averaged file without results.)
+    mh <- x$settings$mhlm
+    if (!is.null(mh) && length(clash <- intersect(toupper(outcomes), toupper(mh$outcomes[-1]))))
+      stop("the plausible values take the place of the first outcome, ", mh$outcomes[1], "; ", paste(clash, collapse = ", "), " is another outcome of the model")
+    lapply(outcomes, function(v) {
+      s <- x; s$outcome <- v
+      if (!is.null(mh)) { s$settings$mhlm$outcomes[1] <- v; names(s$settings$mhlm$random)[1] <- v }
+      run_model(s)
+    })
   } else x
   if (length(fits) && all(vapply(fits, inherits, TRUE, "mhlm_fit"))) return(.combine_mhlm(fits, compat = isTRUE(compat) || isTRUE(fits[[1]]$spec$settings$mhlm$compat)))
   # (ordinal and multinomial fits combine the same way: γ, thresholds included, τ, and the

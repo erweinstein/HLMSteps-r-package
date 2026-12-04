@@ -494,3 +494,29 @@ test_that("hlm_combine() averages fits without robust SEs and ordinal fits (Dec 
   out <- capture.output(print(fo))
   expect_true(any(grepl("averaged results", out)) && !any(grepl("PQL gives no deviance", out)))
 })
+
+test_that("a level-1 variance model with sampling weights: weighted ML, and HLM2's estimates with compat", {
+  # HLM 8.2 run to convergence (microit:3000, stopmicro:1e-8, macroit:300, stopmacro:1e-7) on HSB
+  # with the package's test weights at both levels, log(sigma^2) on FEMALE, SES group-centered
+  # (Dec 4, 2026); with its defaults (microit:20, stopmacro:1e-4) HLM stops well short of this
+  h <- h1; h$w1 <- read.csv(system.file("extdata", "hsb_w1.csv", package = "hlmsteps"))$w1
+  s2 <- read.csv(system.file("extdata", "hsb2.csv", package = "hlmsteps"))
+  ww <- read.csv(system.file("extdata", "hsb_w2.csv", package = "hlmsteps")); s2$w2 <- ww$w2[match(s2$id, ww$id)]
+  d <- hlm_data(h, s2, id2 = "id")
+  m <- hlm_model(d, "mathach") |> level1("ses", "group") |> level2("intercept", "sector", random = TRUE) |>
+    level2("ses", "sector", random = TRUE) |> sampling_weights("w1", "w2") |> level1_variance("female")
+  f <- run_model(m |> estimation("ML", compat = TRUE))
+  near(f$hetero$coef, c(3.67714, -0.11816), 1e-5)
+  near(c(f$tau2)[c(1, 2, 4)], c(6.95503, 0.68493, 0.44295), 1e-5)
+  near(coef(f), c(11.428144, 2.753448, 2.676291, -1.299438), 2e-6)
+  near(sqrt(diag(vcov(f, robust = TRUE))), c(0.318843, 0.509235, 0.183797, 0.266287), 2e-6)
+  near(deviance(f), 46582.350781, 1e-4)
+  near(f$unit_ols$chisq, c(1435.02556, 194.15720), 1e-4)
+  # (HLM's SEs of alpha are 0.024770 and 0.034107: its rule with level-2 weights isn't known;
+  # these are the expected information's of the weighted model)
+  near(f$hetero$se, c(0.024770, 0.034107), 5e-5)
+  # by default: ML on the weighted data, a lower deviance than HLM's estimates give
+  f0 <- run_model(m |> estimation("ML"))
+  expect_lt(f0$deviance, f$deviance - 1)
+  expect_gt(abs(f0$hetero$coef[1] - 3.67714), 0.02)
+})

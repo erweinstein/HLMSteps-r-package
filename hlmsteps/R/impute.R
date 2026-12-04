@@ -118,7 +118,9 @@ impute_data <- function(data, vars1 = NULL, vars2 = NULL, m = 5, burnin = 500, b
 #' @export
 hlm_impute <- function(spec, m = 5, aux = character(0), method = c("jm", "ml", "smc"), ...) {
   method <- match.arg(method)
-  D <- spec$data; if (!identical(D$levels, 2)) stop("for two-level models")
+  # (a model read from a command file with autoimpute: is imputed here, once)
+  spec$settings$autoimpute <- NULL
+  D <- spec$data; if (!identical(D$levels, 2)) stop("automatic imputation is for two-level models, as in HLM2")
   if (!is.null(spec$settings$mhlm) && method == "smc") stop("model-based imputation (method = \"smc\") is for one outcome; use method = \"jm\" or \"ml\" for the multivariate model")
   imp <- if (method == "smc") impute_smc(spec, m = m, aux = aux, ...) else if (method == "ml") {
     used1 <- unique(c(spec$outcome, spec$settings$mhlm$outcomes, spec$l1$var, intersect(aux, D$l1vars)))

@@ -5,9 +5,11 @@
 #'
 #' @param spec model so far (two-level, normal outcome).
 #' @param predictors level-1 (or level-2) variables in the model for
-#'   log(sigma^2). Estimation is by full ML, as in HLM. A diagonal tau is allowed;
-#'   sampling weights aren't, as yet (HLM 8.2's weighted estimates haven't been
-#'   reproduced).
+#'   log(sigma^2). Estimation is by full ML, as in HLM. A diagonal tau is allowed.
+#'   With sampling weights ([sampling_weights()]) the model is fitted by ML on the
+#'   weighted data; with `estimation(compat = TRUE)` as HLM 8.2 does (its variance
+#'   model's equation takes the residuals on the original scale; checked on HLM runs
+#'   taken to convergence, which its default iteration limits stop well short of).
 #' @export
 level1_variance <- function(spec, predictors) {
   if (spec$levels != 2 || !identical(spec$settings$family, "normal")) stop("for two-level linear models")
@@ -73,6 +75,45 @@ level1_variance <- function(spec, predictors) {
     if (fv - nf < 1e-9 || max(abs(lam * st)) < 1e-8) break
     H <- tryCatch(stats::optimHess(r$par, dev), error = function(e) NULL); if (is.null(H) || !all(is.finite(H))) break
   }
+  # sampling weights with compat = TRUE: HLM2's estimates. Found Dec 4, 2026 from HLM 8.2 runs
+  # taken to convergence (microit:3000, stopmicro:1e-8, stopmacro:1e-7; with its defaults,
+  # microit:20 and stopmacro:1e-4, HLM stops well short) on HSB with level-1, level-2 and
+  # both weights: gamma and tau are the weighted model's ML estimates given alpha, but
+  # alpha solves sum_ij c_ij (E_ij / exp(c_ij'alpha) - 1) = 0 with E_ij the expected squared
+  # residual on the original scale, y - x'gamma - z'u*, using the transformed model's EB
+  # estimates u* (sqrt(w2) times u, as in HLM2's PQL) and their posterior variance; not the
+  # weighted likelihood's equation, whose residuals are on the weighted scale. Without
+  # weights both are the likelihood equation.
+  hlm_w <- !is.null(b$weights) && isTRUE(spec$settings$compat)
+  if (hlm_w) {
+    idx <- split(seq_along(b$y), b$g2); w1 <- b$weights$w1; sw2 <- sqrt(b$weights$w2)
+    th_of <- function(a, th0) {
+      ft <- function(t) dev(c(a, t))
+      rt <- .nlminb_guarded(th0, ft, control = list(rel.tol = 1e-14, eval.max = 5000, iter.max = 2000))
+      .newton_polish(rt$par, ft)$par
+    }
+    score <- function(a, th) {
+      fo <- dev(c(a, th), detail = TRUE); Tm <- tcrossprod(fo$L); d <- exp(drop(C %*% a))
+      e <- b$y - drop(b$X %*% fo$gamma); E <- numeric(length(e))
+      for (i in idx) {
+        Z <- b$Z2[i, , drop = FALSE]; n <- length(i); j <- b$g2[i[1]]
+        Vi <- solve(Z %*% Tm %*% t(Z) + diag(d[i], n)); u <- Tm %*% t(Z) %*% Vi %*% e[i]
+        PV <- Tm - Tm %*% t(Z) %*% Vi %*% Z %*% Tm
+        E[i] <- ((e[i] - sw2[j] * drop(Z %*% u))^2 + sw2[j]^2 * rowSums((Z %*% PV) * Z)) / w1[i]
+      }
+      drop(crossprod(C, E / d - 1))
+    }
+    a <- r$par[seq_len(na)]; th <- r$par[na + seq_len(nth)]
+    th <- th_of(a, th); sc <- score(a, th)
+    for (k in 1:50) {
+      # Newton steps on alpha, the Jacobian by central differences (tau re-estimated each time)
+      J <- vapply(seq_len(na), function(m) { h <- 1e-5 * max(1, abs(a[m])); ep <- replace(numeric(na), m, h)
+        (score(a + ep, th_of(a + ep, th)) - score(a - ep, th_of(a - ep, th))) / (2 * h) }, numeric(na))
+      st <- -solve(J, sc); a <- a + st; th <- th_of(a, th); sc <- score(a, th)
+      if (max(abs(st)) < 1e-10) break
+    }
+    r$par <- c(a, th)
+  }
   fin <- dev(r$par, detail = TRUE)
   a <- r$par[seq_len(na)]
   # standard errors of the alphas: expected information for (alpha, tau), as HLM
@@ -95,14 +136,17 @@ level1_variance <- function(spec, predictors) {
   fit <- fit0; fit$build <- b
   fit$spec <- spec; fit$gamma <- g; fit$vcov <- XMXi; fit$vcov_robust <- XMXi %*% meat %*% XMXi
   dimnames(fit$vcov) <- dimnames(fit$vcov_robust) <- list(names(g), names(g))
-  fit$tau2 <- Tm; fit$deviance <- fin$dev; fit$npar <- fit0$npar + na - 1
+  # (sampling weights: HLM2's deviance for weighted data, minus q sum(log w2), as for the
+  # homogeneous model)
+  dw <- if (!is.null(b$weights)) -q * sum(log(b$weights$w2)) else 0
+  fit$tau2 <- Tm; fit$deviance <- fin$dev + dw; fit$npar <- fit0$npar + na - 1
   fit$sigma2 <- NA; fit$se_tau <- NULL
   fit$iter_info <- .iter_opt(r, r2, newton = n_newton, what = "likelihood (level-1 variance model)")
   fit$converged <- r$convergence == 0 || r2$convergence == 0
   fit$hetero <- list(coef = stats::setNames(a, colnames(C)), se = stats::setNames(se_a, colnames(C)),
                      z = a / se_a, p = 2 * stats::pnorm(-abs(a / se_a)),
                      deviance_hom = fit0$deviance, npar_hom = fit0$npar,
-                     chisq = fit0$deviance - fin$dev, df = na - 1, sigma2_i = exp(drop(C %*% a)))
+                     chisq = fit0$deviance - fin$dev - dw, df = na - 1, sigma2_i = exp(drop(C %*% a)))
   fit$hetero$p_hom <- stats::pchisq(fit$hetero$chisq, fit$hetero$df, lower.tail = FALSE)
   # unit OLS with known level-1 variances (for reliabilities and chi-square tests)
   fit$unit_ols <- .unit_ols(fit)
