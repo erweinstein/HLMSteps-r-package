@@ -42,6 +42,37 @@ level1_variance <- function(spec, predictors) {
   r <- .nlminb_guarded(start, dev, control = list(rel.tol = 1e-12, eval.max = 5000, iter.max = 2000))
   r2 <- optim(r$par, dev, method = "BFGS", control = list(reltol = 1e-14, maxit = 2000))
   if (r2$value < r$objective) r$par <- r2$par
+  # (a saddle point: with a random slope's Cholesky element at 0, tau is singular and the
+  # deviance is symmetric in that element's sign, so the searches can stop there with a
+  # zero gradient and a negative curvature; step along that direction and search again.
+  # Dec 4: 5e-4 above the minimum on an imputed HSB data set)
+  H <- tryCatch(stats::optimHess(r$par, dev), error = function(e) NULL)
+  if (!is.null(H) && all(is.finite(H))) {
+    ev <- eigen((H + t(H)) / 2, symmetric = TRUE)
+    if (min(ev$values) < 0) {
+      v <- ev$vectors[, which.min(ev$values)]; f0 <- dev(r$par); best <- NULL
+      for (h in c(0.1, 0.03, 0.01)) for (sg in c(1, -1)) { pp <- r$par + sg * h * v; fp <- dev(pp); if (is.finite(fp) && fp < f0 && (is.null(best) || fp < best$f)) best <- list(par = pp, f = fp) }
+      if (!is.null(best)) {
+        r3 <- .nlminb_guarded(best$par, dev, control = list(rel.tol = 1e-12, eval.max = 5000, iter.max = 2000))
+        if (r3$objective < f0) r$par <- r3$par
+      }
+    }
+  }
+  # polish: Newton steps with central-difference gradients (the searches can stop where the
+  # deviance is flat to their tolerance; Dec 4, 5e-4 short on an imputed HSB data set)
+  n_newton <- 0
+  H <- tryCatch(stats::optimHess(r$par, dev), error = function(e) NULL)
+  if (!is.null(H) && all(is.finite(H))) for (it in 1:5) {
+    par <- r$par; h <- 1e-5 * pmax(1, abs(par)); fv <- dev(par)
+    gr <- vapply(seq_along(par), function(k) { e <- replace(numeric(length(par)), k, h[k]); (dev(par + e) - dev(par - e)) / (2 * h[k]) }, 1)
+    st <- tryCatch(-solve(H, gr), error = function(e) NULL)
+    if (is.null(st) || !all(is.finite(st))) break
+    lam <- 1; repeat { np <- par + lam * st; nf <- dev(np); if (is.finite(nf) && nf <= fv + 1e-10) break; lam <- lam / 2; if (lam < 1e-3) break }
+    if (!is.finite(nf) || nf > fv + 1e-10) break
+    r$par <- np; n_newton <- n_newton + 1
+    if (fv - nf < 1e-9 || max(abs(lam * st)) < 1e-8) break
+    H <- tryCatch(stats::optimHess(r$par, dev), error = function(e) NULL); if (is.null(H) || !all(is.finite(H))) break
+  }
   fin <- dev(r$par, detail = TRUE)
   a <- r$par[seq_len(na)]
   # standard errors of the alphas: expected information for (alpha, tau), as HLM
@@ -66,7 +97,7 @@ level1_variance <- function(spec, predictors) {
   dimnames(fit$vcov) <- dimnames(fit$vcov_robust) <- list(names(g), names(g))
   fit$tau2 <- Tm; fit$deviance <- fin$dev; fit$npar <- fit0$npar + na - 1
   fit$sigma2 <- NA; fit$se_tau <- NULL
-  fit$iter_info <- .iter_opt(r, r2, what = "likelihood (level-1 variance model)")
+  fit$iter_info <- .iter_opt(r, r2, newton = n_newton, what = "likelihood (level-1 variance model)")
   fit$converged <- r$convergence == 0 || r2$convergence == 0
   fit$hetero <- list(coef = stats::setNames(a, colnames(C)), se = stats::setNames(se_a, colnames(C)),
                      z = a / se_a, p = 2 * stats::pnorm(-abs(a / se_a)),

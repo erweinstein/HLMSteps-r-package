@@ -224,8 +224,9 @@ print.summary_hlm_fit <- function(x, ...) {
     if (is.null(g)) cat(" (computed for a two-level linear model with one random coefficient only)\n")
     else cat(sprintf(" %s: (%.3f,%.3f)\n", if (g$effect == "INTRCPT") "INTRCPT1" else g$effect, g$lower, g$upper))
   }
-  lab3 <- function(v) vapply(strsplit(v, "/"), function(z) paste0(if (z[1] == "INTRCPT") "INTRCPT1" else z[1], "/", if (z[2] == "INTRCPT") "INTRCPT2" else z[2]), "")
-  if (three) { T3 <- fit$tau3; rownames(T3) <- colnames(T3) <- lab3(rownames(T3)); pt(T3, paste(G$t, G$b))
+  lab3 <- function(v) vapply(strsplit(as.character(v), "/"), function(z) paste0(if (z[1] == "INTRCPT") "INTRCPT1" else z[1], "/", if (z[2] == "INTRCPT") "INTRCPT2" else z[2]), "")
+  # (three-level FIRC with no other level-3 random effect: no tau beta to print)
+  if (three && length(fit$tau3)) { T3 <- fit$tau3; rownames(T3) <- colnames(T3) <- lab3(rownames(T3)); pt(T3, paste(G$t, G$b))
     if (!is.null(se) && length(se$tau3)) { S <- se$tau3; dimnames(S) <- dimnames(T3); cat("\nStandard errors of ", G$t, " ", G$b, "\n", sep = "")
       for (i in seq_len(nrow(S))) cat(sprintf("  %-22s", rownames(S)[i]), paste(formatC(S[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "") } }
   u <- fit$unit_ols

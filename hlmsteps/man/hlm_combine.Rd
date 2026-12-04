@@ -49,6 +49,11 @@ HLM does for a plausible-value or multiple-imputation run:
   averaged, with standard errors by Rubin's rules, and no test of
   homogeneity (the residual files keep the first fit's level-1 variances).
 
+Fits by full ML (AGQ, Laplace, Laplace-6, EM-Laplace-2) have no robust standard
+errors, so only the model-based ones are combined. Ordinal and multinomial fits
+combine the same way (thresholds included), with their tau, reliabilities and
+chi-squares averaged.
+
 The fraction of missing information for each fixed effect is Rubin's
 (r + 2/(nu + 3)) / (r + 1). HLM 8.2 prints a different number: it puts
 lambda = (1 + 1/M) B / T (T the total variance) where Rubin has r, giving

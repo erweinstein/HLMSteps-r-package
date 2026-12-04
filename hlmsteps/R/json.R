@@ -611,6 +611,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
       spec <- spatial(spec, store$.neighbors)
     }
     pv <- unlist(req$model$plausible_values)
+    if (isTRUE(req$model$imputed_files) && length(pv)) stop("give plausible values or multiply imputed data files, not both")
     f <- if (isTRUE(req$model$imputed_files)) {
       if (is.null(store$.imputed)) stop("open the imputed data files first (Basic settings > Multiply imputed data files)")
       hlm_combine(spec, data = c(list(.get_data(store, req$data)), store$.imputed))
