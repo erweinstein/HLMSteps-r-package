@@ -736,7 +736,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
         impute = {
           spec <- hlm_spec_from_list(req$model, .get_data(store, req$data))
           aux <- unlist(req$aux); if (is.null(aux)) aux <- character(0)
-          f <- hlm_impute(spec, m = .or(req$m, 10), method = .or(req$method, "ml"), aux = aux)
+          f <- hlm_impute(spec, m = .or(req$m, 10), method = .or(req$method, "ml"), aux = aux, seed = .or(req$seed, 1))
           r <- hlm_results(f)
           r$imputation <- list(m = .or(req$m, 10), method = .or(req$method, "ml"), aux = as.list(aux))
           r
@@ -899,6 +899,9 @@ serve <- function(input = file("stdin"), output = stdout()) {
     r <- stats::residuals(fit, level = k, compat = if (k == 1) FALSE else isTRUE(fit$spec$settings$compat))
     return(.resid_file(r, level, format))
   }
+  # (an ordinal or multinomial fit gave an empty file until Dec 4, 2026)
+  if (inherits(fit, "hlm_cat_fit"))
+    stop("residual files, graphs and the profile likelihood are available for linear, Bernoulli, binomial and Poisson outcomes")
   three <- isTRUE(fit$spec$levels == 3)
   if (inherits(fit, "hmlm_fit")) {
     # HMLM2 writes one residual file, for the level-3 units; HMLM writes none

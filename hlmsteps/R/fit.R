@@ -289,14 +289,16 @@
 #' @param tol relative convergence tolerance for the optimizer.
 #' @export
 run_model <- function(spec, tol = 1e-12) {
-  if (!is.null(spec$settings$bayes)) return(.run_bayes(spec))
-  stopifnot(inherits(spec, "hlm_spec"))
-  if (inherits(spec, "hlm4_spec")) return(.run_hlm4(spec, tol))
   if (!is.null(spec$settings$autoimpute)) {
     # HLM's automatic imputation (autoimpute:): impute, fit each data set, average
+    # (until Dec 4, 2026 Bayesian and four-level models ignored it without a word)
+    if (!is.null(spec$settings$bayes)) stop("Bayesian estimation with automatic imputation isn't available")
     ai <- spec$settings$autoimpute; s <- spec; s$settings$autoimpute <- NULL
     return(hlm_impute(s, m = ai$m, aux = ai$aux, method = .or(ai$method, "jm"), seed = .or(ai$seed, 1)))
   }
+  if (!is.null(spec$settings$bayes)) return(.run_bayes(spec))
+  stopifnot(inherits(spec, "hlm_spec"))
+  if (inherits(spec, "hlm4_spec")) return(.run_hlm4(spec, tol))
   if (!is.null(spec$settings$mhlm)) return(.run_mhlm(spec))
   if (length(spec$settings$constraints) && (!is.null(spec$settings$hetero) || spec$settings$family %in% c("multinomial", "ordinal") ||
       (spec$settings$family != "normal" && spec$settings$method != "PQL")))
@@ -315,12 +317,8 @@ run_model <- function(spec, tol = 1e-12) {
   # (this failed with "the leading minor of order 1 is not positive" until Dec 3, 2026)
   if (!is.null(spec$settings$hetero) && !is.null(spec$settings$vknown)) stop("known level-1 variances can't be combined with a model for the level-1 variance")
   # (until Dec 3, 2026 the weights were used for the homogeneous comparison model only and the
-  # variance model was fitted unweighted. HLM 8.2 does fit this model, e.g. HSB with w1 and w2
-  # and log(sigma^2) on FEMALE, but its weighted estimates haven't been reproduced: the
-  # transformed-data likelihood gets the gammas to about 3 decimals and alpha_1 to 2, but not
-  # alpha_0, the taus or HLM's deviances)
-  if (!is.null(spec$settings$hetero) && !is.null(spec$settings$weights))
-    stop("a model for the level-1 variance with sampling weights isn't available as yet (HLM 8.2's weighted estimates haven't been reproduced)")
+  # variance model was fitted unweighted; refused on Dec 3; since Dec 4 fitted by ML on the
+  # weighted data, or with compat = TRUE as HLM 8.2 does, R/hetero.R)
   if (!is.null(spec$settings$hetero)) return(.run_hetero(spec))
   # (until Dec 3, 2026 these were ignored without a word)
   if (!is.null(spec$settings$vknown) && (!is.null(spec$settings$weights) || length(spec$settings$constraints) || isTRUE(spec$settings[["firc"]])))

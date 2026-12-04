@@ -232,7 +232,7 @@ run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$c
 
 # ML (or REML) fit; w = level-1 weights (level-1 variance sigma2 / w), fix_s2 = TRUE
 # fixes sigma2 at 1 (the working model of PQL)
-.cc_fit <- function(b, method = "ML", w = NULL, yy_ = NULL, th0 = NULL, fix_s2 = FALSE) {
+.cc_fit <- function(b, method = "ML", w = NULL, yy_ = NULL, th0 = NULL, fix_s2 = FALSE, newton_only = FALSE) {
   y <- if (is.null(yy_)) b$y else yy_; X <- b$X; Z <- b$Z; qr <- b$qr; qc <- b$qc; R <- b$R; C <- b$C; n <- b$n
   if (!is.null(w)) { sw <- sqrt(w); X <- X * sw; Z <- Z * sw; y <- y * sw }
   ZZ <- crossprod(Z); ZX <- crossprod(Z, X); Zy <- crossprod(Z, y); XX <- crossprod(X); Xy <- crossprod(X, y); yy <- sum(y^2)
@@ -259,10 +259,19 @@ run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$c
     list(dev = dev, gamma = g, s2 = s2, Rx = Rx, Lr = l$Lr, Lc = l$Lc, u = drop(L %*% v), th = th)
   }
   if (is.null(th0)) th0 <- c(if (qr) diag(0.5, qr)[lower.tri(diag(qr), TRUE)], if (qc) diag(0.5, qc)[lower.tri(diag(qc), TRUE)])
+  if (newton_only && length(th0)) {
+    # (PQL once the fixed effects change by less than 1e-4: Newton steps from the previous
+    # estimates, which stay put at the noise floor, as the HLMSteps engine's search)
+    pn <- .newton_polish(th0, prof, skip_tiny = TRUE)
+    out <- prof(pn$par, TRUE); out$iter <- list(kind = "search", iterations = 0, newton = pn$iterations); return(out)
+  }
   r <- .nlminb_guarded(th0, prof, control = list(rel.tol = 1e-12, eval.max = 5000, iter.max = 2000))
   r2 <- stats::optim(r$par, prof, method = "BFGS", control = list(reltol = 1e-14, maxit = 2000))
   if (r2$value < r$objective) r$par <- r2$par
-  out <- prof(r$par, TRUE); out$iter <- .iter_opt(r, r2, what = if (reml) "restricted likelihood" else "likelihood"); out
+  # (Newton steps finish the search, as the HLMSteps engine's does: PQL then takes the same
+  # macro iterations in both; Dec 4, 2026)
+  pn <- if (length(r$par)) .newton_polish(r$par, prof) else list(par = r$par, iterations = 0L)
+  out <- prof(pn$par, TRUE); out$iter <- .iter_opt(r, r2, newton = pn$iterations, what = if (reml) "restricted likelihood" else "likelihood"); out
 }
 
 .cc_result <- function(spec, b, fin, method) {
@@ -380,13 +389,13 @@ MASS_ginv <- function(A) { s <- svd(A); d <- ifelse(s$d > 1e-10 * max(s$d), 1 / 
   if (b$qr + b$qc == 0) stop("the model has no random effects")
   g <- if (fam$link == "log") stats::glm.fit(b$X, b$y, offset = off, family = stats::poisson())$coefficients else
     stats::glm.fit(b$X, b$y / nt, weights = nt, offset = off, family = stats::binomial())$coefficients
-  rp <- rep(0, b$n); th <- NULL; micro <- 0
+  rp <- rep(0, b$n); th <- NULL; micro <- 0; ch <- Inf
   for (it in 1:500) {
     eta <- drop(b$X %*% g) + off + rp
     mu <- fam$mu(eta, nt); w <- fam$v(mu, nt); z <- eta - off + (b$y - mu) / w
-    fin <- .cc_fit(b, "ML", w = w, yy_ = z, th0 = th, fix_s2 = !od)
+    fin <- .cc_fit(b, "ML", w = w, yy_ = z, th0 = th, fix_s2 = !od, newton_only = it > 1 && ch < 1e-4)
     th <- fin$th; gnew <- drop(fin$gamma); rp <- drop(b$Z %*% fin$u)
-    micro <- micro + .or(fin$iter$iterations, 0) + .or(fin$iter$check, 0)
+    micro <- micro + .or(fin$iter$iterations, 0) + .or(fin$iter$check, 0) + .or(fin$iter$newton, 0)
     ch <- max(abs(gnew - g)); g <- gnew
     if (it > 1 && ch < 1e-10) break
   }
@@ -433,13 +442,13 @@ MASS_ginv <- function(A) { s <- svd(A); d <- ifelse(s$d > 1e-10 * max(s$d), 1 / 
   lab_c <- if (sep) paste0(rep(b$cr, Cc), "(", rep(0:(Cc - 1), each = b$qc), ")") else b$cr
   Zr <- as.matrix(.h3_zfac(zr, rid, b$R, rid, seq_along(rid), FALSE)); Zc <- as.matrix(.h3_zfac(zc, cid, b$C, rid, seq_along(rid), FALSE))
   g <- rep(0, ncol(X)); if (!sep && Cc > 1) g[p + seq_len(Cc - 1)] <- seq_len(Cc - 1)
-  rp <- rep(0, n * Cc); th <- NULL; dg <- c(FALSE, FALSE)
+  rp <- rep(0, n * Cc); th <- NULL; dg <- c(FALSE, FALSE); ch <- Inf
   for (it in 1:500) {
     eta <- matrix(drop(X %*% g) + rp, n, Cc, byrow = TRUE)
     wk <- .cat_working(eta, y, fam)
     facs <- list(row = list(Z = Matrix::Matrix(.cat_apply(wk$A, Zr), sparse = TRUE), q = ncol(zr), U = b$R),
                  col = list(Z = Matrix::Matrix(.cat_apply(wk$A, Zc), sparse = TRUE), q = ncol(zc), U = b$C))
-    fin <- .xc_fit(as.vector(t(wk$Az)), .cat_apply(wk$A, X), facs, dg, fix_s2 = TRUE, th0 = th)
+    fin <- .xc_fit(as.vector(t(wk$Az)), .cat_apply(wk$A, X), facs, dg, fix_s2 = TRUE, th0 = th, newton_only = it > 1 && ch < 1e-4)
     th <- fin$th; gnew <- drop(fin$gamma); rp <- drop(cbind(Zr, Zc) %*% as.numeric(fin$u))
     ch <- max(abs(gnew - g)); g <- gnew
     if (it > 1 && ch < 1e-9) break

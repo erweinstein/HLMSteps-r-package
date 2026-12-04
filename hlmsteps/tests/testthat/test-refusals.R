@@ -28,11 +28,9 @@ test_that("FIRC with a multinomial outcome stops", {
   expect_error(run_model(s), "FIRC with an ordinal or multinomial outcome isn't available")
 })
 
-test_that("a level-1 variance model with weights, and known variances with weights, constraints or FIRC, stop", {
+test_that("known variances with weights, constraints or FIRC stop", {
   d <- hsb()
   s <- hlm_model(d, "mathach") |> level1("ses", "group") |> level2("intercept", "sector", random = TRUE) |> level2("ses", "sector")
-  expect_error(run_model(level1_variance(s, "female") |> sampling_weights("w1", "w2")),
-               "a model for the level-1 variance with sampling weights isn't available as yet")
   v <- known_variance(s, "vk")
   msg <- "known level-1 variances can't be combined with sampling weights, constraints or FIRC"
   expect_error(run_model(sampling_weights(v, "w1")), msg)

@@ -11,7 +11,9 @@ hlm_combine(x, outcomes = NULL, compat = NULL, data = NULL)
 functions) or a list of fitted models.}
 
 \item{outcomes}{with a specification: the level-1 variables holding the
-plausible values; the model is fitted to each in turn.}
+plausible values; the model is fitted to each in turn. In a multivariate model
+([multivariate()]) each takes the place of the first outcome. Not with automatic
+imputation (`autoimpute:`), nor with `data`.}
 
 \item{compat}{TRUE for HLM's fractions of missing information (see
 above); by default, the `compat` setting of the model.}

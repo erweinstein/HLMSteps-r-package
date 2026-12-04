@@ -28,16 +28,22 @@
          d = function(e) { m <- exp(e); list(m = m, w = m, d2 = m, k3 = -m, k4 = -m) })
 }
 
+# solve(), tolerating the near-singular systems of a variance at its boundary (as the engine's LU)
+.solve0 <- function(a, b) if (missing(b)) tryCatch(solve(a), error = function(e) solve(a, tol = 0)) else
+  tryCatch(solve(a, b), error = function(e) solve(a, b, tol = 0))
+
 # one E-step: per-unit pieces at gamma, T
 .emlap_estep <- function(b, ef, g, Tm, off, idx, moments = TRUE) {
   X <- b$X; Z <- b$Z2; y <- b$y; q <- ncol(Z)
-  Ti <- solve(Tm); ldT <- determinant(Tm)$modulus[1]; eta0 <- drop(X %*% g) + off
+  # (a PQL start with a variance at its boundary, e.g. 1e-20 against 1: invert it anyway, as
+  # the HLMSteps engine does; solve()'s default tolerance refused it, Dec 4, 2026)
+  Ti <- tryCatch(solve(Tm), error = function(e) solve(Tm, tol = 0)); ldT <- determinant(Tm)$modulus[1]; eta0 <- drop(X %*% g) + off
   lapply(idx, function(i) {
     Zi <- Z[i, , drop = FALSE]; yi <- y[i]; e0 <- eta0[i]; u <- rep(0, q)
     f_of <- function(u) sum(ef$ll(yi, e0 + drop(Zi %*% u))) - 0.5 * sum(u * (Ti %*% u)); fc <- NULL
     for (it in 1:100) {
       D <- ef$d(e0 + drop(Zi %*% u)); gr <- crossprod(Zi, yi - D$m) - Ti %*% u
-      H <- crossprod(Zi, Zi * D$w) + Ti; st <- drop(solve(H, gr)); tt <- 1
+      H <- crossprod(Zi, Zi * D$w) + Ti; st <- drop(.solve0(H, gr)); tt <- 1
       if (it > .damp_from) {
         if (is.null(fc)) fc <- f_of(u)
         for (h in 1:40) { fn <- f_of(u + tt * st); if (is.finite(fn) && fn >= fc - 1e-12 * abs(fc)) break; tt <- tt / 2 }
@@ -46,7 +52,7 @@
       u <- u + tt * st
       if (max(abs(tt * st)) < 1e-12) break
     }
-    D <- ef$d(e0 + drop(Zi %*% u)); H <- crossprod(Zi, Zi * D$w) + Ti; S <- solve(H)
+    D <- ef$d(e0 + drop(Zi %*% u)); H <- crossprod(Zi, Zi * D$w) + Ti; S <- .solve0(H)
     Dm <- Zi %*% S %*% t(Zi); dd <- diag(Dm)
     cc <- 1 + sum(D$k4 * dd^2) / 8 + sum(outer(D$k3, D$k3) * (9 * outer(dd, dd) * Dm + 6 * Dm^3)) / 72
     lj <- f_of(u) - 0.5 * ldT + 0.5 * determinant(S)$modulus[1] + log(cc)
@@ -66,6 +72,9 @@
   b <- .build(spec); diag_only <- spec$settings$tau == "diagonal"; ef <- .emlap_fam(fam)
   off <- .offset(spec, b); idx <- split(seq_along(b$y), b$g2); X <- b$X; q <- ncol(b$Z2); p <- ncol(X)
   g <- unname(p0$gamma); Tm <- unname(p0$tau2); conv <- FALSE
+  # (a PQL tau singular to the last digit gets a ridge of 1e-12 of its largest variance for
+  # the first E-step, as in the HLMSteps engine)
+  if (det(Tm) <= 0) diag(Tm) <- diag(Tm) + 1e-12 * max(diag(Tm), 1e-300)
   vech <- function(Tm) if (diag_only) diag(Tm) else Tm[lower.tri(Tm, TRUE)]
   for (it in seq_len(ctl$maxit)) {
     E <- .emlap_estep(b, ef, g, Tm, off, idx)

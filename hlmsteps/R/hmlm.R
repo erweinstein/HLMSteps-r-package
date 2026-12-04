@@ -196,6 +196,10 @@ level1_covariance <- function(spec, structure = c("homogeneous", "unrestricted",
   f <- function(th) .hm_dev(.hm_nat(th, s, structure), s, structure)
   r <- .nlminb_guarded(th0, f, control = list(rel.tol = 1e-13, eval.max = 20000, iter.max = 10000))
   r2 <- optim(r$par, f, method = "BFGS", control = list(reltol = 1e-15, maxit = 5000))
+  # (converged if either search says so: nlminb's "false convergence" at a point the BFGS
+  # check confirms is the optimum; until Dec 4, 2026 such fits were reported as stopped
+  # without converging, while the HLMSteps engine, at the same estimates, said converged)
+  conv <- r$convergence == 0 || r2$convergence == 0
   if (r2$value < r$objective) { r$par <- r2$par; r$objective <- r2$value }
   nat <- .hm_nat(r$par, s, structure)
   fin <- .hm_dev(nat, s, structure, detail = TRUE)
@@ -216,7 +220,7 @@ level1_covariance <- function(spec, structure = c("homogeneous", "unrestricted",
   meat <- Reduce(`+`, lapply(fin$parts, function(z) { e <- z$yw - z$Xw %*% fin$gamma; tcrossprod(crossprod(z$Xw, e)) }))
   list(structure = structure, nat = nat, se_nat = se_nat, nat_cov = nat_cov, u = .hm_unpack(nat, s, structure), u_se = .hm_unpack(se_nat, s, structure),
        gamma = stats::setNames(fin$gamma, colnames(b$X)), vcov = V, vcov_robust = V %*% meat %*% V, deviance = fin$dev,
-       npar = ncol(b$X) + nn, converged = r$convergence == 0, iter = .iter_opt(r, r2))
+       npar = ncol(b$X) + nn, converged = conv, iter = .iter_opt(r, r2))
 }
 
 .run_hmlm <- function(spec) {

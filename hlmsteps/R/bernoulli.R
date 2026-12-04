@@ -312,7 +312,7 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
     em_start <- list(T = diag(c(1, rep(0.01, ncol(ZtE) - 1)), ncol(ZtE)), T2 = if (firc3) diag(0.1, ncol(b0$Z2)) else NULL, s2 = 1,
                      g = NULL)
   }
-  max_macro <- if (compat_em) 20000 else 200; micro <- 0
+  max_macro <- if (compat_em) 20000 else 200; micro <- 0; ch <- Inf
   for (it in seq_len(max_macro)) {
     eta <- drop(b$X %*% g) + off + rand_part
     mu <- fam$mu(eta, nt); w <- fam$v(mu, nt); z <- eta - off + (b$y - mu) / w; sw <- sqrt(w * pw1)
@@ -336,7 +336,18 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
       Tc <- .schur(em$T, iE)
       th <- if (firc3) c(.th_of(.L_of(em$T2, em$s2)), .th_of(.L_of(Tc, em$s2))) else .th_of(.L_of(Tc, em$s2))
       if (od) s2 <- em$s2
-    } else if (length(th)) { rn <- .nlminb_guarded(th, dev, control = list(rel.tol = 1e-12)); th <- rn$par; micro <- micro + .or(rn$iterations, 0) }
+    } else if (length(th) && it > 1 && ch < 1e-4) {
+      # (once the fixed effects change by less than 1e-4, Newton steps from the previous
+      # macro iteration's estimates, which stay put at the noise floor: the fixed effects then
+      # settle instead of wandering at 1e-9. The HLMSteps engine does the same; Dec 4, 2026)
+      pn <- .newton_polish(th, dev, skip_tiny = TRUE); th <- pn$par; micro <- micro + pn$iterations
+    } else if (length(th)) {
+      rn <- .nlminb_guarded(th, dev, control = list(rel.tol = 1e-12)); micro <- micro + .or(rn$iterations, 0)
+      # (nlminb stops where the deviance changes by less than rel.tol of itself, which left
+      # theta up to about 1e-5 from the working model's maximum; Newton steps finish the
+      # search, as the HLMSteps engine's does, so both take the same macro iterations; Dec 4, 2026)
+      pn <- .newton_polish(rn$par, dev); th <- pn$par; micro <- micro + pn$iterations
+    }
     if (compat_em) micro <- micro + .or(em$iterations, 0)
     L2 <- .theta_to_L(th[seq_len(n2)], q2, diag_only); L3 <- .theta_to_L(th[n2 + seq_len(n3)], q3, diag_only)
     f <- .profile(pr, L2, L3, per_top = TRUE); R <- chol(f$XMX)
@@ -553,6 +564,47 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
 # where the step after a failed evaluation became NaN). The guard stops the search at that
 # point, or after 20 times eval.max evaluations, and returns the best point evaluated.
 # When nothing goes wrong the result is nlminb's own.
+# Newton steps on central-difference derivatives (step 1e-4 * max(|x|, 0.1)), damped where
+# the Hessian isn't positive definite, each accepted if the objective doesn't rise by more
+# than 1e-12 of itself; until a negligible step, no decrease, or a gradient below 1e-9 (as
+# the HLMSteps engine's search ends, hlmcore::fit::minimize)
+.newton_polish <- function(x, f, maxit = 30, skip_tiny = FALSE) {
+  n <- length(x); fx <- f(x); it <- 0L
+  for (k in seq_len(maxit)) {
+    it <- it + 1L
+    h <- 1e-4 * pmax(abs(x), 0.1); f0 <- fx
+    g <- numeric(n); H <- matrix(0, n, n); fp <- fm <- numeric(n)
+    for (i in seq_len(n)) {
+      e <- replace(numeric(n), i, h[i]); fp[i] <- f(x + e); fm[i] <- f(x - e)
+      g[i] <- (fp[i] - fm[i]) / (2 * h[i]); H[i, i] <- (fp[i] - 2 * f0 + fm[i]) / h[i]^2
+    }
+    if (n > 1) for (i in 1:(n - 1)) for (j in (i + 1):n) {
+      v <- function(a, b) { y <- x; y[i] <- y[i] + a * h[i]; y[j] <- y[j] + b * h[j]; f(y) }
+      H[i, j] <- H[j, i] <- (v(1, 1) - v(1, -1) - v(-1, 1) + v(-1, -1)) / (4 * h[i] * h[j])
+    }
+    R <- tryCatch(chol(H), error = function(e) NULL)
+    if (is.null(R)) {
+      lam <- abs(min(eigen(H, symmetric = TRUE, only.values = TRUE)$values)) + 1e-6
+      R <- tryCatch(chol(H + diag(lam, n)), error = function(e) NULL)
+    }
+    st <- if (is.null(R)) -g else -drop(backsolve(R, backsolve(R, g, transpose = TRUE)))
+    # (skip_tiny: a step below 1e-8 of the parameters' scale, the finite differences' noise
+    # floor, isn't taken, so a search started at its optimum stays there)
+    if (skip_tiny && max(abs(st)) < 1e-8 * max(abs(x), 1)) break
+    t <- 1; moved <- FALSE; conv <- FALSE
+    for (l in 1:40) {
+      xn <- x + t * st; fn <- f(xn)
+      if (is.finite(fn) && fn <= fx + 1e-12 * max(abs(fx), 1)) {
+        conv <- abs(fx - fn) < 1e-12 * max(abs(fx), 1) && max(abs(t * st)) < 1e-6 * max(abs(x), 1)
+        x <- xn; fx <- fn; moved <- TRUE; break
+      }
+      t <- t / 2
+    }
+    if (!moved || conv || max(abs(g)) < 1e-9) break
+  }
+  list(par = x, value = fx, iterations = it)
+}
+
 .nlminb_guarded <- function(start, objective, control = list(), lower = -Inf, upper = Inf) {
   best <- list(par = start, value = Inf); n <- 0L; lim <- 20L * (if (is.null(control$eval.max)) 200L else control$eval.max)
   obj <- function(p) {

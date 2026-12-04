@@ -155,7 +155,7 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
 
 # ML fit of y = X g + sum_f Z_f u_f + e with u_f ~ N(0, T_f (x) I_Uf) for crossed or nested
 # factors f (sparse Cholesky; sigma2 and g profiled out)
-.xc_fit <- function(y, X, facs, dg, fix_s2 = FALSE, th0 = NULL) {
+.xc_fit <- function(y, X, facs, dg, fix_s2 = FALSE, th0 = NULL, newton_only = FALSE) {
   Z <- do.call(cbind, lapply(facs, `[[`, "Z")); n <- length(y)
   ZZ <- Matrix::crossprod(Z); ZX <- Matrix::crossprod(Z, X); Zy <- Matrix::crossprod(Z, y)
   XX <- crossprod(X); Xy <- crossprod(X, y); yy <- sum(y^2)
@@ -184,6 +184,13 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
          u = drop(as.matrix(l$L %*% v)), Lam = l$L, ch = ch, Z = Z)
   }
   warm <- !is.null(th0)
+  if (newton_only && warm && length(th0)) {
+    # (PQL once the fixed effects change by less than 1e-4: Newton steps from the previous
+    # estimates, which stay put at the noise floor, as the HLMSteps engine's search)
+    pn <- .newton_polish(th0, prof, skip_tiny = TRUE)
+    out <- prof(pn$par, TRUE); out$npar_tau <- sum(nth); out$facs <- facs; out$th <- pn$par
+    out$iter <- list(kind = "search", iterations = 0, newton = pn$iterations); return(out)
+  }
   if (!warm) th0 <- unlist(lapply(seq_along(facs), function(f) { q <- qs[f]; if (!q) return(numeric(0)); I <- diag(0.5, q); if (dg[f]) diag(I) else I[lower.tri(I, TRUE)] }))
   best <- NULL
   for (sc in if (warm) 1 else c(1, 0.2, 2)) {
@@ -192,8 +199,10 @@ level3_crossed <- function(spec, coef = "intercept", l2coef = "intercept", predi
   }
   par <- best$par
   if (!warm) { r2 <- stats::optim(best$par, prof, method = "BFGS", control = list(reltol = 1e-14, maxit = 3000)); if (r2$value < best$objective) par <- r2$par }
+  # (Newton steps finish the search, as the HLMSteps engine's does; Dec 4, 2026)
+  pn <- if (length(par)) .newton_polish(par, prof) else list(par = par, iterations = 0L); par <- pn$par
   out <- prof(par, TRUE); out$npar_tau <- sum(nth); out$facs <- facs; out$th <- par
-  out$iter <- .iter_opt(best, if (!warm) r2, starts = if (warm) 1 else 3, evaluations = NA)
+  out$iter <- .iter_opt(best, if (!warm) r2, starts = if (warm) 1 else 3, newton = pn$iterations, evaluations = NA)
   out
 }
 
@@ -301,7 +310,7 @@ print.hlm_hcm3_fit <- function(x, ...) {
   if (ncol(Zu) == 0) stop("the model has no random effects")
   g <- if (fam$link == "log") stats::glm.fit(b$X, b$y, offset = off, family = stats::poisson())$coefficients else
     stats::glm.fit(b$X, b$y / nt, weights = nt, offset = off, family = stats::binomial())$coefficients
-  rp <- rep(0, n); th <- NULL; micro <- 0
+  rp <- rep(0, n); th <- NULL; micro <- 0; ch <- Inf
   for (it in 1:500) {
     eta <- drop(b$X %*% g) + off + rp + if (y_in_eta) b$y else 0
     mu <- fam$mu(eta, nt); w <- fam$v(mu, nt); z <- eta - off + (b$y - mu) / w; sw <- sqrt(w)
@@ -309,10 +318,10 @@ print.hlm_hcm3_fit <- function(x, ...) {
     if (y_in_eta && getOption("hlmsteps.debug", FALSE)) message(it, " ", paste(signif(g, 4), collapse = " "), " maxw ", signif(max(w), 4), " maxz ", signif(max(abs(z)), 4))
     if (y_in_eta && (any(!is.finite(z)) || max(abs(g)) > 50 || max(w) > 1e10)) stop(dv)
     fw <- lapply(facs, function(f) { f$Z <- Matrix::Diagonal(x = sw) %*% f$Z; f })
-    fin <- if (y_in_eta) tryCatch(suppressWarnings(.xc_fit(z * sw, b$X * sw, fw, dg, fix_s2 = !od, th0 = th)), error = function(e) stop(dv, call. = FALSE)) else
-      .xc_fit(z * sw, b$X * sw, fw, dg, fix_s2 = !od, th0 = th)
+    fin <- if (y_in_eta) tryCatch(suppressWarnings(.xc_fit(z * sw, b$X * sw, fw, dg, fix_s2 = !od, th0 = th, newton_only = it > 1 && ch < 1e-4)), error = function(e) stop(dv, call. = FALSE)) else
+      .xc_fit(z * sw, b$X * sw, fw, dg, fix_s2 = !od, th0 = th, newton_only = it > 1 && ch < 1e-4)
     th <- fin$th; gnew <- drop(fin$gamma); rp <- drop(as.matrix(Zu %*% fin$u))
-    micro <- micro + .or(fin$iter$iterations, 0) + .or(fin$iter$check, 0)
+    micro <- micro + .or(fin$iter$iterations, 0) + .or(fin$iter$check, 0) + .or(fin$iter$newton, 0)
     ch <- max(abs(gnew - g)); g <- gnew
     if (it > 1 && ch < 1e-10) break
   }
