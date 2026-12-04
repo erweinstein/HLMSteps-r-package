@@ -85,6 +85,45 @@ pub struct Resid2 {
 /// PV = A (+ B Vg B' unless weighted), PVC = A + C Vg C', MD = EB' pinv(T - PV) EB.
 /// wmat: J x (q p), unit j's W at row j, element (a, c) in column a + c q.
 #[allow(clippy::too_many_arguments)]
+/// Solves A X = B for a general n x n A (column-major; B n x k) by Gaussian elimination with
+/// partial pivoting; None when A is singular.
+fn gen_solve(a: &[f64], n: usize, b: &[f64], k: usize) -> Option<Vec<f64>> {
+    let mut m = a.to_vec();
+    let mut x = b.to_vec();
+    for c in 0..n {
+        let piv = (c..n).max_by(|&i, &j| m[i + c * n].abs().total_cmp(&m[j + c * n].abs()))?;
+        if m[piv + c * n] == 0.0 || !m[piv + c * n].is_finite() {
+            return None;
+        }
+        if piv != c {
+            for t in 0..n {
+                m.swap(c + t * n, piv + t * n);
+            }
+            for t in 0..k {
+                x.swap(c + t * n, piv + t * n);
+            }
+        }
+        for r in c + 1..n {
+            let f = m[r + c * n] / m[c + c * n];
+            if f != 0.0 {
+                for t in c..n {
+                    m[r + t * n] -= f * m[c + t * n];
+                }
+                for t in 0..k {
+                    x[r + t * n] -= f * x[c + t * n];
+                }
+            }
+        }
+    }
+    for t in 0..k {
+        for r in (0..n).rev() {
+            let s: f64 = (r + 1..n).map(|c| m[r + c * n] * x[c + t * n]).sum();
+            x[r + t * n] = (x[r + t * n] - s) / m[r + r * n];
+        }
+    }
+    Some(x)
+}
+
 pub fn resid2(e: &[f64], z: &[f64], x: &[f64], n: usize, q: usize, p: usize, ord: &[usize], ptr: &[usize], t: &[f64], s2: f64, vg: &[f64], wmat: &[f64], weighted: bool, cores: usize) -> Resid2 {
     let jn = ptr.len() - 1;
     let per = q + 2 * q * q + 1;
@@ -271,8 +310,10 @@ pub fn resid3(e: &[f64], z2: &[f64], z3: &[f64], n: usize, q2: usize, q3: usize,
                 None => kids.push((kid[i], vec![i])),
             }
         }
-        let t3inv = if q3 > 0 { chol_inverse(&chol_lower(t3, q3)?, q3) } else { Vec::new() };
-        let mut smat = t3inv.clone(); // S = T3^-1 + sum_j Z3j' A_j^-1 Z3j
+        // G = sum_j Z3j' A_j^-1 Z3j. V^-1 = A^-1 - A^-1 Z3 Q Z3' A^-1 with Q = (T3^-1 + G)^-1 =
+        // T3 (I + G T3)^-1, which needs no T3^-1: with T3 nearly singular (a correlation
+        // near -1 or 1) the form through T3^-1 lost every digit (found Dec 3, 2026)
+        let mut smat = vec![0.0; q3 * q3];
         let mut cvec = vec![0.0; q3]; // sum_j Z3j' A_j^-1 e_j
         struct Kid { lj: Vec<f64>, aie: Vec<f64>, aiz3: Vec<f64>, z2t: Vec<f64> }
         let mut per: Vec<Kid> = Vec::with_capacity(kids.len());
@@ -305,30 +346,22 @@ pub fn resid3(e: &[f64], z2: &[f64], z3: &[f64], n: usize, q2: usize, q3: usize,
             }
             per.push(Kid { lj, aie, aiz3, z2t });
         }
-        let ls = if q3 > 0 { Some(chol_lower(&smat, q3)?) } else { None };
-        let sic = match &ls {
-            Some(l) => {
-                let mut v = cvec.clone();
-                chol_solve(l, q3, &mut v);
-                v
-            }
-            None => Vec::new(),
+        // Q = T3 M^-1, M = I + G T3: Q' = solve(M', T3)
+        let qm: Vec<f64> = if q3 > 0 {
+            let gt = matmul(&smat, q3, q3, t3, q3);
+            let mt: Vec<f64> = (0..q3 * q3).map(|t| { let (a, b) = (t % q3, t / q3); gt[b + a * q3] + if a == b { 1.0 } else { 0.0 } }).collect();
+            let qt = gen_solve(&mt, q3, t3, q3)?;
+            transpose(&qt, q3, q3)
+        } else {
+            Vec::new()
         };
+        let sic: Vec<f64> = (0..q3).map(|a| (0..q3).map(|b| qm[a + b * q3] * cvec[b]).sum::<f64>()).collect();
         let mut o = Vec::new();
         if q3 > 0 {
-            // EB3 = T3 Z3' V^-1 e = T3 (c - G S^-1 c), G = S - T3^-1
-            let g: Vec<f64> = (0..q3 * q3).map(|t| smat[t] - t3inv[t]).collect();
-            let z3ve: Vec<f64> = (0..q3).map(|a| cvec[a] - (0..q3).map(|b| g[a + b * q3] * sic[b]).sum::<f64>()).collect();
-            o.extend((0..q3).map(|a| (0..q3).map(|b| t3[a + b * q3] * z3ve[b]).sum::<f64>()));
-            // PV3 = T3 - T3 (G - G S^-1 G) T3
-            let l = ls.as_ref().unwrap();
-            let mut sig = g.clone();
-            for b in 0..q3 {
-                chol_solve(l, q3, &mut sig[b * q3..(b + 1) * q3]);
-            }
-            let inner: Vec<f64> = (0..q3 * q3).map(|t| { let (a, b) = (t % q3, t / q3); g[t] - (0..q3).map(|c| g[a + c * q3] * sig[c + b * q3]).sum::<f64>() }).collect();
-            let ti = matmul(&matmul(t3, q3, q3, &inner, q3), q3, q3, t3, q3);
-            o.extend((0..q3 * q3).map(|t| t3[t] - ti[t]));
+            // EB3 = T3 Z3' V^-1 e = Q c; PV3 = T3 - T3 Z3' V^-1 Z3 T3 = T3 - Q G T3
+            o.extend(sic.iter().copied());
+            let qgt = matmul(&matmul(&qm, q3, q3, &smat, q3), q3, q3, t3, q3);
+            o.extend((0..q3 * q3).map(|t| t3[t] - qgt[t]));
         }
         for ((c, ir), kd) in kids.iter().zip(&per) {
             let m = ir.len();
@@ -338,12 +371,12 @@ pub fn resid3(e: &[f64], z2: &[f64], z3: &[f64], n: usize, q2: usize, q3: usize,
             o.extend((0..q2).map(|b| (0..m).map(|r| kd.z2t[r + b * m] * ve[r]).sum::<f64>()));
             // (V^-1)_jj = A_j^-1 - A_j^-1 Z3j S^-1 Z3j' A_j^-1
             let mut vjj = chol_inverse(&kd.lj, m);
-            if let Some(l) = &ls {
-                let mut w = vec![0.0; q3 * m]; // S^-1 (A_j^-1 Z3j)'
+            if q3 > 0 {
+                let mut w = vec![0.0; q3 * m]; // Q (A_j^-1 Z3j)'
                 for r in 0..m {
-                    let mut col: Vec<f64> = (0..q3).map(|a| kd.aiz3[r + a * m]).collect();
-                    chol_solve(l, q3, &mut col);
-                    w[r * q3..(r + 1) * q3].copy_from_slice(&col);
+                    for a in 0..q3 {
+                        w[a + r * q3] = (0..q3).map(|b| qm[a + b * q3] * kd.aiz3[r + b * m]).sum::<f64>();
+                    }
                 }
                 for cc in 0..m {
                     for r in 0..m {
