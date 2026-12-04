@@ -28,7 +28,9 @@
 #'   (original, adjusted, difference and its SE) and `residual_variance`.
 #' @export
 latent_regression <- function(fit, predictor = "intercept", outcome) {
-  spec <- fit$spec; three <- spec$levels == 3
+  spec <- fit$spec; three <- isTRUE(spec$levels == 3)
+  # (until Dec 4, 2026 a four-level fit was refused as not fitted by full ML)
+  if (inherits(fit, "hlm4_fit")) stop("latent variable regression is available for two- and three-level models (as in HLM2 and HLM3)")
   if (fit$method != "ML" || is.null(fit$se_tau$cov)) stop("latent variable regression needs a linear model fitted by full ML (as in HLM)")
   # three-level models: HLM3 regresses level-2 coefficients (beta's, random at level 3) on each other
   key3 <- function(z) { pz <- strsplit(z, "/")[[1]]; k1 <- .coef_key(spec, pz[1])

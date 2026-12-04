@@ -167,7 +167,8 @@ level2 <- function(spec, coef = "intercept", predictors = character(0), center =
 level3 <- function(spec, coef = "intercept", l2coef = "intercept", predictors = character(0),
                    center = "none", random = NULL, intercept = NULL, category = NULL) {
   if (inherits(spec, "hlm4_spec")) return(.h4_set(spec, 3, .h4_key(spec, paste(coef, l2coef, sep = "/"), 3), predictors, center, random, intercept, spec$data$l3vars))
-  stopifnot(inherits(spec, "hlm_spec"), spec$levels == 3)
+  stopifnot(inherits(spec, "hlm_spec"))
+  if (spec$levels != 3) stop("level-3 equations need three-level data")
   key <- .coef_key(spec, coef)
   if (!is.null(category)) {
     if (!identical(spec$settings$family, "multinomial")) stop("category = applies to multinomial outcomes (set outcome_distribution() first)")
@@ -417,9 +418,15 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
   }
   if (!is.null(points)) spec$settings$agq_points <- as.integer(points)
   if (!is.null(method)) {
+    # (plain messages: until Dec 4, 2026 an unknown method gave match.arg()'s "'arg' should be one of")
     if (isTRUE(spec$settings$family %in% c("bernoulli", "binomial", "poisson"))) {
-      spec$settings$method <- match.arg(method, c("PQL", "AGQ", "Laplace", "Laplace6", "EMLaplace2"))
-    } else spec$settings$method <- match.arg(toupper(method), c("REML", "ML"))
+      ok <- c("PQL", "AGQ", "Laplace", "Laplace6", "EMLaplace2"); k <- if (length(method) == 1) pmatch(method, ok) else NA
+      if (is.na(k)) stop("the estimation method for a Bernoulli, binomial or Poisson model is PQL, AGQ, Laplace, Laplace6 or EMLaplace2")
+    } else {
+      ok <- c("REML", "ML"); k <- if (length(method) == 1) pmatch(toupper(method), ok) else NA
+      if (is.na(k)) stop("the estimation method for a linear model is REML or ML")
+    }
+    spec$settings$method <- ok[k]
   }
   if (isTRUE(spec$settings$modal) && !identical(spec$settings$method, "ML")) stop("bayes_modal = TRUE penalizes the full ML likelihood; use method = \"ML\"")
   if (spec$levels == 3 && identical(spec$settings$method, "REML")) {

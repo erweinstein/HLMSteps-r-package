@@ -271,6 +271,12 @@ print.hmlm_fit <- function(x, ...) {
   cat("Method of estimation: full maximum likelihood (HMLM", if (x$spec$levels == 3) "2" else "", "), level-1 covariance: ", h$structure, "\n", sep = "")
   cat("Level-1 units:", x$n, "  Level-2 units:", x$J, if (x$spec$levels == 3) paste("  Level-3 units:", x$K), "  Occasions:", S$Tn, "\n\n")
   cat(.equations(x$spec), sep = "\n")
+  if (!is.null(x$combined)) {
+    if (isTRUE(x$combined$imputed_data)) cat("\nThe averaged results for this run over", x$combined$M, "imputed data sets\n")
+    else cat("\nThe averaged results for this run over", x$combined$M, "data sets or plausible values (",
+             paste(toupper(x$combined$outcomes), collapse = ", "), ")\n")
+    cat("(Standard errors by Rubin's rules; no deviance is given for averaged results.)\n")
+  }
   u <- h$u; se <- h$u_se
   if (h$structure != "unrestricted") {
     cat("\n")
@@ -295,7 +301,12 @@ print.hmlm_fit <- function(x, ...) {
   cat("\u0394 (as correlations)\n"); pm(stats::cov2cor(u$Delta), 3)
   tab <- fixed_effects(x); .print_fixed(tab, x$spec$levels == 3, "Final estimation of fixed effects:", FALSE)
   .print_fixed(fixed_effects(x, TRUE), x$spec$levels == 3, "Final estimation of fixed effects (with robust standard errors):", FALSE)
-  cat("\nDeviance = ", sprintf("%.6f", x$deviance), "\nNumber of estimated parameters = ", x$npar, "\n", sep = "")
+  if (!is.null(x$combined)) {
+    cat("\nFraction of missing information (model-based, robust)\n")
+    tab <- fixed_effects(x)
+    for (k in seq_along(x$fmi)) cat(sprintf("    %s %10.5f %10.5f\n", format(tab$effect[k], width = 10), x$fmi[k], x$fmi_robust[k]))
+    cat("\nNumber of estimated parameters = ", x$npar, "\n", sep = "")
+  } else cat("\nDeviance = ", sprintf("%.6f", x$deviance), "\nNumber of estimated parameters = ", x$npar, "\n", sep = "")
   if (length(x$hmlm_others)) {
     mods <- c(list(unrestricted = x$hmlm_others$unrestricted, homogeneous = x$hmlm_others$homogeneous), stats::setNames(list(h), h$structure))
     mods <- mods[!vapply(mods, is.null, TRUE)]

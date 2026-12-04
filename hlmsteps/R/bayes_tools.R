@@ -93,7 +93,7 @@
   }
   if (q3 == 0) {
     idx <- split(seq_len(N), d$g2); u <- .units0(idx); ix <- seq_len(N)
-    gr <- grid(if (normal) 1 else c(20, 8, 5, 3, 3, 3)[q2], q2)
+    gr <- grid(if (normal) 1 else c(20, 8, 5, 3, 3, 3)[min(q2, 6)], q2)
     out <- vapply(sel, function(s) {
       Tm <- tmat(s, "tau2[", q2); Ti <- solve(Tm); ldT <- as.numeric(determinant(Tm)$modulus)
       cs <- cases(s, ix); eta0 <- drop(d$X %*% all[s, seq_len(p)]) + off
