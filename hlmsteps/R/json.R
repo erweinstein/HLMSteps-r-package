@@ -715,6 +715,20 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         power = .serve_power(req),
         reliability = .serve_reliability(store, req),
+        gee = {
+          g <- gee(hlm_spec_from_list(req$model, .get_data(store, req$data)), corstr = .or(req$corstr, "exchangeable"))
+          rows <- function(d) lapply(seq_len(nrow(d)), function(i) lapply(as.list(d[i, , drop = FALSE]), function(v) unname(v)))
+          list(fixed = rows(g$fixed), phi = g$phi, alpha = g$alpha, iterations = g$iterations, converged = g$converged, corstr = g$corstr,
+               family = g$family, n = g$n, J = g$J, outcome = g$outcome, text = as.list(.gee_lines(g)))
+        },
+        prior_check = {
+          sg <- if (is.null(req$sigma)) c(1, 1) else if (is.numeric(unlist(req$sigma))) unlist(req$sigma) else req$sigma
+          pr <- bayes_priors(gamma_sd = .or(req$gamma_sd, 1000), sigma = sg, tau = .or(req$tau, "huangwand"), hw_df = req$hw_df, hw_scale = req$hw_scale)
+          pc <- prior_check(hlm_spec_from_list(req$model, .get_data(store, req$data)), priors = pr, ndraws = .or(req$ndraws, 200), seed = .or(req$seed, 1))
+          t <- pc$table
+          list(table = lapply(seq_len(nrow(t)), function(i) lapply(as.list(t[i, , drop = FALSE]), function(v) unname(v))), ndraws = pc$ndraws, seed = pc$seed,
+               family = pc$family, gamma_sd = pc$gamma_sd, sigma = pc$sigma, tau = pc$tau, nu = pc$nu, A = as.list(unname(pc$A)), text = as.list(.pc_lines(pc)))
+        },
         meta_analysis = {
           m <- meta_analysis(hlm_spec_from_list(req$model, .get_data(store, req$data)), variance = if (length(req$variance) && nzchar(req$variance)) req$variance else req$model$known_variance,
                              method = .or(req$method, "REML"))
