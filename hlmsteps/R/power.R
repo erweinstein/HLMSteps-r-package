@@ -87,6 +87,19 @@
   1 - stats::pt(tc, df, ncp = d) + stats::pt(-tc, df, ncp = d)
 }
 
+# Gelman & Carlin's (2014) design analysis: with the estimate D + s T, T ~ t(df), the
+# probability that a significant estimate has the wrong sign (type S) and the factor by
+# which significant estimates exaggerate |D| on average (type M), in closed form:
+# E[T; T > a] = (df + a^2) / (df - 1) f(a) for the t density f
+.pw_retro <- function(D, s, df, alpha) {
+  D <- abs(D)
+  if (is.na(df) || df <= 1 || !is.finite(D) || D <= 0 || !is.finite(s) || s <= 0) return(c(type_s = NA_real_, exaggeration = NA_real_))
+  z <- stats::qt(1 - alpha / 2, df); a <- z - D / s; b <- -z - D / s
+  hi <- stats::pt(a, df, lower.tail = FALSE); lo <- stats::pt(b, df)
+  g <- function(x) if (is.finite(df)) (df + x^2) / (df - 1) * stats::dt(x, df) else stats::dnorm(x)
+  c(type_s = lo / (hi + lo), exaggeration = (D * (hi - lo) + s * (g(a) + g(b))) / ((hi + lo) * D))
+}
+
 .pw_check <- function(design, p) {
   pos <- function(nm, lo = 0, int = FALSE, open = TRUE) { x <- p[[nm]]
     if (!is.numeric(x) || length(x) != 1 || !is.finite(x) || (if (open) x <= lo else x < lo) || (int && x != round(x)))
@@ -218,6 +231,7 @@ design_power <- function(design, ..., delta = NULL, power = NULL, alpha = 0.05, 
   lambda <- delta^2 / cr$v
   out <- p; out$delta_b <- NULL; out$design <- design; out$label <- .pw_designs[[design]]; out$delta <- delta
   out$power <- .pw_power(lambda, cr$df, alpha); out$lambda <- lambda; out$df <- cr$df; out$se <- sqrt(cr$v); out$solved <- solved
+  r <- .pw_retro(delta, sqrt(cr$v), cr$df, alpha); out$type_s <- unname(r["type_s"]); out$exaggeration <- unname(r["exaggeration"])
   out$target <- if (is.null(power)) 0.8 else power
   out$mdes <- solve_d(p, out$target)
   if (binary) { out$phi_e <- cr$phi_e; out$mdes_phi_e <- if (is.finite(out$mdes)) stats::plogis(stats::qlogis(p$phi_c) + out$mdes) else NA_real_ }
@@ -280,6 +294,8 @@ print.hlm_power <- function(x, ...) {
   cat("\n  Standard error of the estimated effect = ", formatC(x$se, format = "f", digits = 4), "\n", sep = "")
   cat("  Noncentrality ", G$l, " = ", f3(x$lambda), ", F(1, ", x$df, ")\n", sep = "")
   cat("  Power = ", f3(x$power), "\n", sep = "")
+  if (!is.null(x$exaggeration) && is.finite(x$exaggeration)) cat("  If the effect is ", G$d, ": wrong sign (type S) = ", f3(x$type_s), ", exaggeration ratio (type M) = ",
+                                                   formatC(x$exaggeration, format = "f", digits = 2), "\n", sep = "")
   if (!is.null(x$phi_e)) cat("  Minimum detectable treatment probability (power ", formatC(x$target, format = "f", digits = 2), ") = ", f3(x$mdes_phi_e),
                              " (log odds ratio ", f3(x$mdes), ")\n", sep = "")
   else cat("  Minimum detectable effect size (power ", formatC(x$target, format = "f", digits = 2), ") = ", f3(x$mdes), "\n", sep = "")
