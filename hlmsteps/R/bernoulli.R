@@ -340,13 +340,13 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
       # (once the fixed effects change by less than 1e-4, Newton steps from the previous
       # macro iteration's estimates, which stay put at the noise floor: the fixed effects then
       # settle instead of wandering at 1e-9. The HLMSteps engine does the same; Dec 4, 2026)
-      pn <- .newton_polish(th, dev, skip_tiny = TRUE); th <- pn$par; micro <- micro + pn$iterations
+      pn <- tryCatch(.newton_polish(th, dev, skip_tiny = TRUE), error = function(e) stop("PQL estimation failed: the estimates diverged (try fewer random effects or a Bayesian fit)", call. = FALSE)); th <- pn$par; micro <- micro + pn$iterations
     } else if (length(th)) {
       rn <- .nlminb_guarded(th, dev, control = list(rel.tol = 1e-12)); micro <- micro + .or(rn$iterations, 0)
       # (nlminb stops where the deviance changes by less than rel.tol of itself, which left
       # theta up to about 1e-5 from the working model's maximum; Newton steps finish the
       # search, as the HLMSteps engine's does, so both take the same macro iterations; Dec 4, 2026)
-      pn <- .newton_polish(rn$par, dev); th <- pn$par; micro <- micro + pn$iterations
+      pn <- tryCatch(.newton_polish(rn$par, dev), error = function(e) stop("PQL estimation failed: the estimates diverged (try fewer random effects or a Bayesian fit)", call. = FALSE)); th <- pn$par; micro <- micro + pn$iterations
     }
     if (compat_em) micro <- micro + .or(em$iterations, 0)
     L2 <- .theta_to_L(th[seq_len(n2)], q2, diag_only); L3 <- .theta_to_L(th[n2 + seq_len(n3)], q3, diag_only)
@@ -382,6 +382,9 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
     # (with compat, the fixed level-3 intercepts are left out: a school whose outcome never
     # varies has one that drifts without limit, as in HLM3)
     ch <- max(abs(gnew - g)[if (compat_em && length(fc)) -fc else seq_along(g)]); g <- gnew; rand_part <- rp
+    # (a variance growing without bound also counts: until Dec 4, 2026 such fits stopped in
+    # the Newton steps' eigen() or, in the HLMSteps engine, reported NaN estimates as converged)
+    if (!all(is.finite(c(T2, T3))) || max(abs(c(T2, T3, 0))) > 1e8) ch <- NaN
     if (!is.finite(ch)) stop("PQL estimation failed: the estimates diverged (try fewer random effects or a Bayesian fit)")
     if (it > 1 && ch < 1e-10 && (!compat_em || isTRUE(em$converged))) break
   }

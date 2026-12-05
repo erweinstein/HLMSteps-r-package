@@ -49,10 +49,13 @@ read_mdm <- function(path) {
   version <- readBin(raw[7:10], "double", 1, size = 4, endian = "little")
   if (!(is.finite(version) && version > 1 && version < 20))   # HCM3 (and others) store it as an 8-byte double
     version <- readBin(raw[7:14], "double", 1, size = 8, endian = "little")
-  if (is.finite(version) && version > 1 && version < 6)
+  # HLM 5.x's HLM2 files (SSI's older examples) lack two of the header's fields, the second of
+  # them the spatial flag; the rest is laid out as in HLM 8 (Dec 4, 2026)
+  old <- is.finite(version) && version > 1 && version < 6
+  if (old && kind != "hlm2")
     stop("this MDM file was made by HLM ", round(version, 1), ", whose layout isn't read yet; rebuild it in HLM 8 from its .mdmt template or open the source files (", path, ")")
   r <- .mdm_cursor(raw)
-  out <- switch(kind, hlm2 = , hlm3 = .mdm_hlm23(r, kind), hmlm = , hmlm2 = .mdm_hmlm(r, kind), hlm4 = .mdm_hlm4(r),
+  out <- switch(kind, hlm2 = , hlm3 = .mdm_hlm23(r, kind, old), hmlm = , hmlm2 = .mdm_hmlm(r, kind), hlm4 = .mdm_hlm4(r),
                 hcm2 = .mdm_hcm2(r), hcm3 = .mdm_hcm3(r), hlmhcm = .mdm_hlmhcm(r))
   if (r$p != n) warning("read ", r$p, " of ", n, " bytes: the file may use a layout not seen yet")
   out$type <- kind
@@ -115,10 +118,11 @@ read_mdm <- function(path) {
 .mdm_set_ids <- function(r, code) r$chr <- isTRUE(code > 0)
 
 # HLM2 and HLM3 (and HLM2 with a spatial dependence file)
-.mdm_hlm23 <- function(r, kind) {
+.mdm_hlm23 <- function(r, kind, old = FALSE) {
   lv <- if (kind == "hlm2") 2L else 3L
   r$skip(10)
-  if (lv == 2) { h <- r$int(9); nsp <- 0L
+  if (lv == 2 && old) { h <- c(r$int(7), 0L, 0L); nsp <- 0L; h <- c(h, r$int(2)); nv <- h[1:2]; N <- h[3:4]; flags <- h[5:6] }
+  else if (lv == 2) { h <- r$int(9); nsp <- 0L
     if (h[9] == 1) nsp <- r$int()
     h <- c(h, r$int(2)); nv <- h[1:2]; N <- h[3:4]; flags <- h[5:6]
   } else { h <- r$int(11); nv <- h[1:3]; N <- h[4:6]; flags <- h[7:8]; nsp <- 0L }
@@ -126,7 +130,7 @@ read_mdm <- function(path) {
   nm <- .mdm_split(r$names(sum(nv) + lv), nv)
   paths <- r$paths(lv + (nsp > 0))
   tot <- sum(nv); r$dbl(tot)                      # means
-  if (lv == 2) r$dbl(tot)                         # SDs (two-level files only)
+  if (lv == 2 && !old) r$dbl(tot)                 # SDs (two-level files only; not in HLM 5.x files)
   top <- NULL
   if (lv == 2) {
     ids2 <- r$id(N[2]); v2 <- r$dbl(N[2] * nv[2])

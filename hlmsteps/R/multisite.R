@@ -174,6 +174,14 @@ print.hlm_multisite <- function(x, ...) {
   }
   tab(f$se, "Final estimation of fixed effects:"); tab(f$se_robust, "With robust standard errors:")
   cat(sprintf("\nVariance component: chi-square %.5f on %d d.f., p %.3f\n", f$chisq, f$chisq_df, stats::pchisq(f$chisq, f$chisq_df, lower.tail = FALSE)))
+  # the distribution of the sites' impacts (Raudenbush & Bloom, 2015)
+  cat("\nDistribution of the sites' impacts (Raudenbush & Bloom, 2015)\n")
+  if (f$tau > 0) {
+    sd <- sqrt(f$tau)
+    cat(sprintf("  Mean impact %.5f; standard deviation across sites %.5f (the square root of %s)\n", f$gamma, sd, G$t))
+    cat(sprintf("  Middle 95%% of the sites' impacts, if normal: %.5f to %.5f (mean %s 1.96 SD)\n", f$gamma - 1.96 * sd, f$gamma + 1.96 * sd, if (isTRUE(getOption("hlmsteps.ascii"))) "+/-" else "\u00b1"))
+    cat(sprintf("  Share of sites with an impact above zero, if normal: %.3f\n", stats::pnorm(f$gamma / sd)))
+  } else cat("  ", G$t, " = 0: the impacts don't vary across the sites in this fit\n", sep = "")
   if (isTRUE(x$compat)) cat("(compat = TRUE: HLM 8.2's computation)\n")
   invisible(x)
 }

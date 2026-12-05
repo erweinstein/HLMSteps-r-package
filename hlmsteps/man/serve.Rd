@@ -26,6 +26,14 @@ object with `cmd` and an optional `id`, echoed back with `ok` and either
   with a spatial file, the number of units with neighbours, which are then used as
   if opened with `load_neighbors`).
 - `columns`: `path`; returns the file's column names (to choose ID variables).
+- `propensity`: `data`, `treatment`, `covariates`, `random`, `k`, `estimand`, `prefix`;
+  propensity scores, strata and MMW-S weights added to the data
+  ([propensity_weights()]); returns the data's description and `propensity`.
+- `compute`: `data`, `level`, `name`, `expr`; adds a variable computed from the level's
+  variables ([add_variable()]) and returns the data's description, as `load_data`.
+- `power`: `design` and the parameters of [design_power()] (`params`, an object,
+  with `delta`, `phi_e`, `power`, `alpha`, `P`), and optionally `curve` (`vary`,
+  `values`); returns the solved design, its printed text and the power curve.
 - `load_example`: `name`, `example` ("hsb", the High School and Beyond
   data; "eg", the three-level EG data; "hmlm" and "hmlm2", simulated growth
   data with incomplete occasions, at two and three levels; "hlm4", simulated
@@ -41,7 +49,9 @@ object with `cmd` and an optional `id`, echoed back with `ok` and either
   [plot_level2()]'s lines.
 - `graph_units`: `kind` ("data": `y` against `x` for `n` units, as
   [plot_data()]; "level1": the units' fitted level-1 equations from their EB
-  coefficients, as [plot_level1()], which needs `model`); returns one line per unit.
+  coefficients, as [plot_level1()], which needs `model`); returns one line per unit;
+  with `by` (a level-2 variable) each line's `group` and the `groups`: the variable's
+  values if it has two, else its lower quartile, middle half and upper quartile.
 - `bayes`: `data`, `model`, optional `chains`, `iter`, `warmup`, `seed`,
   `tau_prior` ("default" or a [bayes_priors()] `tau` choice such as
   "huangwand"), `random_effects` ("normal" or "t"), `crossed` (TRUE: `model` is
