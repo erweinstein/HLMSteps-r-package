@@ -539,6 +539,14 @@ hlm_results <- function(fit) {
 #'   with a spatial file, the number of units with neighbours, which are then used as
 #'   if opened with `load_neighbors`).
 #' - `columns`: `path`; returns the file's column names (to choose ID variables).
+#' - `propensity`: `data`, `treatment`, `covariates`, `random`, `k`, `estimand`, `prefix`;
+#'   propensity scores, strata and MMW-S weights added to the data
+#'   ([propensity_weights()]); returns the data's description and `propensity`.
+#' - `compute`: `data`, `level`, `name`, `expr`; adds a variable computed from the level's
+#'   variables ([add_variable()]) and returns the data's description, as `load_data`.
+#' - `power`: `design` and the parameters of [design_power()] (`params`, an object,
+#'   with `delta`, `phi_e`, `power`, `alpha`, `P`), and optionally `curve` (`vary`,
+#'   `values`); returns the solved design, its printed text and the power curve.
 #' - `load_example`: `name`, `example` ("hsb", the High School and Beyond
 #'   data; "eg", the three-level EG data; "hmlm" and "hmlm2", simulated growth
 #'   data with incomplete occasions, at two and three levels; "hlm4", simulated
@@ -554,7 +562,9 @@ hlm_results <- function(fit) {
 #'   [plot_level2()]'s lines.
 #' - `graph_units`: `kind` ("data": `y` against `x` for `n` units, as
 #'   [plot_data()]; "level1": the units' fitted level-1 equations from their EB
-#'   coefficients, as [plot_level1()], which needs `model`); returns one line per unit.
+#'   coefficients, as [plot_level1()], which needs `model`); returns one line per unit;
+#'   with `by` (a level-2 variable) each line's `group` and the `groups`: the variable's
+#'   values if it has two, else its lower quartile, middle half and upper quartile.
 #' - `bayes`: `data`, `model`, optional `chains`, `iter`, `warmup`, `seed`,
 #'   `tau_prior` ("default" or a [bayes_priors()] `tau` choice such as
 #'   "huangwand"), `random_effects` ("normal" or "t"), `crossed` (TRUE: `model` is
@@ -689,6 +699,21 @@ serve <- function(input = file("stdin"), output = stdout()) {
           nb <- .read_any(req$path)
           store$.neighbors <- nb; store$.fit_key <- NULL
           list(units = nrow(nb), columns = as.list(names(nb)))
+        },
+        power = .serve_power(req),
+        propensity = {
+          nm <- .or(req$data, "data"); d <- .get_data(store, nm)
+          d <- propensity_weights(d, req$treatment, unlist(req$covariates), random = isTRUE(req$random), k = .or(req$k, 5),
+                                  estimand = .or(req$estimand, "ATE"), prefix = .or(req$prefix, "PS"))
+          ps <- attr(d, "propensity"); attr(d, "propensity") <- NULL
+          assign(nm, d, envir = store); store$.fit_key <- NULL
+          c(.describe(d), list(propensity = ps))
+        },
+        compute = {
+          nm <- .or(req$data, "data"); d <- .get_data(store, nm)
+          d <- add_variable(d, as.numeric(.or(req$level, 1)), req$name, req$expr)
+          assign(nm, d, envir = store); store$.fit_key <- NULL
+          .describe(d)
         },
         multisite = {
           d <- .get_data(store, req$data)
@@ -974,14 +999,41 @@ serve <- function(input = file("stdin"), output = stdout()) {
     us <- .pick_units(f$build$u2[[id]], NULL, n)
     g <- plot_level1(f, x, units = us, points = FALSE, plot = FALSE)
     lines <- lapply(us, function(u) { r <- g[g$unit == u, ]; list(label = paste(toupper(id), u), x = r[[x]], y = r$fitted) })
-    list(x = toupper(x), y = toupper(f$spec$outcome), lines = lines)
+    out <- list(x = toupper(x), y = toupper(f$spec$outcome), lines = lines)
+    # the grouping variable from the data's level-2 file, over the units in the analysis
+    d2 <- .get_data(store, req$data)$l2; u2 <- d2[d2[[id]] %in% f$build$u2[[id]], , drop = FALSE]
   } else {
     d <- .get_data(store, req$data)
     g <- plot_data(d, x, req$y, n = n, plot = FALSE)
-    id <- d$id2
-    lines <- lapply(unique(g[[id]]), function(u) { r <- g[g[[id]] == u, ]; list(label = paste(toupper(id), u), x = r[[x]], y = r[[req$y]]) })
-    list(x = toupper(x), y = toupper(req$y), lines = lines)
+    id <- d$id2; us <- unique(g[[id]])
+    lines <- lapply(us, function(u) { r <- g[g[[id]] == u, ]; list(label = paste(toupper(id), u), x = r[[x]], y = r[[req$y]]) })
+    out <- list(x = toupper(x), y = toupper(req$y), lines = lines)
+    u2 <- d$l2
   }
+  if (!is.null(req$by) && nzchar(req$by)) out <- .group_lines(out, us, u2, id, req$by)
+  out
+}
+
+# HLM's level-1 graphs by a level-2 variable: each unit's line labelled with its group, the
+# variable's values for a 0/1 (two-valued) variable, else its lower quartile, middle half and
+# upper quartile over the units (R's quantile(), type 7), so 25th and 75th percentile units
+# can be told apart (Dec 4, 2026)
+.group_lines <- function(out, us, u2, id, by) {
+  k <- match(tolower(by), tolower(names(u2)))
+  if (is.na(k) || tolower(by) == tolower(id)) stop("'", by, "' is not a level-2 variable")
+  all <- u2[[k]]; v <- all[match(us, u2[[id]])]; B <- toupper(names(u2)[k])
+  vals <- sort(unique(all[!is.na(all)]))
+  if (length(vals) <= 2) {
+    groups <- paste(B, "=", format(vals, trim = TRUE)); grp <- match(v, vals) - 1L
+  } else {
+    q <- stats::quantile(all, c(0.25, 0.75), na.rm = TRUE, names = FALSE)
+    groups <- c(sprintf("%s at or below its 25th percentile (%.3f)", B, q[1]), sprintf("%s between its 25th and 75th percentiles", B),
+                sprintf("%s at or above its 75th percentile (%.3f)", B, q[2]))
+    grp <- ifelse(v <= q[1], 0L, ifelse(v >= q[2], 2L, 1L))
+  }
+  for (i in seq_along(out$lines)) out$lines[[i]]$group <- if (is.na(grp[i])) NULL else grp[i]
+  out$by <- B; out$groups <- as.list(groups)
+  out
 }
 
 # box-and-whisker plots by unit: a level-1 variable (HLM's data box plots) or the
@@ -1007,4 +1059,21 @@ serve <- function(input = file("stdin"), output = stdout()) {
   name <- .or(name, "data")
   if (!exists(name, envir = store, inherits = FALSE)) stop("no data loaded under the name '", name, "'")
   get(name, envir = store)
+}
+
+# the power request: design_power() with the request's parameters, its text and a power curve
+.serve_power <- function(req) {
+  prm <- if (is.null(req$params)) list() else req$params
+  num <- function(v) if (is.null(v)) NULL else if (is.list(v)) as.numeric(unlist(v)) else v
+  prm <- lapply(prm, function(v) if (is.character(v)) v else num(v))
+  args <- c(list(req$design), prm, list(delta = num(req$delta), power = num(req$power), alpha = .or(num(req$alpha), 0.05), P = .or(num(req$P), 0.5)))
+  if (!is.null(req$phi_e)) args$phi_e <- num(req$phi_e)
+  x <- do.call(design_power, args)
+  out <- unclass(x)
+  out$text <- utils::capture.output(print(x))
+  if (!is.null(req$curve) && length(req$curve$values)) {
+    cv <- power_curve(x, req$curve$vary, as.numeric(unlist(req$curve$values)))
+    out$curve <- list(vary = req$curve$vary, values = as.list(cv[[1]]), power = as.list(cv$power))
+  }
+  out
 }
