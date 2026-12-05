@@ -678,6 +678,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
             hsb = hlm_data(utils::read.csv(f("hsb1.csv")), utils::read.csv(f("hsb2.csv")), id2 = "id"),
             # the schools' mean math achievement and its sampling variance (var/n): area-level
             # estimates for a Fay-Herriot (V-known) model
+            ema = hlm_data(utils::read.csv(f("ema1.csv")), utils::read.csv(f("ema2.csv")), id2 = "id"),
             hsb_means = { h1 <- utils::read.csv(f("hsb1.csv"))
                           m <- stats::aggregate(mathach ~ id, h1, mean); v <- stats::aggregate(mathach ~ id, h1, function(z) stats::var(z) / length(z))
                           hlm_data(data.frame(id = m$id, mmath = m$mathach, vmath = v$mathach), utils::read.csv(f("hsb2.csv")), id2 = "id") },
@@ -713,6 +714,14 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         power = .serve_power(req),
         reliability = .serve_reliability(store, req),
+        location_scale = {
+          m <- location_scale(hlm_spec_from_list(req$model, .get_data(store, req$data)), between = unlist(req$between), within = unlist(req$within),
+                              random_scale = !identical(req$random_scale, FALSE), association = !identical(req$association, FALSE), points = .or(req$points, 11))
+          rows <- function(d) if (is.null(d)) NULL else lapply(seq_len(nrow(d)), function(i) lapply(as.list(d[i, , drop = FALSE]), function(v) unname(v)))
+          list(mean = rows(m$mean), between = rows(m$between), within = rows(m$within), scale = rows(m$scale), deviance = m$deviance, npar = m$npar,
+               aic = m$aic, bic = m$bic, standard = m$standard, units = rows(m$units), points = m$points, n = m$n, J = m$J, outcome = m$outcome,
+               random_scale = m$random_scale, association = m$association, text = as.list(.ls_lines(m)))
+        },
         simulate = {
           sm <- simulate_model(fit_for(req), nsim = .or(req$nsim, 100), gamma = if (length(req$gamma)) unlist(req$gamma),
                                tau = if (length(req$tau)) unlist(req$tau), sigma2 = req$sigma2, alpha = .or(req$alpha, 0.05), seed = .or(req$seed, 1))
