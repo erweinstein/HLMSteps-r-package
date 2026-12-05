@@ -151,6 +151,7 @@ print.hlm_spec_crossed <- function(x, ...) {
 #'   intended.
 #' @export
 run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$cumulative), time = NULL, diagonal = character(0), compat = FALSE) {
+  if (inherits(spec, "hlm_spec_mm")) return(run_mm(spec, method))
   spec <- .apply_unit_center(spec)
   if (!is.null(spec$settings$bayes)) {
     if (spec$data$levels %in% c("hcm3", "hlmhcm")) {

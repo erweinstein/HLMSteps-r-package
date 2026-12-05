@@ -168,9 +168,10 @@ bayesian <- function(spec, chains = 3, iter = 2000, warmup = 1000, thin = 1, eng
   crossed <- inherits(spec, "hlm_spec_crossed")
   if (crossed) {
     if (is.null(spec$settings$family)) spec$settings$family <- "normal"
-    if (spec$data$levels %in% c("hcm3", "hlmhcm")) {
-      # three classifications of random effects (HCM3: rows, columns, clusters; HLMHCM: level 2, rows, columns)
-      if (!spec$settings$family %in% c("normal", "bernoulli", "binomial")) stop("Bayesian HCM3 and HLMHCM models: normal, Bernoulli and binomial outcomes")
+    if (spec$data$levels %in% c("hcm3", "hlmhcm", "mm")) {
+      # three classifications of random effects (HCM3: rows, columns, clusters; HLMHCM: level 2, rows, columns), or
+      # a multiple-membership classification and a second one (Dec 5)
+      if (!spec$settings$family %in% c("normal", "bernoulli", "binomial")) stop("Bayesian HCM3, HLMHCM and multiple-membership models: normal, Bernoulli and binomial outcomes")
       if (engine == "jags") stop("Bayesian HCM3 and HLMHCM models use engine = \"rust\" or \"gibbs\" (the package's own samplers)")
       if (engine == "rust" && !.rust_available()) stop("engine = \"rust\" needs the compiled core (see hlm_backend()); use engine = \"gibbs\"")
       if (random_effects == "t") stop("t-distributed random effects aren't available for HCM3 and HLMHCM models, as yet")
@@ -694,10 +695,14 @@ print.hlm_bayes_fit <- function(x, digits = 6, ...) {
   cat(sprintf("\nMethod of estimation: Bayesian (MCMC, %s); %d chains x %d draws after %d warm-up%s; %.0f s\n",
               if (x$engine %in% c("gibbs", "rust")) paste0(if (x$family %in% c("bernoulli", "binomial")) "native blocked Gibbs sampler with Polya-Gamma augmentation" else if (x$family == "poisson") "native sampler, Metropolis-Hastings with IWLS proposals" else "native blocked Gibbs sampler", if (x$engine == "rust") " (whole sampler in Rust)") else "JAGS", st$chains, st$iter, st$warmup,
               if (st$thin > 1) paste0(", thinned by ", st$thin) else "", x$seconds))
-  cat(sprintf("Priors: fixed effects N(0, %g^2); %s; tau: %s\n", pr$gamma_sd,
-              if (identical(pr$sigma, "uniform")) "sigma uniform" else sprintf("sigma^2 inverse-gamma(%g, %g)", pr$sigma[1], pr$sigma[2]),
-              switch(pr$tau, auto = "uniform on the SD for a single random effect, Huang-Wand (half-t SDs; uniform correlations) for several",
-                     huangwand = "Huang-Wand (half-t SDs; uniform correlations with 2 d.f.)", pr$tau)))
+  # (Dec 5: no sigma prior where the model has no sigma^2; the Huang-Wand d.f. and scale when chosen)
+  nosig <- x$family != "normal" || (!is.null(x$hmlm) && x$hmlm$structure %in% c("unrestricted", "loglinear"))
+  hwx <- c(if (!is.null(pr$hw_df)) sprintf("%g d.f.", pr$hw_df), if (!is.null(pr$hw_scale)) sprintf("scale %g", pr$hw_scale))
+  hwt <- if (length(hwx)) sprintf("Huang-Wand (half-t SDs with %s)", paste(hwx, collapse = ", ")) else NULL
+  cat(sprintf("Priors: fixed effects N(0, %g^2); %stau: %s\n", pr$gamma_sd,
+              if (nosig) "" else paste0(if (identical(pr$sigma, "uniform")) "sigma uniform" else sprintf("sigma^2 inverse-gamma(%g, %g)", pr$sigma[1], pr$sigma[2]), "; "),
+              switch(pr$tau, auto = paste0("uniform on the SD for a single random effect, ", .or(hwt, "Huang-Wand (half-t SDs; uniform correlations)"), " for several"),
+                     huangwand = .or(hwt, "Huang-Wand (half-t SDs; uniform correlations with 2 d.f.)"), pr$tau)))
   if (!is.null(x$missing)) cat(sprintf("Missing data: drawn inside the sampler from a model for each incomplete variable (as in impute_smc()); missing values: %s\n",
                                         paste(sprintf("%s %d", names(x$missing$values), x$missing$values), collapse = ", ")))
   if (!is.null(x$build$weights)) cat("Sampling weights: HLM's weighted model (level-1 variance sigma^2 / w, random effects' covariance T / w; normalized weights)\n")

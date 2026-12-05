@@ -22,6 +22,7 @@
 #'   turns one back into a list.
 #' @export
 crossed_spec_from_list <- function(x, data) {
+  if (identical(data$levels, "mm")) return(mm_spec_from_list(x, data))
   if (is.null(x$outcome)) stop("choose the outcome")
   kind <- .or(data$levels, "crossed")
   spec <- hlm_model_crossed(data, x$outcome)
@@ -61,6 +62,7 @@ crossed_spec_from_list <- function(x, data) {
 #' @param spec a cross-classified specification.
 #' @export
 crossed_spec_to_list <- function(spec) {
+  if (inherits(spec, "hlm_spec_mm")) return(mm_spec_to_list(spec))
   nm <- function(k) if (k == "INTRCPT") "intercept" else tolower(k)
   kind <- .or(spec$data$levels, "crossed")
   rcl <- function(e) list(row = as.list(e$row), col = as.list(e$col), row_random = isTRUE(e$row_random), col_random = isTRUE(e$col_random),
@@ -95,6 +97,7 @@ crossed_spec_to_list <- function(spec) {
 #'   the variance-component chi-squares, deviance, counts and the printed output.
 #' @export
 crossed_results <- function(fit) {
+  if (inherits(fit, "hlm_mm_fit")) return(mm_results(fit))
   if (inherits(fit, "hlm_hcm3_fit") || inherits(fit, "hlm_hlmhcm_fit")) return(.xc_results(fit))
   sp <- fit$spec; P <- names(sp$eq)
   info <- list()
@@ -131,6 +134,7 @@ crossed_results <- function(fit) {
 #'   combined equations as MathML, like [hlm_equations()].
 #' @export
 crossed_equations <- function(spec) {
+  if (inherits(spec, "hlm_spec_mm")) return(mm_equations(spec))
   if (identical(spec$data$levels, "hcm3")) return(.h3_equations_mml(spec))
   if (identical(spec$data$levels, "hlmhcm")) return(.hh_equations_mml(spec))
   G <- .greek(); P <- names(spec$eq); l1 <- spec$l1
