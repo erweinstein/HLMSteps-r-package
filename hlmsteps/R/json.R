@@ -714,6 +714,11 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         power = .serve_power(req),
         reliability = .serve_reliability(store, req),
+        poststratify = {
+          p <- poststratify(fit_for(req), .read_any(req$cells), unit = if (length(req$unit) && nzchar(req$unit)) req$unit, count = .or(req$count, "N"), conf = .or(req$conf, 0.95))
+          y <- as.data.frame(unclass(p))
+          list(units = lapply(seq_len(nrow(y)), function(i) lapply(as.list(y[i, , drop = FALSE]), function(v) unname(v))), overall = attr(p, "overall"), conf = attr(p, "conf"))
+        },
         location_scale = {
           m <- location_scale(hlm_spec_from_list(req$model, .get_data(store, req$data)), between = unlist(req$between), within = unlist(req$within),
                               random_scale = !identical(req$random_scale, FALSE), association = !identical(req$association, FALSE), points = .or(req$points, 11))
