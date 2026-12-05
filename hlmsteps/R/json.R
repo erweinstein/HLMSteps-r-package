@@ -801,7 +801,15 @@ serve <- function(input = file("stdin"), output = stdout()) {
           if (length(unlist(req$model$plausible_values)) || isTRUE(req$model$imputed_files))
             stop("Bayesian estimation isn't available with plausible values or multiply imputed data files")
           spec <- if (crossed) crossed_spec_from_list(req$model, .get_data(store, req$data)) else hlm_spec_from_list(req$model, .get_data(store, req$data))
-          pr <- if (is.null(req$tau_prior) || identical(req$tau_prior, "default")) bayes_priors() else bayes_priors(tau = req$tau_prior)
+          # (the priors chosen beyond tau's: two- and three-level and HCM2 models only)
+          custom <- any(!vapply(req[c("gamma_sd", "sigma", "hw_df", "hw_scale")], is.null, TRUE))
+          if (custom && (!is.null(spec$settings$hmlm) || (crossed && .or(spec$data$levels, "crossed") %in% c("hcm3", "hlmhcm"))))
+            stop("priors other than tau's are for two- and three-level and HCM2 models, as yet")
+          sg <- unlist(req$sigma)
+          if (!is.null(sg) && (length(sg) != 2 || !is.numeric(sg) || any(!(sg > 0)))) stop("the inverse-gamma prior's shape and rate must be positive")
+          if (!is.null(req$gamma_sd) && !(is.numeric(req$gamma_sd) && req$gamma_sd > 0)) stop("gamma_sd must be a positive number")
+          pr <- bayes_priors(gamma_sd = .or(req$gamma_sd, 1000), sigma = if (is.null(sg)) "uniform" else sg,
+                             tau = if (is.null(req$tau_prior) || identical(req$tau_prior, "default")) "auto" else req$tau_prior, hw_df = req$hw_df, hw_scale = req$hw_scale)
           bs <- bayesian(spec, chains = .or(req$chains, 3), iter = .or(req$iter, 2000), warmup = .or(req$warmup, 1000),
                          priors = pr, seed = .or(req$seed, 1), random_effects = .or(req$random_effects, "normal"))
           b <- if (crossed) run_crossed(bs) else run_model(bs)
