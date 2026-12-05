@@ -267,16 +267,27 @@ residuals.hlm_bayes_fit <- function(object, level = 2, ...) {
 #'   random-effect draws).
 #' @param type "conditional" (new level-1 outcomes for the same units, given their
 #'   random effects) or "new_units" (random effects drawn afresh from tau, as for
-#'   new units of the same kind).
+#'   new units of the same kind; two- and three-level and HCM2 models).
+#' @param seed seed for the random numbers (NULL: the current state).
 #' @return a matrix, one replicated outcome vector per row.
+#' @details (Dec 5, 2026) The outcomes are drawn record by record from uniform or
+#'   normal random numbers, so that the app's built-in engine replicates them: a
+#'   Bernoulli outcome is 1 when a uniform number is below the probability, a binomial
+#'   one counts such trials, and a Poisson count is found by inversion (normal
+#'   approximation above a mean of 500). HMLM fits draw each person's level-1 errors
+#'   from the level-1 covariance structure (unrestricted, heterogeneous, AR(1), ...).
 #' @export
-posterior_predict <- function(fit, ndraws = 200, type = c("conditional", "new_units")) {
-  type <- match.arg(type); if (!is.null(fit$hmlm)) stop("posterior_predict() isn't implemented for Bayesian HMLM fits, as yet")
+posterior_predict <- function(fit, ndraws = 200, type = c("conditional", "new_units"), seed = NULL) {
+  type <- match.arg(type)
   if (!is.null(fit$missing)) stop("posterior_predict() isn't available for fits with the missing data drawn in the sampler, as yet")
-  pp <- .bayes_pairs(fit); S <- nrow(pp$par); sel <- unique(round(seq(1, S, length.out = min(S, ndraws))))
+  if (!is.numeric(ndraws) || length(ndraws) != 1 || ndraws < 2 || ndraws != round(ndraws)) stop("ndraws must be a whole number, at least 2")
+  if (!is.null(seed)) set.seed(seed)
+  pp <- .bayes_pairs(fit); if (is.null(pp$par) || !nrow(pp$par)) stop("no random-effect draws were kept")
+  S <- nrow(pp$par); sel <- unique(round(seq(1, S, length.out = min(S, ndraws))))
   pp <- list(par = pp$par[sel, , drop = FALSE], u = pp$u[sel, , drop = FALSE]); d <- fit$design
   if (type == "new_units") {
-    if (!is.null(fit$xc)) stop("posterior_predict(type = \"new_units\") isn't implemented for HCM3 and HLMHCM fits, as yet")
+    if (!is.null(fit$xc)) stop("posterior_predict(type = \"new_units\") isn't implemented for HCM3, HLMHCM and multiple-membership fits, as yet")
+    if (!is.null(fit$hmlm)) stop("posterior_predict(type = \"new_units\") isn't implemented for HMLM fits, as yet")
     q2 <- ncol(d$Z2); q3 <- ncol(d$Z3)
     for (s in seq_along(sel)) {
       drawU <- function(prefix, q, n) { cols <- grep(prefix, colnames(pp$par), fixed = TRUE); Tm <- matrix(0, q, q); Tm[lower.tri(Tm, TRUE)] <- pp$par[s, cols]
@@ -286,16 +297,70 @@ posterior_predict <- function(fit, ndraws = 200, type = c("conditional", "new_un
       pf <- .tau_prefix(fit); pp$u[s, ] <- c(if (q2) drawU(pf[1], q2, d$J), if (q3) drawU(pf[2], q3, d$K))
     }
   }
-  E <- .bayes_eta(fit, pp); n <- ncol(E)
-  if (!is.null(fit$build$weights)) {   # the weighted model was sampled on the transformed scale (rows x sqrt(w1))
+  E <- .bayes_eta(fit, pp)
+  if (!is.null(fit$hmlm)) return(.ppc_hmlm(fit, pp$par, E))
+  ns <- nrow(E)
+  if (!is.null(fit$build$weights) && fit$family == "normal") {   # the weighted model was sampled on the transformed scale (rows x sqrt(w1))
     s1 <- sqrt(fit$build$weights$w1)
-    return(sweep(E + matrix(stats::rnorm(length(E)), nrow(E)) * sqrt(pp$par[, "sigma2"]), 2, s1, "/"))
+    return(sweep(E + matrix(stats::rnorm(length(E)), ns) * sqrt(pp$par[, "sigma2"]), 2, s1, "/"))
   }
   switch(fit$family,
-    normal = E + matrix(stats::rnorm(length(E)), nrow(E)) * sqrt(pp$par[, "sigma2"]),
-    bernoulli = matrix(stats::rbinom(length(E), 1, stats::plogis(E)), nrow(E)),
-    binomial = matrix(stats::rbinom(length(E), rep(fit$trials, each = nrow(E)), stats::plogis(E)), nrow(E)),
-    poisson = matrix(stats::rpois(length(E), exp(E)), nrow(E)))
+    normal = E + matrix(stats::rnorm(length(E)), ns) * sqrt(pp$par[, "sigma2"]),
+    bernoulli = matrix((stats::runif(length(E)) < stats::plogis(E)) * 1, ns),
+    binomial = { tr <- rep(fit$trials, each = ns); u <- stats::runif(sum(tr)); hit <- u < rep(as.vector(stats::plogis(E)), tr)
+                 matrix(tabulate(rep(seq_along(tr), tr)[hit], nbins = length(tr)), ns) },
+    poisson = matrix(.rpois_inv(stats::runif(length(E)), as.vector(exp(E))), ns))
+}
+
+# Poisson counts by inversion of uniform numbers u (a normal approximation above a mean of 500)
+.rpois_inv <- function(u, lam) {
+  k <- numeric(length(u)); big <- lam > 500
+  p <- exp(-lam); Fc <- p; act <- !big & u > Fc; it <- 0
+  while (any(act) && it < 100000) { it <- it + 1
+    k[act] <- k[act] + 1; p[act] <- p[act] * lam[act] / k[act]; Fc[act] <- Fc[act] + p[act]; act <- act & u > Fc }
+  k[big] <- pmax(0, round(lam[big] + sqrt(lam[big]) * stats::qnorm(u[big])))
+  k
+}
+
+# HMLM: each person's level-1 errors from the level-1 covariance of each draw (persons in order,
+# records by occasion; one normal number per record, drawn person by person)
+.ppc_hmlm <- function(fit, par, E) {
+  hm <- fit$hmlm; occ <- hm$occ; g <- fit$design$g2; Tn <- length(hm$occasion_labels); ns <- nrow(E); N <- ncol(E)
+  rec <- order(g, occ)                      # records person by person, by occasion
+  pat <- vapply(split(occ[rec], g[rec]), paste, "", collapse = ",")
+  first <- !duplicated(g[rec]); pid <- cumsum(first)   # each ordered record's person
+  ij <- which(lower.tri(diag(Tn), TRUE), arr.ind = TRUE); nm <- colnames(par); tt <- abs(outer(seq_len(Tn), seq_len(Tn), "-"))
+  R1 <- function(v) switch(hm$structure,
+    unrestricted = { D <- matrix(0, Tn, Tn); D[ij] <- v[startsWith(nm, "delta[")]; D[ij[, 2:1, drop = FALSE]] <- D[ij]; D },
+    heterogeneous = diag(v[startsWith(nm, "sigma2[")], Tn),
+    homogeneous = diag(v[["sigma2"]], Tn),
+    ar1 = v[["sigma2"]] * v[["rho"]]^tt,
+    loglinear = diag(exp(drop(hm$C %*% v[startsWith(nm, "alpha[")])), Tn))
+  Y <- E
+  for (s in seq_len(ns)) {
+    z <- stats::rnorm(N); R <- R1(par[s, ]); e <- numeric(N)
+    for (pt in unique(pat)) {
+      js <- which(pat == pt); o <- as.integer(strsplit(pt, ",")[[1]]); L <- t(chol(R[o, o, drop = FALSE]))
+      pos <- matrix(which(pid %in% js), length(o))      # each person's ordered records, one column per person
+      e[rec[pos]] <- L %*% matrix(z[pos], length(o))
+    }
+    Y[s, ] <- E[s, ] + e
+  }
+  Y
+}
+
+# the units whose outcome means the default statistics use
+.ppc_groups <- function(fit) {
+  b <- fit$build
+  if (identical(fit$xc, "mm")) {
+    if (b$K) return(list(g = b$cluster, units = paste(toupper(fit$spec$data$id2), "units")))
+    w <- b$W; w[is.na(b$unit)] <- -1
+    return(list(g = b$unit[cbind(seq_len(nrow(w)), max.col(w, ties.method = "first"))], units = paste(fit$spec$data$label, "units (each record's largest weight)")))
+  }
+  if (identical(fit$xc, "hcm3")) return(list(g = b$rid, units = "row units"))
+  if (identical(fit$xc, "hlmhcm")) return(list(g = b$g2, units = "level-2 units"))
+  if (isTRUE(fit$crossed)) return(list(g = fit$design$g2, units = "row units"))
+  list(g = fit$design$g2, units = if (!is.null(fit$hmlm)) "persons (level-2 units)" else "level-2 units")
 }
 
 #' Posterior predictive checks
@@ -306,43 +371,62 @@ posterior_predict <- function(fit, ndraws = 200, type = c("conditional", "new_un
 #' doesn't reproduce.
 #' @param fit a fit from [bayesian()].
 #' @param stats a named list of functions f(y, unit) returning one number; by
-#'   default the mean, the SD, the SD of the level-2 units' means, the range of
-#'   the units' means, and (for 0/1 outcomes) the proportion of units with all
-#'   outcomes equal.
+#'   default the mean, the SD, the minimum and maximum, the SD of the units' means
+#'   and the range of the units' means (for 0/1 outcomes the mean, the SD, the SD
+#'   of the units' means and the proportion of units with all outcomes equal). The
+#'   units are the level-2 units (rows of a cross-classified model; the second
+#'   classification of a multiple-membership model, or else each record's member
+#'   unit of largest weight).
 #' @param ndraws number of replicated data sets.
 #' @param type passed to [posterior_predict()].
 #' @param plot draw a histogram of each replicated statistic with the observed value.
+#' @param seed seed for the random numbers (NULL: the current state).
 #' @export
-posterior_check <- function(fit, stats = NULL, ndraws = 200, type = c("conditional", "new_units"), plot = FALSE) {
-  type <- match.arg(type); d <- fit$design; y <- d$y; g <- d$g2
-  if (!is.null(fit$build$weights)) y <- y / sqrt(fit$build$weights$w1)   # the data's own scale (the fit's design is weighted)
+posterior_check <- function(fit, stats = NULL, ndraws = 200, type = c("conditional", "new_units"), plot = FALSE, seed = 1) {
+  type <- match.arg(type); d <- fit$design; y <- d$y; gg <- .ppc_groups(fit); g <- gg$g
+  if (!is.null(fit$build$weights) && identical(fit$family, "normal")) y <- y / sqrt(fit$build$weights$w1)   # the data's own scale (the fit's design is weighted)
+  binary <- all(y %in% c(0, 1))
   if (is.null(stats)) {
-    stats <- list(mean = function(y, g) mean(y), sd = function(y, g) stats::sd(y),
-                  sd_unit_means = function(y, g) stats::sd(tapply(y, g, mean)),
-                  range_unit_means = function(y, g) diff(range(tapply(y, g, mean))))
-    if (all(y %in% c(0, 1))) stats$prop_units_constant <- function(y, g) mean(tapply(y, g, function(z) length(unique(z)) == 1))
+    um <- function(y, g) vapply(split(y, g), mean, 0)
+    stats <- if (binary) list(mean = function(y, g) mean(y), sd = function(y, g) stats::sd(y), sd_unit_means = function(y, g) stats::sd(um(y, g)),
+                              prop_units_constant = function(y, g) mean(vapply(split(y, g), function(z) all(z == z[1]), TRUE)))
+             else list(mean = function(y, g) mean(y), sd = function(y, g) stats::sd(y), min = function(y, g) min(y), max = function(y, g) max(y),
+                       sd_unit_means = function(y, g) stats::sd(um(y, g)), range_unit_means = function(y, g) diff(range(um(y, g))))
   }
-  Yr <- posterior_predict(fit, ndraws, type)
-  res <- lapply(names(stats), function(nm) { f <- stats[[nm]]; obs <- f(y, g); rep <- apply(Yr, 1, f, g = g)
-    list(stat = nm, observed = obs, replicated = rep, ppp = mean(rep >= obs)) })
-  tab <- data.frame(statistic = names(stats), observed = vapply(res, `[[`, 1, "observed"),
-                    rep_mean = vapply(res, function(r) mean(r$replicated), 1),
-                    rep_lower = vapply(res, function(r) stats::quantile(r$replicated, 0.025), 1),
-                    rep_upper = vapply(res, function(r) stats::quantile(r$replicated, 0.975), 1),
-                    ppp = vapply(res, `[[`, 1, "ppp"), row.names = NULL)
+  Yr <- posterior_predict(fit, ndraws, type, seed = seed)
+  rep <- matrix(vapply(seq_len(nrow(Yr)), function(s) vapply(stats, function(f) f(Yr[s, ], g), 0), numeric(length(stats))), ncol = length(stats), byrow = TRUE,
+                dimnames = list(NULL, names(stats)))
+  obs <- vapply(stats, function(f) f(y, g), 0)
+  q7 <- function(v, pr) stats::quantile(v, pr, names = FALSE, type = 7)
+  tab <- data.frame(statistic = names(stats), observed = unname(obs), rep_mean = colMeans(rep), rep_lower = apply(rep, 2, q7, 0.025),
+                    rep_upper = apply(rep, 2, q7, 0.975), ppp = colMeans(signif(rep, 12) >= rep(signif(obs, 12), each = nrow(rep))), row.names = NULL, stringsAsFactors = FALSE)
+  # (ppp compares the statistics to 12 significant digits: a replicated statistic that equals the observed one
+  # but for rounding, as the SD of 0/1 data with as many 1s, counts as equal)
+  res <- lapply(seq_along(stats), function(k) list(stat = names(stats)[k], observed = unname(obs[k]), replicated = unname(rep[, k]), ppp = tab$ppp[k]))
   if (plot) {
     op <- graphics::par(mfrow = c(1, length(res))); on.exit(graphics::par(op))
     for (r in res) { graphics::hist(r$replicated, main = r$stat, xlab = sprintf("ppp = %.2f", r$ppp), col = "grey85", border = "white",
                                      xlim = range(c(r$replicated, r$observed))); graphics::abline(v = r$observed, lwd = 2) }
   }
-  structure(list(table = tab, details = res, type = type, ndraws = nrow(Yr)), class = "hlm_ppcheck")
+  structure(list(table = tab, details = res, replicated = rep, type = type, ndraws = nrow(Yr), seed = seed, units = gg$units), class = "hlm_ppcheck")
+}
+
+# the printout, line by line (the built-in engine writes the same lines)
+.ppc_lines <- function(x) {
+  f <- function(v) ifelse(is.finite(v), formatC(v, format = "g", digits = 5, width = 13), formatC(as.character(v), width = 13))
+  t <- x$table; w <- max(nchar(t$statistic), 10)
+  c(paste0("Posterior predictive check: ", x$ndraws, " data sets replicated from the posterior (",
+           if (x$type == "conditional") "the same units' random effects" else "new units' random effects", if (!is.null(x$seed)) paste0("; seed ", x$seed), ")"),
+    paste0("Unit means: over the ", x$units),
+    "", paste0(formatC("", width = -w), "     observed    replicated         2.5%        97.5%     ppp"),
+    vapply(seq_len(nrow(t)), function(i) paste0(formatC(t$statistic[i], width = -w), f(t$observed[i]), f(t$rep_mean[i]), f(t$rep_lower[i]), f(t$rep_upper[i]),
+                                                formatC(t$ppp[i], format = "f", digits = 3, width = 8)), ""),
+    "", "ppp: the share of replicated data sets whose statistic is at or above the observed one; near 0 or 1, the model misses that feature of the data.")
 }
 
 #' @export
 print.hlm_ppcheck <- function(x, ...) {
-  cat(sprintf("Posterior predictive check (%s replication, %d data sets)\n\n", x$type, x$ndraws))
-  t <- x$table; for (k in 2:6) t[[k]] <- signif(t[[k]], 4); print(t, row.names = FALSE)
-  cat("\nppp = proportion of replicated statistics at or above the observed one.\n")
+  cat(.ppc_lines(x), sep = "\n")
   invisible(x)
 }
 

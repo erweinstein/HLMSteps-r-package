@@ -18,7 +18,9 @@ test_that("Bayesian HMLM: unrestricted and heterogeneous level-1 structures (Nov
   # unit-level WAIC/LOO, closed form: at the posterior mean the person-level log-likelihoods sum to ML's at those values
   w <- waic(bu); expect_equal(w$type, "marginal"); expect_equal(w$n, 200L)
   lu <- psis_loo(bu); expect_lt(abs(lu$elpd_loo - w$elpd_waic), 2)
-  expect_error(posterior_predict(bu), "HMLM")
+  # (posterior predictive draws for HMLM fits since Dec 5, 2026: each person's errors from Delta)
+  expect_equal(dim(posterior_predict(bu, 20, seed = 1)), c(20L, length(bu$design$y)))
+  expect_error(posterior_predict(bu, 20, "new_units"), "HMLM")
   sh <- level1_covariance(base, "heterogeneous", ind, compare = FALSE)
   bh <- run_model(bayesian(sh, chains = 2, iter = 600, warmup = 300, seed = 4))
   expect_length(bh$sigma2_t, 5); expect_equal(dim(bh$tau2), c(2L, 2L))

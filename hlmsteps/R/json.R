@@ -315,6 +315,7 @@ hlm_equations <- function(spec) {
 }
 .mml_term <- function(t) {
   out <- .mml_sub(paste0("<mi>", .mml_esc(t$sym), "</mi>"), t$sub)
+  if (!is.null(t$pre)) out <- paste0(t$pre, out)   # raw MathML before the symbol (a multiple-membership sum)
   if (!is.null(t$var)) out <- paste0(out, .mml_var(t$var, t$vsub, t$center))
   for (x in t$times) if (!is.null(x$var)) out <- paste0(out, .mml_var(x$var, x$vsub, x$center))
   out
@@ -696,9 +697,12 @@ serve <- function(input = file("stdin"), output = stdout()) {
                      hlm_data_crossed(r("l1"), r("rows"), r("cols"), row_id = "studid", col_id = "tid", clusters = r("clusters"), cluster_id = "schid") },
             hlmhcm = { r <- function(k) utils::read.csv(f(paste0("sim_hlmhcm_", k, ".csv")))
                        hlm_data_crossed(r("l1"), r("rows"), r("cols"), row_id = "schid", col_id = "nid", level2 = r("l2"), id2 = "studid") },
+            mm = { r <- function(k) utils::read.csv(f(paste0("mm_", k, ".csv")))
+                   hlm_data_mm(r("patients"), paste0("nurse", 1:4), paste0("w", 1:4), member_data = r("nurses"), member_id = "nurse",
+                               level2 = r("clinics"), id2 = "clinic") },
             stop("unknown example: ", ex))
           assign(.or(req$name, "data"), d, envir = store); store$.fit_key <- NULL
-          .describe(d)
+          if (inherits(d, "hlm_data_mm")) .mm_describe(d) else .describe(d)
         },
         equations = hlm_equations(hlm_spec_from_list(req$model, .get_data(store, req$data))),
         run = {
@@ -801,17 +805,13 @@ serve <- function(input = file("stdin"), output = stdout()) {
           if (length(unlist(req$model$plausible_values)) || isTRUE(req$model$imputed_files))
             stop("Bayesian estimation isn't available with plausible values or multiply imputed data files")
           spec <- if (crossed) crossed_spec_from_list(req$model, .get_data(store, req$data)) else hlm_spec_from_list(req$model, .get_data(store, req$data))
-          # (the priors chosen beyond tau's: two- and three-level and HCM2 models only)
-          custom <- any(!vapply(req[c("gamma_sd", "sigma", "hw_df", "hw_scale")], is.null, TRUE))
-          if (custom && (!is.null(spec$settings$hmlm) || (crossed && .or(spec$data$levels, "crossed") %in% c("hcm3", "hlmhcm"))))
-            stop("priors other than tau's are for two- and three-level and HCM2 models, as yet")
           sg <- unlist(req$sigma)
           if (!is.null(sg) && (length(sg) != 2 || !is.numeric(sg) || any(!(sg > 0)))) stop("the inverse-gamma prior's shape and rate must be positive")
           if (!is.null(req$gamma_sd) && !(is.numeric(req$gamma_sd) && req$gamma_sd > 0)) stop("gamma_sd must be a positive number")
           pr <- bayes_priors(gamma_sd = .or(req$gamma_sd, 1000), sigma = if (is.null(sg)) "uniform" else sg,
                              tau = if (is.null(req$tau_prior) || identical(req$tau_prior, "default")) "auto" else req$tau_prior, hw_df = req$hw_df, hw_scale = req$hw_scale)
           bs <- bayesian(spec, chains = .or(req$chains, 3), iter = .or(req$iter, 2000), warmup = .or(req$warmup, 1000),
-                         priors = pr, seed = .or(req$seed, 1), random_effects = .or(req$random_effects, "normal"))
+                         priors = pr, seed = .or(req$seed, 1), random_effects = .or(req$random_effects, "normal"), t_df = .or(req$t_df, 4))
           b <- if (crossed) run_crossed(bs) else run_model(bs)
           ic <- if (isTRUE(req$ic) && !crossed) {
             # unit by unit, random effects integrated out: for comparing random-effects structures
@@ -822,7 +822,14 @@ serve <- function(input = file("stdin"), output = stdout()) {
           sm <- b$summary
           vc <- sm[sm$parameter == "sigma2" | grepl("^tau", sm$parameter), , drop = FALSE]
           tab <- function(d) lapply(seq_len(nrow(d)), function(i) lapply(as.list(d[i, , drop = FALSE]), function(v) if (is.factor(v)) as.character(v) else unname(v)))
-          list(fixed = tab(b$fixed), variance = tab(vc), engine = b$engine, seconds = .or(b$seconds, NA), ic = ic,
+          # posterior predictive check (Dec 5): the statistics' table, each statistic's replicated values and the printout
+          ppc <- if (!is.null(req$ppc) && !isFALSE(req$ppc)) {
+            o <- if (is.list(req$ppc)) req$ppc else list()
+            pc <- posterior_check(b, ndraws = .or(o$ndraws, 200), type = .or(o$type, "conditional"), seed = .or(o$seed, 1))
+            list(table = tab(pc$table), type = pc$type, ndraws = pc$ndraws, seed = pc$seed, units = pc$units,
+                 replicated = lapply(seq_len(ncol(pc$replicated)), function(k) as.list(unname(pc$replicated[, k]))), text = .ppc_lines(pc))
+          }
+          list(fixed = tab(b$fixed), variance = tab(vc), engine = b$engine, seconds = .or(b$seconds, NA), ic = ic, ppc = ppc,
                text = utils::capture.output(print(b)))
         },
         impute = {
@@ -832,6 +839,16 @@ serve <- function(input = file("stdin"), output = stdout()) {
           r <- hlm_results(f)
           r$imputation <- list(m = .or(req$m, 10), method = .or(req$method, "ml"), aux = as.list(aux))
           r
+        },
+        load_mm = {
+          # multiple-membership data (Dec 5): the level-1 file with the member ID (and weight) columns,
+          # optional member and level-2 files
+          opt <- function(k) if (!is.null(req[[k]]) && nzchar(req[[k]])) .read_any(req[[k]])
+          s1 <- function(k) if (!is.null(req[[k]]) && nzchar(req[[k]])) req[[k]]
+          d <- hlm_data_mm(.read_any(req$level1), unlist(req$members), weights = unlist(req$weights), member_data = opt("member_file"),
+                           member_id = s1("member_id"), level2 = opt("level2"), id2 = s1("id2"))
+          assign(.or(req$name, "data"), d, envir = store); store$.fit_key <- NULL
+          .mm_describe(d)
         },
         load_crossed = {
           l1 <- .read_any(req$level1)
@@ -846,7 +863,8 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         run_crossed = crossed_results(crossed_fit_for(req)),
         residuals_crossed = {
-          r <- stats::residuals(crossed_fit_for(req), match.arg(.or(req$level, "row"), c("row", "col", "cluster", "level2", "level1")))
+          lv <- if (inherits(.get_data(store, req$data), "hlm_data_mm")) c("members", "clusters") else c("row", "col", "cluster", "level2", "level1")
+          r <- stats::residuals(crossed_fit_for(req), match.arg(.or(req$level, lv[1]), lv))
           .resid_file(r, req$level, .or(req$format, "csv"))
         },
         equations_crossed = crossed_equations(crossed_spec_from_list(req$model, .get_data(store, req$data))),
