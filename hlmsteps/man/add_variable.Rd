@@ -15,17 +15,24 @@ letter, not already a variable at any level.}
 
 \item{expr}{the formula, a character string: + - * / ^, parentheses, numbers, the
 level's variables (in any case) and \code{log()} (natural), \code{log10()}, \code{exp()},
-\code{sqrt()}, \code{abs()}.}
+\code{sqrt()}, \code{abs()}; at level 2 and above also \code{mean()}, \code{sum()},
+\code{sd()}, \code{min()}, \code{max()} and \code{count()} of a formula in the level
+below's variables.}
 }
 \value{
 \code{data} with the new variable.
 }
 \description{
 HLMSteps' Compute variable step: for example \code{age - 19} and \code{(age - 19)^2} for a
-growth model centered at 19 months, or \code{log(momspeak)}.
+growth model centered at 19 months, or \code{log(momspeak)}. At level 2 and above a
+formula may also summarize the level below within each unit: \code{mean(ses)} (a school's
+mean SES, for within- and between-school effects), \code{mean(treat)} (the share treated,
+T-bar), \code{sd()}, \code{sum()}, \code{min()}, \code{max()} and \code{count()}
+(records with a value), missing values left out.
 }
 \examples{
 x <- function(f) system.file("extdata", f, package = "hlmsteps")
 d <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
 d <- add_variable(d, 1, "ses2", "ses^2")
+d <- add_variable(d, 2, "mses", "mean(ses)")
 }

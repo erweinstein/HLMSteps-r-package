@@ -369,7 +369,7 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
       same <- if (three) outer(b$g2[i], b$g2[i], "==") else matrix(TRUE, n, n)
       G2 <- (Z2 %*% T2 %*% t(Z2)) * same / pw2[i]; G3 <- if (q3) Z3 %*% T3 %*% t(Z3) / pw3[i[1]] else 0
       V <- diag(s2 / (w[i] * pw1[i]), n) + G2 + G3
-      Ve <- solve(V, e[i])
+      Ve <- tryCatch(solve(V, e[i]), error = function(err) stop("PQL estimation failed: the estimates diverged (try fewer random effects or a Bayesian fit)", call. = FALSE))
       part <- if (q2) G2 %*% Ve else 0
       # HLM2 (two levels) puts the transformed-model EB estimates u* = sqrt(w2) u into
       # the linear predictor, applied to the unweighted Z (as in its level-1 residual

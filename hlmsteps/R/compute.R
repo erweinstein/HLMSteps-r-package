@@ -5,37 +5,67 @@
 # for a record whose variables are present is an error.
 
 .compute_funs <- c("log", "log10", "exp", "sqrt", "abs")
+# summaries, over each unit's records at the level below, of a formula in that level's
+# variables (missing values left out): the unit means behind within- and between-unit
+# effects, T-bar as a covariate, and so on
+.compute_aggs <- c("mean", "sum", "sd", "min", "max", "count")
 
-# the expression checked and its variables resolved to the level's names
-.compute_parse <- function(expr, vars) {
+.compute_rule <- function(aggs) paste0("the formula may use + - * / ^, parentheses, numbers, the level's variables and ",
+  paste0(.compute_funs, "()", collapse = ", "), if (aggs) paste0(", and ", paste0(.compute_aggs, "()", collapse = ", "),
+  " of the level below"))
+
+# the expression checked and its variables resolved to the level's names; `child`, the
+# variables of the level below (NULL at level 1), allows the summaries, whose formulas
+# are kept in `aggs` and replaced by the names .agg1, .agg2, ...
+.compute_parse <- function(expr, vars, child = NULL, where = "at this level") {
   e <- tryCatch(str2lang(expr), error = function(err) stop("the formula can't be read", call. = FALSE))
-  used <- character(0)
+  used <- character(0); aggs <- list()
+  rule <- .compute_rule(!is.null(child))
   walk <- function(x) {
+    if (is.call(x) && as.character(x[[1]]) %in% .compute_aggs) {
+      if (is.null(child)) stop(paste0(.compute_aggs, "()", collapse = ", "), " summarize the level below: compute them at level 2 or above", call. = FALSE)
+      if (length(x) != 2) stop(rule, call. = FALSE)
+      inner <- .compute_parse(paste(deparse(x[[2]]), collapse = " "), child, where = "at the level below")
+      aggs[[length(aggs) + 1]] <<- list(fun = as.character(x[[1]]), expr = inner$expr, vars = inner$vars)
+      return(as.name(paste0(".agg", length(aggs))))
+    }
     if (is.numeric(x) && length(x) == 1) return(x)
     if (is.name(x)) {
       nm <- as.character(x); k <- match(tolower(nm), tolower(vars))
-      if (is.na(k)) stop("no variable named ", nm, " at this level", call. = FALSE)
+      if (is.na(k)) stop("no variable named ", nm, " ", where, call. = FALSE)
       used <<- c(used, vars[k]); return(as.name(vars[k]))
     }
     if (is.call(x)) {
       f <- as.character(x[[1]])
       ok <- (f %in% c("+", "-") && length(x) %in% 2:3) || (f %in% c("*", "/", "^") && length(x) == 3) ||
             (f == "(" && length(x) == 2) || (f %in% .compute_funs && length(x) == 2)
-      if (!ok) stop("the formula may use + - * / ^, parentheses, numbers, the level's variables and ",
-                    paste0(.compute_funs, "()", collapse = ", "), call. = FALSE)
+      if (!ok) stop(rule, call. = FALSE)
       for (i in seq_along(x)[-1]) x[[i]] <- walk(x[[i]])
       return(x)
     }
-    stop("the formula may use + - * / ^, parentheses, numbers, the level's variables and ",
-         paste0(.compute_funs, "()", collapse = ", "), call. = FALSE)
+    stop(rule, call. = FALSE)
   }
-  list(expr = walk(e), vars = unique(used))
+  list(expr = walk(e), vars = unique(used), aggs = aggs)
+}
+
+# one summary over each unit's records at the level below (NA for a unit with no values)
+.compute_agg <- function(fun, v, unit, n_units) {
+  ok <- !is.na(v)
+  vapply(seq_len(n_units), function(u) {
+    x <- v[ok & unit == u]
+    if (fun == "count") return(as.numeric(length(x)))
+    if (!length(x) || (fun == "sd" && length(x) < 2)) return(NA_real_)
+    switch(fun, mean = mean(x), sum = sum(x), sd = stats::sd(x), min = min(x), max = max(x))
+  }, 0)
 }
 
 #' Add a variable computed from others at the same level
 #'
 #' HLMSteps' Compute variable step: for example `age - 19` and `(age - 19)^2` for a growth
-#' model centered at 19 months, or `log(momspeak)`.
+#' model centered at 19 months, or `log(momspeak)`. At level 2 and above a formula may also
+#' summarize the level below within each unit: `mean(ses)` (a school's mean SES, for
+#' within- and between-school effects), `mean(treat)` (the share treated, T-bar), `sd()`,
+#' `sum()`, `min()`, `max()` and `count()` (records with a value), missing values left out.
 #' @param data data from [hlm_data()] (two to four levels).
 #' @param level the level (1 to 4) whose data get the variable.
 #' @param name the new variable's name: letters, digits and underscores, starting with a
@@ -60,11 +90,29 @@ add_variable <- function(data, level, name, expr) {
   allv <- unlist(lapply(seq_len(nl), function(k) names(data[[paste0("l", k)]])))
   if (tolower(name) %in% tolower(allv)) stop("there is already a variable named ", name)
   df <- data[[tab]]
-  p <- .compute_parse(expr, data[[vv]])
+  # the level below, and each of its records' unit at this level
+  child <- NULL
+  if (level >= 2) {
+    cdf <- data[[paste0("l", level - 1)]]; idn <- data[[paste0("id", level)]]
+    if (!is.null(idn) && idn %in% names(cdf) && idn %in% names(df)) child <- data[[paste0("l", level - 1, "vars")]]
+  }
+  p <- .compute_parse(expr, data[[vv]], child)
+  for (k in seq_along(p$aggs)) {
+    a <- p$aggs[[k]]
+    inner <- suppressWarnings(as.numeric(eval(a$expr, cdf, baseenv())))
+    if (length(inner) == 1) inner <- rep(inner, nrow(cdf))
+    pres <- if (length(a$vars)) stats::complete.cases(cdf[, a$vars, drop = FALSE]) else rep(TRUE, nrow(cdf))
+    bad <- sum(pres & !is.finite(inner))
+    if (bad) stop("the formula is undefined (", if (bad == 1) "1 record" else paste(bad, "records"),
+                  " at the level below, e.g. the log or square root of a value at or below zero, or division by zero)")
+    inner[!pres] <- NA
+    df[[paste0(".agg", k)]] <- .compute_agg(a$fun, inner, match(cdf[[idn]], df[[idn]]), nrow(df))
+  }
   val <- suppressWarnings(eval(p$expr, df, baseenv()))
   if (length(val) == 1) val <- rep(val, nrow(df))
   val <- as.numeric(val)
-  present <- if (length(p$vars)) stats::complete.cases(df[, p$vars, drop = FALSE]) else rep(TRUE, nrow(df))
+  pv <- c(p$vars, if (length(p$aggs)) paste0(".agg", seq_along(p$aggs)))
+  present <- if (length(pv)) stats::complete.cases(df[, pv, drop = FALSE]) else rep(TRUE, nrow(df))
   bad <- sum(present & !is.finite(val))
   if (bad) stop("the formula is undefined (", if (bad == 1) "1 record" else paste(bad, "records"),
                 ", e.g. the log or square root of a value at or below zero, or division by zero)")
