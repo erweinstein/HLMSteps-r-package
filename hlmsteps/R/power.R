@@ -281,11 +281,11 @@ print.hlm_power <- function(x, ...) {
   cat("  ", sz, "\n", sep = "")
   par <- c(if (!is.null(x$rho)) paste0(G$r, " = ", f3(x$rho)), if (!is.null(x$rho2)) paste0(G$r, "2 = ", f3(x$rho2)),
            if (!is.null(x$rho3)) paste0(G$r, "3 = ", f3(x$rho3)),
-           if (!is.null(x$sd2) && (is.null(x$sites) || x$sites == "random")) paste0(G$s, "²", G$d, " = ", f3(x$sd2)),
-           if (!is.null(x$B)) paste0("B = ", f3(x$B)), if (!is.null(x$R2)) paste0("R² = ", f3(x$R2)),
+           if (!is.null(x$sd2) && (is.null(x$sites) || x$sites == "random")) paste0(G$s, "\u00b2", G$d, " = ", f3(x$sd2)),
+           if (!is.null(x$B)) paste0("B = ", f3(x$B)), if (!is.null(x$R2)) paste0("R\u00b2 = ", f3(x$R2)),
            if (!is.null(x$phi_c)) c(paste0("control probability = ", f3(x$phi_c)), paste0(G$t, " (between clusters, log odds) = ", f3(x$tau))),
            if (!is.null(x$share)) paste0("share of ", G$t, " between level-2 units = ", f3(x$share)),
-           if (x$design == "growth") c(paste0(G$t, " (growth-rate variance) = ", format(x$tau)), paste0(G$s, "² = ", format(x$sigma2))),
+           if (x$design == "growth") c(paste0(G$t, " (growth-rate variance) = ", format(x$tau)), paste0(G$s, "\u00b2 = ", format(x$sigma2))),
            paste0("P = ", formatC(x$P, format = "f", digits = 2)))
   cat("  ", paste(par, collapse = ", "), "\n", sep = "")
   if (!is.null(x$phi_e)) cat("  treatment probability = ", f3(x$phi_e), " (log odds ratio ", f3(x$delta), "), ", G$a, " = ", format(x$alpha), " (two-sided)\n", sep = "")
