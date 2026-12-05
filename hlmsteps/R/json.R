@@ -393,7 +393,9 @@ hlm_results <- function(fit) {
          effects = lapply(seq_along(h$coef), function(i) list(effect = names(h$coef)[i], coefficient = unname(h$coef[i]),
                                                               se = unname(h$se[i]), z = h$z[i], p = h$p[i])),
          deviance_homogeneous = h$deviance_hom, npar_homogeneous = h$npar_hom, chisq = h$chisq, df = h$df, p = h$p_hom),
-       homogeneity = tryCatch(homogeneity_test(fit), error = function(e) NULL),
+       # (no units with more than one record, as in a Fay-Herriot model: no test; the engine
+       # gives none either)
+       homogeneity = tryCatch({ h <- suppressWarnings(homogeneity_test(fit)); if (isTRUE(h$units > 1)) h }, error = function(e) NULL),
        exploratory = if (!is.null(sm$exploratory)) tab(as.data.frame(sm$exploratory)),
        hmlm = .hmlm_results(fit),
        tau_ci = .serve_tau_ci(fit), least_squares = .serve_ls(fit), vcov = .serve_vcov(fit),
@@ -674,6 +676,11 @@ serve <- function(input = file("stdin"), output = stdout()) {
           f <- function(n) system.file("extdata", n, package = "hlmsteps")
           d <- switch(ex,
             hsb = hlm_data(utils::read.csv(f("hsb1.csv")), utils::read.csv(f("hsb2.csv")), id2 = "id"),
+            # the schools' mean math achievement and its sampling variance (var/n): area-level
+            # estimates for a Fay-Herriot (V-known) model
+            hsb_means = { h1 <- utils::read.csv(f("hsb1.csv"))
+                          m <- stats::aggregate(mathach ~ id, h1, mean); v <- stats::aggregate(mathach ~ id, h1, function(z) stats::var(z) / length(z))
+                          hlm_data(data.frame(id = m$id, mmath = m$mathach, vmath = v$mathach), utils::read.csv(f("hsb2.csv")), id2 = "id") },
             eg = hlm_data(utils::read.csv(f("eg1.csv.gz")), utils::read.csv(f("eg2.csv.gz")), utils::read.csv(f("eg3.csv")),
                           id2 = "childid", id3 = "schoolid"),
             hmlm = hlm_data(utils::read.csv(f("sim_hmlm_l1.csv")), utils::read.csv(f("sim_hmlm_l2.csv")), id2 = "id"),

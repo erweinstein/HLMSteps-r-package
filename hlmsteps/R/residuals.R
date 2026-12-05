@@ -44,7 +44,9 @@
 #' covariance T), PV without the fixed-effects term, no PVC, and CHIPCT, MDIST, the
 #' dispersion columns and the OL columns missing. Runs with a heterogeneous
 #' level-1 variance ([level1_variance()]): the posterior uses each case's own
-#' sigma^2 (not yet checked against HLM's file).
+#' sigma^2 (not yet checked against HLM's file). Known level-1 variances (V-known
+#' models, e.g. Fay-Herriot small-area models or meta-analysis): each case's own known
+#' variance (HLM2 doesn't write these files).
 #' @param object fitted two-level model.
 #' @param compat TRUE to reproduce HLM 8.2's LNTOTVAR and MDRSVAR (no centering
 #'   at the unit mean); defaults to the model's \code{estimation(compat = )} setting.
@@ -52,7 +54,9 @@
 #' @export
 residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compat), ...) {
   fit <- object
-  if (!is.null(fit$spec$settings$vknown)) stop("residual files for models with known level-1 variances aren't available as yet")
+  # known level-1 variances (V-known; a Fay-Herriot model when each unit has one record):
+  # each case's own variance in the posterior, as for a level-1 variance model (Dec 5, 2026)
+  if (!is.null(fit$spec$settings$vknown)) { fit$hetero <- list(sigma2_i = fit$build$d[[fit$spec$settings$vknown]]); fit$sigma2 <- 1 }
   if (fit$spec$levels != 2) stop("residual files are implemented for two-level models")
   if (!identical(.or(fit$spec$settings$family, "normal"), "normal")) return(.residuals_pql(fit, 2))
   if (isTRUE(fit$build$firc) || !is.null(fit$weights)) {
@@ -267,7 +271,7 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
 #'   doesn't do this).
 #' @export
 residuals_level1 <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
-  if (!is.null(fit$spec$settings$vknown)) stop("residual files for models with known level-1 variances aren't available as yet")
+  if (!is.null(fit$spec$settings$vknown)) stop("level-1 residual files for models with known level-1 variances aren't available as yet")
   if (fit$spec$levels == 3) return(.residuals3_level1(fit))
   if (fit$spec$levels == 2 && !identical(.or(fit$spec$settings$family, "normal"), "normal")) return(.residuals_pql(fit, 1, compat = !missing(compat) && isTRUE(compat)))
   if (fit$spec$levels != 2 || !identical(fit$spec$settings$family, "normal")) stop("implemented for two-level linear models")
