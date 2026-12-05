@@ -50,3 +50,13 @@ test_that("serve() answers power requests", {
   expect_true(r$ok); expect_equal(r$result$J, 123); expect_length(r$result$curve$power, 3)
   expect_true(any(grepl("Power = ", r$result$text)))
 })
+
+test_that("type S and M errors match Gelman and Carlin (2014) and a simulation", {
+  r <- hlmsteps:::.pw_retro(2, 8.1, Inf, 0.05)
+  expect_equal(unname(round(r, 2)), c(0.24, 9.54))
+  x <- design_power("crt2", J = 20, n = 20, rho = 0.2, delta = 0.25)
+  set.seed(1); e <- x$delta + x$se * rt(1e6, x$df); sig <- abs(e) > qt(0.975, x$df) * x$se
+  expect_equal(x$type_s, mean(e[sig] < 0), tolerance = 0.05)
+  expect_equal(x$exaggeration, mean(abs(e[sig])) / x$delta, tolerance = 0.01)
+  expect_lt(design_power("crt2", J = 200, n = 20, rho = 0.2, delta = 0.25)$exaggeration, 1.05)
+})

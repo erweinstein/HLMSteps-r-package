@@ -40,8 +40,12 @@ an object of class \code{hlm_power}: the design, every parameter, \code{power},
 \code{delta}, \code{lambda}, \code{df}, \code{se} (the SE of the estimated effect), the
 minimum detectable effect \code{mdes} at the target power (0.80 unless \code{power} was
 given; for binary designs also \code{mdes_phi_e}), \code{reliability} for
-\code{"growth"}, and for multisite designs with random sites \code{variance_test} (the
-power of the test that the effect varies over sites).
+\code{"growth"}, \code{type_s} and \code{exaggeration} (Gelman & Carlin's type S and
+type M errors: if the true effect is \code{delta}, the probability that a statistically
+significant estimate has the wrong sign, and the factor by which significant estimates
+exceed the true effect on average, with the estimate taken as \code{delta + se * T},
+T ~ t(df)), and for multisite designs with random sites \code{variance_test} (the power of
+the test that the effect varies over sites).
 }
 \description{
 The designs of Raudenbush's Optimal Design software (Spybrook et al., 2011):
@@ -95,6 +99,9 @@ design_power("mst", J = 20, n = 20, sd2 = 0.01, B = 0.3, power = 0.8)  # MDES
 design_power("crt2b", n = 200, phi_c = 0.6, phi_e = 0.75, tau_range = c(0.2, 0.8), power = 0.8)
 }
 \references{
+Gelman, A., & Carlin, J. (2014). Beyond power calculations: Assessing type S (sign) and
+type M (magnitude) errors. Perspectives on Psychological Science, 9(6), 641-651.
+
 Spybrook, J., Bloom, H., Congdon, R., Hill, C., Martinez, A., & Raudenbush, S. W.
 (2011). Optimal Design Plus Empirical Evidence: Documentation for the "Optimal Design"
 software, version 3.0. William T. Grant Foundation.
