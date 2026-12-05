@@ -706,6 +706,13 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         power = .serve_power(req),
         reliability = .serve_reliability(store, req),
+        simulate = {
+          sm <- simulate_model(fit_for(req), nsim = .or(req$nsim, 100), gamma = if (length(req$gamma)) unlist(req$gamma),
+                               tau = if (length(req$tau)) unlist(req$tau), sigma2 = req$sigma2, alpha = .or(req$alpha, 0.05), seed = .or(req$seed, 1))
+          rows <- function(d) lapply(seq_len(nrow(d)), function(i) lapply(as.list(d[i, , drop = FALSE]), function(v) unname(v)))
+          list(fixed = rows(sm$fixed), variance = rows(sm$variance), nsim = sm$nsim, failed = sm$failed, not_converged = sm$not_converged,
+               J = sm$J, n = sm$n, family = sm$family, text = as.list(utils::capture.output(print(sm))))
+        },
         propensity = {
           nm <- .or(req$data, "data"); d <- .get_data(store, nm)
           d <- propensity_weights(d, req$treatment, unlist(req$covariates), random = isTRUE(req$random), k = .or(req$k, 5),
