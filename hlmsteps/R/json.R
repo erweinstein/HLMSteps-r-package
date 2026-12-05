@@ -678,6 +678,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
             hsb = hlm_data(utils::read.csv(f("hsb1.csv")), utils::read.csv(f("hsb2.csv")), id2 = "id"),
             # the schools' mean math achievement and its sampling variance (var/n): area-level
             # estimates for a Fay-Herriot (V-known) model
+            meta = hlm_data(utils::read.csv(f("meta1.csv")), utils::read.csv(f("meta2.csv")), id2 = "study"),
             ema = hlm_data(utils::read.csv(f("ema1.csv")), utils::read.csv(f("ema2.csv")), id2 = "id"),
             hsb_means = { h1 <- utils::read.csv(f("hsb1.csv"))
                           m <- stats::aggregate(mathach ~ id, h1, mean); v <- stats::aggregate(mathach ~ id, h1, function(z) stats::var(z) / length(z))
@@ -714,6 +715,13 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         power = .serve_power(req),
         reliability = .serve_reliability(store, req),
+        meta_analysis = {
+          m <- meta_analysis(hlm_spec_from_list(req$model, .get_data(store, req$data)), variance = if (length(req$variance) && nzchar(req$variance)) req$variance else req$model$known_variance,
+                             method = .or(req$method, "REML"))
+          rows <- function(d) lapply(seq_len(nrow(d)), function(i) lapply(as.list(d[i, , drop = FALSE]), function(v) unname(v)))
+          list(fixed = rows(m$fixed), tau = m$tau, sigma2_w = m$sigma2_w, typical_v = m$typical_v, i2 = as.list(m$i2), deviance = m$deviance,
+               npar = m$npar, tests = rows(m$tests), k = m$k, J = m$J, method = m$method, outcome = m$outcome, text = as.list(.m3_lines(m)))
+        },
         poststratify = {
           p <- poststratify(fit_for(req), .read_any(req$cells), unit = if (length(req$unit) && nzchar(req$unit)) req$unit, count = .or(req$count, "N"), conf = .or(req$conf, 0.95))
           y <- as.data.frame(unclass(p))
