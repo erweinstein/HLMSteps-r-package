@@ -28,6 +28,7 @@
 #' @export
 hlm_spec_from_list <- function(x, data) {
   if (is.null(x$outcome)) stop("the model needs an outcome")
+  x <- .canon_names(x, data)
   spec <- hlm_model(data, x$outcome)
   ds <- x$distribution
   if (!is.null(ds$family) && !identical(ds$family, "normal")) {
@@ -514,6 +515,7 @@ hlm_results <- function(fit) {
     else list(name = v, n = sum(!is.na(x)))
   }))), vapply(lv, `[[`, "", "name")) |>
     c(list(missing = .or(d$missing, "delete now"), n_deleted = .or(d$n_deleted, 0)),
+      if (length(d$empty)) list(empty = as.list(d$empty)),
       if (crossed) list(crossed = TRUE, row_id = d$row_id, col_id = d$col_id, kind = .or(d$levels, "crossed"),
                         cluster_id = d$clus_id, id2 = d$id2),
       if (!is.null(d$mdm_type)) list(mdm = list(type = d$mdm_type, occasion = as.list(d$mdm_occasion),
@@ -657,8 +659,10 @@ serve <- function(input = file("stdin"), output = stdout()) {
             l3 <- if (!is.null(req$level3)) .read_any(req$level3)
             l4 <- if (!is.null(req$level4)) .read_any(req$level4)
           }
-          d <- if (mdm) hlm_data_mdm(req$level1) else if (!is.null(l4)) hlm_data(l1, l2, l3, id2 = req$id2, id3 = req$id3, level4 = l4, id4 = req$id4)
-               else hlm_data(l1, l2, l3, id2 = req$id2, id3 = req$id3, missing = .or(req$missing, "delete now"))
+          # (the level-2 file's own name for the level-2 ID, when it differs)
+          id2 <- if (!is.null(req$id2_level2) && nzchar(req$id2_level2) && !identical(req$id2_level2, req$id2)) c(req$id2, req$id2_level2) else req$id2
+          d <- if (mdm) hlm_data_mdm(req$level1) else if (!is.null(l4)) hlm_data(l1, l2, l3, id2 = id2, id3 = req$id3, level4 = l4, id4 = req$id4)
+               else hlm_data(l1, l2, l3, id2 = id2, id3 = req$id3, missing = .or(req$missing, "delete now"))
           assign(.or(req$name, "data"), d, envir = store); store$.fit_key <- NULL
           # an HLM2 MDM file made with a spatial dependence file holds the neighbours too
           store$.neighbors <- d$mdm_neighbors
@@ -701,6 +705,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
           list(units = nrow(nb), columns = as.list(names(nb)))
         },
         power = .serve_power(req),
+        reliability = .serve_reliability(store, req),
         propensity = {
           nm <- .or(req$data, "data"); d <- .get_data(store, nm)
           d <- propensity_weights(d, req$treatment, unlist(req$covariates), random = isTRUE(req$random), k = .or(req$k, 5),
@@ -1076,4 +1081,61 @@ serve <- function(input = file("stdin"), output = stdout()) {
     out$curve <- list(vary = req$curve$vary, values = as.list(cv[[1]]), power = as.list(cv$power))
   }
   out
+}
+
+# Reliability of a setting-level measure (Shin & Raudenbush, 2012): planning from variance
+# components ("plan") or the analysis of a G study's ratings in the loaded data ("gstudy").
+.serve_reliability <- function(store, req) {
+  num <- function(v, d = NULL) if (is.null(v)) d else as.numeric(unlist(v))
+  if (identical(req$mode, "gstudy")) {
+    d <- .get_data(store, .or(req$data, "data"))
+    x <- reliability_gstudy(d, req$score, req$setting, req$rater, req$block, lambda0 = num(req$lambda0, 0.5),
+                            conf = num(req$conf, 0.95), alpha = num(req$alpha, 0.05),
+                            n_d = num(req$n_d, c(5, 10, 15)), K_d = num(req$K_d, c(1, 2, 3, 4, 8)))
+    out <- list(mode = "gstudy", n = x$n, J = x$J, K = x$K, B = x$B, components = as.list(x$components),
+                reliability = x$reliability, ci = x$ci, df1 = x$df1, df2 = x$df2, F = x$F, p = x$p)
+  } else {
+    args <- list(sa2 = num(req$sa2), sab2 = num(req$sab2), s2 = num(req$s2), n = num(req$n), K = num(req$K), J = num(req$J),
+                 B = num(req$B, 1), K_test = num(req$K_test), lambda0 = num(req$lambda0, 0.5),
+                 alpha = num(req$alpha, 0.05), conf = num(req$conf, 0.95), power = num(req$power, 0.8))
+    # the size to solve for ("solve": n, K, J or B; otherwise the power)
+    if (!is.null(req$solve) && req$solve %in% c("n", "K", "J", "B")) args[req$solve] <- list(NULL)
+    for (s in c("n", "K", "J")) if (is.null(args[[s]]) && !identical(req$solve, s)) stop("give ", s, call. = FALSE)
+    x <- do.call(reliability_plan, args)
+    out <- list(mode = "plan", n = x$n, K = x$K, J = x$J, B = x$B, K_test = x$K_test, reliability = x$lambda,
+                power = x$power, detectable = x$detectable, expected_ci = x$expected_ci, df1 = x$df1, df2 = x$df2,
+                solved = x$solved)
+    if (!is.null(req$curve) && length(req$curve$values)) {
+      vary <- req$curve$vary; vals <- as.numeric(unlist(req$curve$values))
+      pts <- lapply(vals, function(v) { a <- list(sa2 = x$sa2, sab2 = x$sab2, s2 = x$s2, n = x$n, K = x$K, J = x$J, B = x$B,
+        K_test = num(req$K_test), lambda0 = x$lambda0, alpha = x$alpha, conf = x$conf, power = x$target); a[[vary]] <- v
+        y <- do.call(reliability_plan, a); c(y$lambda, y$power, y$expected_ci) })
+      out$curve <- list(vary = vary, values = as.list(vals), reliability = lapply(pts, `[`, 1), power = lapply(pts, `[`, 2),
+                        lower = lapply(pts, `[`, 3), upper = lapply(pts, `[`, 4))
+    }
+  }
+  out$text <- utils::capture.output(print(x))
+  out
+}
+
+# A model list's variable names written in the data's own case (SPSS's names are
+# case-insensitive, and the built-in engine matches them so): the outcome, level-1
+# variables and coefficients, and each level's predictors.
+.canon_names <- function(x, data) {
+  if (!inherits(data, "hlm_data")) return(x)
+  canon <- function(v, pool) {
+    if (is.null(v) || !is.character(v)) return(v)
+    vapply(v, function(a) { if (a %in% pool) return(a); i <- which(tolower(pool) == tolower(a)); if (length(i) == 1) pool[i] else a }, "", USE.NAMES = FALSE)
+  }
+  l1 <- data$l1vars; l2 <- data$l2vars; l3 <- data$l3vars
+  x$outcome <- canon(x$outcome, l1)
+  fix <- function(recs, fields_l1, pred_pool) lapply(recs, function(e) {
+    for (f in fields_l1) if (!is.null(e[[f]])) e[[f]] <- canon(unlist(e[[f]]), c(l1, if (f == "l2coef") l2))
+    if (!is.null(e$predictors)) e$predictors <- as.list(canon(unlist(e$predictors), pred_pool))
+    e
+  })
+  if (length(x$level1)) x$level1 <- fix(.as_records(x$level1), "var", NULL)
+  if (length(x$level2)) x$level2 <- fix(.as_records(x$level2), "coef", l2)
+  if (length(x$level3)) x$level3 <- fix(.as_records(x$level3), c("coef", "l2coef"), l3)
+  x
 }

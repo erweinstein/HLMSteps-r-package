@@ -26,10 +26,40 @@
 hlm_data <- function(level1, level2 = NULL, level3 = NULL, id2, id3 = NULL,
                      l1vars = NULL, l2vars = NULL, l3vars = NULL,
                      missing = c("delete now", "keep"), level4 = NULL, id4 = NULL) {
-  if (!is.null(id4)) return(.hlm4_data(level1, level2, level3, level4, id2, id3, id4))
-  missing <- match.arg(missing)
   level1 <- as.data.frame(level1)
-  stopifnot(id2 %in% names(level1))
+  # the level-2 ID may have another name in the level-2 file, as HLM's MDM step allows:
+  # id2 = c(level-1 file's name, level-2 file's name)
+  if (length(id2) == 2) {
+    if (!is.null(level2)) {
+      level2 <- as.data.frame(level2)
+      if (!id2[2] %in% names(level2)) stop("the level-2 file has no column ", id2[2], call. = FALSE)
+      if (id2[1] != id2[2] && id2[1] %in% names(level2)) stop("the level-2 file has both ", id2[1], " and ", id2[2], call. = FALSE)
+      names(level2)[names(level2) == id2[2]] <- id2[1]
+    }
+    id2 <- id2[1]
+  }
+  # ID columns match case-insensitively across files (SPSS names do: SCHOOL_ID and school_id)
+  fix_id <- function(df, id) {
+    if (is.null(df) || is.null(id) || id %in% names(df)) return(df)
+    df <- as.data.frame(df); i <- which(tolower(names(df)) == tolower(id))
+    if (length(i) == 1) names(df)[i] <- id
+    df
+  }
+  for (id in c(id2, id3, id4)) { level1 <- fix_id(level1, id); level2 <- fix_id(level2, id); level3 <- fix_id(level3, id); level4 <- fix_id(level4, id) }
+  # columns with no data at all (SPSS's empty VAR00001 ...) are left out, as a student would
+  # leave them out of HLM's MDM step, unless they are asked for
+  empty <- character(0)
+  drop_empty <- function(df, keep_named) {
+    if (is.null(df)) return(df)
+    df <- as.data.frame(df)
+    e <- setdiff(names(df)[vapply(df, function(x) all(is.na(x) | (is.character(x) & !nzchar(trimws(x)))), TRUE)], c(id2, id3, id4, keep_named))
+    if (length(e)) { empty <<- unique(c(empty, e)); df <- df[, setdiff(names(df), e), drop = FALSE] }
+    df
+  }
+  level1 <- drop_empty(level1, l1vars); level2 <- drop_empty(level2, l2vars); level3 <- drop_empty(level3, l3vars); level4 <- drop_empty(level4, NULL)
+  if (!is.null(id4)) { x <- .hlm4_data(level1, level2, level3, level4, id2, id3, id4); if (length(empty)) x$empty <- empty; return(x) }
+  missing <- match.arg(missing)
+  if (!id2 %in% names(level1)) stop("the level-1 file has no column ", id2, call. = FALSE)
   three <- !is.null(id3)
   if (three) stopifnot(id3 %in% names(level1))
   if (is.null(level2)) {
@@ -39,7 +69,10 @@ hlm_data <- function(level1, level2 = NULL, level3 = NULL, id2, id3 = NULL,
                                            paste(l2vars, collapse = ", "))
   }
   level2 <- as.data.frame(level2)
-  stopifnot(id2 %in% names(level2))
+  if (!id2 %in% names(level2)) stop("the level-2 file has no column ", id2, call. = FALSE)
+  # IDs match as HLM matches them: text IDs without the blanks SPSS pads them with, and a
+  # numeric ID in one file matches the same number written as text in the other
+  k <- .id_match(level1[[id2]], level2[[id2]]); level1[[id2]] <- k[[1]]; level2[[id2]] <- k[[2]]
   if (three) {
     if (is.null(level3)) {
       if (is.null(l3vars)) l3vars <- character(0)
@@ -106,6 +139,7 @@ hlm_data <- function(level1, level2 = NULL, level3 = NULL, id2, id3 = NULL,
   out <- list(l1 = d1, l2 = d2, l3 = d3, id2 = id2, id3 = id3, levels = if (three) 3 else 2,
               l1vars = l1vars, l2vars = l2vars, l3vars = if (three) l3vars else character(0),
               n_deleted = n_deleted, n_deleted2 = n_deleted2, n_deleted3 = n_deleted3, missing = missing)
+  if (length(empty)) out$empty <- empty
   class(out) <- "hlm_data"
   out
 }
@@ -138,4 +172,17 @@ print.hlm_data <- function(x, ...) {
   show("LEVEL-1", x$l1, x$l1vars); show("LEVEL-2", x$l2, x$l2vars)
   if (x$levels == 3) show("LEVEL-3", x$l3, x$l3vars)
   invisible(x)
+}
+
+# Two files' ID columns made comparable: text trimmed of blanks; text holding numbers
+# compared as numbers with a numeric ID in the other file.
+.id_match <- function(a, b) {
+  tr <- function(x) if (is.character(x) || is.factor(x)) trimws(as.character(x)) else x
+  a <- tr(a); b <- tr(b)
+  num_ok <- function(x) is.numeric(x) || all(is.na(x) | !is.na(suppressWarnings(as.numeric(x))))
+  if (is.numeric(a) != is.numeric(b)) {
+    if (num_ok(a) && num_ok(b)) { a <- as.numeric(a); b <- as.numeric(b) }
+    else { a <- as.character(a); b <- as.character(b) }
+  }
+  list(a, b)
 }
