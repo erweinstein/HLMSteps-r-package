@@ -171,7 +171,7 @@
       same <- if (three) outer(gl[i], gl[i], "==") else matrix(TRUE, length(i), length(i))
       G2 <- (Zj %*% Tm %*% t(Zj)) * same
       V <- diag(length(i)) + G2 + (if (q3) Z3j %*% T3 %*% t(Z3j) else 0)
-      Ve <- solve(V, e[i])
+      Ve <- tryCatch(solve(V, e[i]), error = function(err) stop("PQL estimation failed: the estimates diverged (try fewer random effects or a Bayesian fit)", call. = FALSE))
       part <- if (qq) ((Z[i, , drop = FALSE] %*% Tm %*% t(Zj)) * same) %*% Ve else 0
       if (q3) part <- part + Z3[i, , drop = FALSE] %*% T3 %*% t(Z3j) %*% Ve
       rpn[i] <- part

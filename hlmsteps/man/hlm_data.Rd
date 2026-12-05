@@ -26,7 +26,11 @@ level-2 variables are taken from `level1` and must be constant within units).}
 
 \item{level3}{data frame with one row per level-3 unit (three-level models only).}
 
-\item{id2}{name of the level-2 ID variable (in `level1` and `level2`).}
+\item{id2}{name of the level-2 ID variable (in `level1` and `level2`), or
+\code{c(level-1 name, level-2 name)} when the level-2 file names it differently, as HLM's
+MDM step allows. IDs match as HLM matches them: column names in any case, text IDs without
+the blanks SPSS pads them with, and numbers stored as text matching numbers. Columns with
+no data at all are left out (and listed in the result's \code{empty}).}
 
 \item{id3}{name of the level-3 ID variable (three-level models only; in all files).}
 
