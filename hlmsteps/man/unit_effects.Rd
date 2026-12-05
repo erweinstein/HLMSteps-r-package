@@ -32,7 +32,7 @@ Bayes estimates).
 }
 \description{
 Each level-2 unit's empirical Bayes estimate of a random coefficient with its posterior
-SD (the square root of the residual file's PV) and interval; the posterior expected rank
+SD (the square root of the residual file's PVC for the coefficient, PV for the random effect, or PV where the file has no PVC, as under ML) and interval; the posterior expected rank
 (Laird & Louis, 1989; 1 is the highest), so that a unit whose estimate is high but
 uncertain does not rank as if it were sure; the percentile of that rank; the probability
 that the unit's true value exceeds a threshold; and the constrained Bayes estimate (Louis,

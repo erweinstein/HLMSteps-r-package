@@ -1,7 +1,8 @@
 #' Unit-specific effects: estimates, uncertainty and rankings
 #'
 #' Each level-2 unit's empirical Bayes estimate of a random coefficient (the residual
-#' file's EC column) with its posterior SD (the square root of PV) and interval; the
+#' file's EC column) with its posterior SD (the square root of PVC for the coefficient,
+#' PV for the random effect, or PV where the file has no PVC) and interval; the
 #' posterior expected rank (Laird & Louis, 1989; 1 is the highest), so that a unit whose
 #' estimate is high but uncertain does not rank as if it were sure; the percentile of that
 #' rank; the probability that the unit's true value exceeds a threshold; and the
@@ -37,13 +38,16 @@
 unit_effects <- function(fit, coef = "intercept", scale = c("coefficient", "random effect"), threshold = NULL, conf = 0.95) {
   scale <- match.arg(scale)
   r <- residuals(fit)
-  ec <- grep("^EC", names(r), value = TRUE)
-  nm <- if (tolower(coef) == "intercept") ec[1] else paste0("EC", toupper(coef))
-  q <- match(nm, ec) - 1
-  if (is.na(q)) stop("'", coef, "' is not a random coefficient", call. = FALSE)
-  pv <- paste0("PV", q, q)
+  rand <- colnames(fit$build$Z2)
+  target <- if (tolower(coef) %in% c("intercept", "intrcpt", "intrcpt1")) "INTRCPT" else toupper(coef)
+  if (!target %in% rand) stop("'", coef, "' is not a random coefficient", call. = FALSE)
+  # the PV columns are numbered as HLM2 numbers the coefficients (.pv_index()); on the
+  # coefficient scale the posterior variance is PVC, which carries the fixed effects'
+  # uncertainty as it enters the coefficient (W - B), where the file has it (not under ML)
+  k <- .pv_index(fit$spec, target)
+  pv <- paste0(if (scale == "coefficient" && paste0("PVC", k, k) %in% names(r)) "PVC" else "PV", k, k)
   if (!pv %in% names(r)) stop("no posterior variance for '", coef, "'", call. = FALSE)
-  cn <- sub("^EC", "", nm)
+  cn <- if (target == "INTRCPT") "INTRCPT1" else target
   col <- function(p) if (paste0(p, cn) %in% names(r)) r[[paste0(p, cn)]] else rep(NA_real_, nrow(r))
   fv <- col("FV"); eb <- col("EB"); ol <- col("OL")
   # the unit's coefficient (its fitted value plus its random effect) or the random effect alone
