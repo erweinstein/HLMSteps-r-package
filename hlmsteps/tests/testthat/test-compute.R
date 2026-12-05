@@ -31,3 +31,15 @@ test_that("summaries of the level below give unit means, counts and SDs", {
   expect_error(add_variable(d, 1, "z", "mean(ses)"), "level 2 or above")
   expect_error(add_variable(d, 2, "z", "mean(nope)"), "at the level below")
 })
+
+test_that("lag() takes earlier records within each unit of the level above", {
+  d1 <- data.frame(id = c(1, 1, 1, 2, 2, 3), t = c(0, 1, 2, 0, 1, 0), y = c(5, 7, 8, 2, 4, 9))
+  d <- hlm_data(d1, data.frame(id = 1:3, g = c(1, 0, 1)), id2 = "id")
+  d <- add_variable(d, 1, "dy", "y - lag(y)")
+  d <- add_variable(d, 1, "y2", "lag(y, 2)")
+  expect_equal(d$l1$dy, c(NA, 2, 1, NA, 2, NA))
+  expect_equal(d$l1$y2, c(NA, NA, 5, NA, NA, NA))
+  expect_error(add_variable(d, 2, "z", "lag(g)"), "below the top level")
+  expect_error(add_variable(d, 1, "z", "lag(y, 0)"), "whole number of 1 or more")
+  expect_error(add_variable(d, 2, "z", "mean(lag(y))"), "may use")
+})

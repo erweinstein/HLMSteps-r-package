@@ -10,18 +10,36 @@
 # effects, T-bar as a covariate, and so on
 .compute_aggs <- c("mean", "sum", "sd", "min", "max", "count")
 
-.compute_rule <- function(aggs) paste0("the formula may use + - * / ^, parentheses, numbers, the level's variables and ",
-  paste0(.compute_funs, "()", collapse = ", "), if (aggs) paste0(", and ", paste0(.compute_aggs, "()", collapse = ", "),
+.compute_rule <- function(aggs, lag = FALSE) paste0("the formula may use + - * / ^, parentheses, numbers, the level's variables and ",
+  paste0(c(.compute_funs, if (lag) "lag"), "()", collapse = ", "), if (aggs) paste0(", and ", paste0(.compute_aggs, "()", collapse = ", "),
   " of the level below"))
+
+.compute_lag_top <- "lag() takes an earlier record within each unit of the level above: compute it below the top level"
+.compute_lag_k <- "lag()'s second number, how many records back, must be a whole number of 1 or more"
 
 # the expression checked and its variables resolved to the level's names; `child`, the
 # variables of the level below (NULL at level 1), allows the summaries, whose formulas
-# are kept in `aggs` and replaced by the names .agg1, .agg2, ...
-.compute_parse <- function(expr, vars, child = NULL, where = "at this level") {
+# are kept in `aggs` and replaced by the names .agg1, .agg2, ...; `lag` TRUE (below the
+# top level) allows lag(formula) and lag(formula, k), the formula's value k records back
+# within the unit above, kept in `lags` and replaced by .lag1, .lag2, ... (FALSE: the top
+# level; NA: inside a summary or a lag, where lag() is not one of the functions)
+.compute_parse <- function(expr, vars, child = NULL, where = "at this level", lag = NA) {
   e <- tryCatch(str2lang(expr), error = function(err) stop("the formula can't be read", call. = FALSE))
-  used <- character(0); aggs <- list()
-  rule <- .compute_rule(!is.null(child))
+  used <- character(0); aggs <- list(); lags <- list()
+  rule <- .compute_rule(!is.null(child), isTRUE(lag))
   walk <- function(x) {
+    if (is.call(x) && identical(as.character(x[[1]]), "lag") && !is.na(lag)) {
+      if (!lag) stop(.compute_lag_top, call. = FALSE)
+      if (!length(x) %in% 2:3) stop(rule, call. = FALSE)
+      k <- 1
+      if (length(x) == 3) {
+        k <- x[[3]]
+        if (!is.numeric(k) || length(k) != 1 || k < 1 || k != round(k)) stop(.compute_lag_k, call. = FALSE)
+      }
+      inner <- .compute_parse(paste(deparse(x[[2]]), collapse = " "), vars, where = where)
+      lags[[length(lags) + 1]] <<- list(expr = inner$expr, vars = inner$vars, k = as.integer(k))
+      return(as.name(paste0(".lag", length(lags))))
+    }
     if (is.call(x) && as.character(x[[1]]) %in% .compute_aggs) {
       if (is.null(child)) stop(paste0(.compute_aggs, "()", collapse = ", "), " summarize the level below: compute them at level 2 or above", call. = FALSE)
       if (length(x) != 2) stop(rule, call. = FALSE)
@@ -45,7 +63,19 @@
     }
     stop(rule, call. = FALSE)
   }
-  list(expr = walk(e), vars = unique(used), aggs = aggs)
+  out <- walk(e)
+  list(expr = out, vars = unique(used), aggs = aggs, lags = lags)
+}
+
+# the value k records back within each unit (records in file order; missing for a unit's
+# first k records)
+.compute_lag <- function(v, unit, k) {
+  out <- rep(NA_real_, length(v))
+  for (u in unique(unit)) {
+    r <- which(unit == u)
+    if (length(r) > k) out[r[(k + 1):length(r)]] <- v[r[seq_len(length(r) - k)]]
+  }
+  out
 }
 
 # one summary over each unit's records at the level below (NA for a unit with no values)
@@ -66,6 +96,11 @@
 #' summarize the level below within each unit: `mean(ses)` (a school's mean SES, for
 #' within- and between-school effects), `mean(treat)` (the share treated, T-bar), `sd()`,
 #' `sum()`, `min()`, `max()` and `count()` (records with a value), missing values left out.
+#' Below the top level, `lag(y)` is the value of `y` (or of a formula) on the record before
+#' within the same unit of the level above, and `lag(y, k)` the value k records back, with
+#' the records in the order of the data file (so sort a longitudinal file by occasion within
+#' person): `y - lag(y)` is the change since the last occasion, and `lag(y)` a lagged
+#' outcome. A unit's first k records get a missing value.
 #' @param data data from [hlm_data()] (two to four levels).
 #' @param level the level (1 to 4) whose data get the variable.
 #' @param name the new variable's name: letters, digits and underscores, starting with a
@@ -96,7 +131,19 @@ add_variable <- function(data, level, name, expr) {
     cdf <- data[[paste0("l", level - 1)]]; idn <- data[[paste0("id", level)]]
     if (!is.null(idn) && idn %in% names(cdf) && idn %in% names(df)) child <- data[[paste0("l", level - 1, "vars")]]
   }
-  p <- .compute_parse(expr, data[[vv]], child)
+  idp <- if (level < nl) data[[paste0("id", level + 1)]] else NULL
+  p <- .compute_parse(expr, data[[vv]], child, lag = !is.null(idp) && idp %in% names(df))
+  for (k in seq_along(p$lags)) {
+    a <- p$lags[[k]]
+    inner <- suppressWarnings(as.numeric(eval(a$expr, df, baseenv())))
+    if (length(inner) == 1) inner <- rep(inner, nrow(df))
+    pres <- if (length(a$vars)) stats::complete.cases(df[, a$vars, drop = FALSE]) else rep(TRUE, nrow(df))
+    bad <- sum(pres & !is.finite(inner))
+    if (bad) stop("the formula is undefined (", if (bad == 1) "1 record" else paste(bad, "records"),
+                  ", e.g. the log or square root of a value at or below zero, or division by zero)")
+    inner[!pres] <- NA
+    df[[paste0(".lag", k)]] <- .compute_lag(inner, df[[idp]], a$k)
+  }
   for (k in seq_along(p$aggs)) {
     a <- p$aggs[[k]]
     inner <- suppressWarnings(as.numeric(eval(a$expr, cdf, baseenv())))
@@ -111,7 +158,8 @@ add_variable <- function(data, level, name, expr) {
   val <- suppressWarnings(eval(p$expr, df, baseenv()))
   if (length(val) == 1) val <- rep(val, nrow(df))
   val <- as.numeric(val)
-  pv <- c(p$vars, if (length(p$aggs)) paste0(".agg", seq_along(p$aggs)))
+  pv <- c(p$vars, if (length(p$aggs)) paste0(".agg", seq_along(p$aggs)),
+          if (length(p$lags)) paste0(".lag", seq_along(p$lags)))
   present <- if (length(pv)) stats::complete.cases(df[, pv, drop = FALSE]) else rep(TRUE, nrow(df))
   bad <- sum(present & !is.finite(val))
   if (bad) stop("the formula is undefined (", if (bad == 1) "1 record" else paste(bad, "records"),
