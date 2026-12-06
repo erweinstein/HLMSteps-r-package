@@ -70,7 +70,12 @@ test_that("MDM files report the version of HLM that wrote them", {
   out <- withr::local_tempfile(fileext = ".mdm")
   write_mdm(hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id"), out)
   expect_equal(read_mdm(out)$version, 8.2)
-  b <- readBin(out, "raw", file.size(out)); b[7:10] <- writeBin(5.4, raw(), size = 4, endian = "little")
+  # (HLM 5.x's HLM2 files are read since Dec 4; other modules' older files are refused)
+  h1 <- read.csv(x("hsb1.csv")); h2 <- read.csv(x("hsb2.csv")); h2$dist <- as.integer(factor(h2$id)) %% 8 + 1
+  h1$dist <- h2$dist[match(h1$id, h2$id)]
+  out3 <- withr::local_tempfile(fileext = ".mdm")
+  write_mdm(hlm_data(h1, h2, data.frame(dist = 1:8, d = 0), id2 = "id", id3 = "dist"), out3)
+  b <- readBin(out3, "raw", file.size(out3)); b[7:10] <- writeBin(5.4, raw(), size = 4, endian = "little")
   old <- withr::local_tempfile(fileext = ".mdm"); writeBin(b, old)
   expect_error(read_mdm(old), "HLM 5.4")
 })
