@@ -13,7 +13,9 @@ random-effect draws).}
 
 \item{type}{"conditional" (new level-1 outcomes for the same units, given their
 random effects) or "new_units" (random effects drawn afresh from tau, as for
-new units of the same kind; two- and three-level and HCM2 models).}
+new units of the same kind: at every level, or every classification of a crossed or
+multiple-membership model; in HMLM fits new persons' effects with their level-1 errors).
+Linear models with sampling weights are replicated on the data's own scale.}
 
 \item{seed}{seed for the random numbers (NULL: the current state).}
 }
