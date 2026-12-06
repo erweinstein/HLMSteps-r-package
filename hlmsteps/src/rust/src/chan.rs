@@ -253,6 +253,7 @@ pub enum Family {
 
 /// kind codes of ordinal observations: which cumulative arguments the probability uses
 pub const ORD_LOW: u8 = 0;
+#[allow(dead_code)]
 pub const ORD_MID: u8 = 1;
 pub const ORD_TOP: u8 = 2;
 
@@ -306,6 +307,7 @@ fn zero_ll(zeta: f64, c: f64, cg: &[f64], chh: &[f64], z: usize, d: &mut [f64], 
 }
 
 impl Family {
+    #[allow(dead_code)]
     pub fn channels(&self, ncat: usize) -> usize {
         match self {
             Family::Binary(_) | Family::Poisson => 1,
@@ -436,7 +438,7 @@ pub fn obs_ll(fam: &Family, y: f64, nt: f64, kind: u8, ch: &[f64], d: &mut [f64]
 
 // ------------------------------------------------------------------ small linear algebra (column-major)
 
-fn chol(a: &[f64], n: usize) -> Option<Vec<f64>> {
+pub fn chol(a: &[f64], n: usize) -> Option<Vec<f64>> {
     let mut l = vec![0.0; n * n];
     for j in 0..n {
         let mut s = a[j + j * n];
@@ -488,7 +490,7 @@ fn chol_inv(l: &[f64], n: usize) -> Vec<f64> {
 }
 
 /// the symmetric eigenvalues of a (Jacobi rotations), for the Levenberg-Marquardt shift
-fn min_eigen(a: &[f64], n: usize) -> f64 {
+pub fn min_eigen(a: &[f64], n: usize) -> f64 {
     let mut m = a.to_vec();
     for _ in 0..100 {
         let mut off = 0.0;
@@ -530,7 +532,7 @@ fn min_eigen(a: &[f64], n: usize) -> f64 {
 }
 
 /// solve A x = b for symmetric A by Gaussian elimination with partial pivoting
-fn solve_sym(a: &[f64], n: usize, b: &[f64]) -> Option<Vec<f64>> {
+pub fn solve_sym(a: &[f64], n: usize, b: &[f64]) -> Option<Vec<f64>> {
     let mut m = a.to_vec();
     let mut x = b.to_vec();
     for c in 0..n {

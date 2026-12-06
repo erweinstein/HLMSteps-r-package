@@ -22,7 +22,9 @@ outcome_distribution(
 (a count, log link), "multinomial", "ordinal", or (not in HLM) "negbin" (a count
 with variance mu + alpha mu^2, alpha estimated), "zip" (zero-inflated Poisson) or
 "zinb" (zero-inflated negative binomial), two-level models fitted by full ML with
-adaptive quadrature or the Laplace approximation at each unit's posterior mode (see
+adaptive quadrature or the Laplace approximation at each unit's posterior mode, and
+two-way cross-classified and multiple-membership models by the sparse Laplace
+approximation (see
 \code{\link[=zero_inflation]{zero_inflation()}} for the model of the excess zeros,
 \code{\link[=estimation]{estimation()}} for the methods).}
 

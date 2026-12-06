@@ -30,6 +30,9 @@ crossed_spec_from_list <- function(x, data) {
   if (!is.null(fam) && !identical(fam, "normal"))
     spec <- outcome_distribution(spec, fam, exposure = ds$exposure, trials = ds$trials,
                                  categories = ds$categories, overdispersion = isTRUE(ds$overdispersion))
+  if (isTRUE(fam %in% c("zip", "zinb")) && !is.null(ds$zero_inflation))
+    spec <- zero_inflation(spec, predictors = as.character(unlist(ds$zero_inflation$predictors)), random = isTRUE(ds$zero_inflation$random))
+  if (!is.null(x$estimation$snuts)) spec$settings$snuts <- x$estimation$snuts
   for (v in .as_records(x$level1)) spec <- level1_crossed(spec, v$var, center = .or(v$center, "none"))
   ch <- function(z) as.character(unlist(z))
   rc <- function(spec, coef, e, l2coef = NULL)
@@ -83,7 +86,8 @@ crossed_spec_to_list <- function(spec) {
     out })
   st <- spec$settings
   dist <- if (!is.null(st$family)) Filter(Negate(is.null), list(family = st$family, trials = st$trials, exposure = st$exposure,
-                                                              categories = st$categories, overdispersion = st$overdispersion))
+                                                              categories = st$categories, overdispersion = st$overdispersion,
+                                                              zero_inflation = if (!is.null(st$zi)) list(predictors = as.list(st$zi$predictors), random = isTRUE(st$zi$random))))
   list(outcome = spec$outcome, distribution = dist,
        level1 = lapply(seq_len(nrow(spec$l1)), function(i) list(var = spec$l1$var[i], center = spec$l1$center[i])),
        equations = eqs, unit_center = if (length(spec$settings$unit_center)) as.list(spec$settings$unit_center),
@@ -99,6 +103,7 @@ crossed_spec_to_list <- function(spec) {
 #'   the variance-component chi-squares, deviance, counts and the printed output.
 #' @export
 crossed_results <- function(fit) {
+  if (inherits(fit, "hlm_snuts_fit")) return(.snuts_results(fit))
   if (inherits(fit, "hlm_mm_fit")) return(mm_results(fit))
   if (inherits(fit, "hlm_hcm3_fit") || inherits(fit, "hlm_hlmhcm_fit")) return(.xc_results(fit))
   sp <- fit$spec; P <- names(sp$eq)
@@ -130,6 +135,7 @@ crossed_results <- function(fit) {
        lrt = if (length(fit$lrt)) unname(fit$lrt),
        interpretation = if (fit$method %in% c("ML", "REML") && isTRUE(is.finite(fit$sigma2))) .cc_interpret(fit),
        deviance = if (isTRUE(is.finite(fit$deviance))) fit$deviance, npar = fit$npar,
+       laplace = if (inherits(fit, "hlm_crossed_lap_fit")) .slap_results(fit),
        text = utils::capture.output(print(fit)))
 }
 

@@ -1,0 +1,105 @@
+# Cross-classified and multiple-membership models with non-normal outcomes by full ML: the
+# sparse Laplace approximation (R/slap.R and its Rust twin, slap.rs)
+
+hcm2 <- function(n = NULL) {
+  f <- function(k) utils::read.csv(system.file("extdata", paste0("sim_hcm2_", k, ".csv"), package = "hlmsteps"))
+  l1 <- f("l1"); if (!is.null(n)) l1 <- l1[seq_len(n), ]
+  l1$yo <- pmin(l1$yc, 2)
+  list(l1 = l1, rows = f("rows"), cols = f("cols"), d = hlm_data_crossed(l1, f("rows"), f("cols"), row_id = "nb", col_id = "sch"))
+}
+xspec <- function(d, y, fam, row_random = TRUE, col_random = TRUE, extra = list())
+  crossed_spec_from_list(list(outcome = y, distribution = c(list(family = fam), extra), level1 = list(list(var = "x")),
+    equations = list(list(coef = "intercept", row = list("deprive"), col = list("quality"), row_random = row_random, col_random = col_random))), d)
+
+test_that("a crossed Bernoulli model by Laplace gives lme4's estimates", {
+  skip_if_not(hlmsteps:::.rust_available())
+  h <- hcm2()
+  s <- crossed_spec_from_list(list(outcome = "yb", distribution = list(family = "bernoulli"), level1 = list(list(var = "x")),
+       equations = list(list(coef = "intercept", row = list(), col = list("quality"), row_random = TRUE, col_random = TRUE))), h$d)
+  f <- run_crossed(s, method = "Laplace")
+  # lme4 1.1: glmer(yb ~ x + quality + (1 | nb) + (1 | sch), family = binomial) gives -2 log L = 2617.621603,
+  # (Intercept) -0.1106924, x 0.2299921, quality 0.2937643, variances 0.402221 and 0.024482
+  expect_equal(f$deviance, 2617.621536, tolerance = 1e-9)
+  expect_lt(f$deviance, 2617.621603)
+  expect_equal(unname(f$gamma), c(-0.1106924, 0.2937643, 0.2299921), tolerance = 1e-4)
+  expect_equal(c(f$tau_row[1, 1], f$tau_col[1, 1]), c(0.402221, 0.024482), tolerance = 1e-3)
+  out <- capture.output(print(f))
+  expect_true(any(grepl("Laplace approximation at the random effects' joint mode", out, fixed = TRUE)))
+  expect_true(any(grepl("Prob(YB_ijk = 1", out, fixed = TRUE)))
+})
+
+test_that("with one classification the sparse Laplace fit is the two-level Laplace fit", {
+  skip_if_not(hlmsteps:::.rust_available())
+  h <- hcm2()
+  l1s <- h$l1[order(h$l1$nb), ]; d2 <- hlm_data(l1s, h$rows, id2 = "nb")
+  for (fam in c("negbin", "ordinal")) {
+    y <- if (fam == "ordinal") "yo" else "yc"
+    s <- crossed_spec_from_list(list(outcome = y, distribution = list(family = fam), level1 = list(list(var = "x")),
+         equations = list(list(coef = "intercept", row = list("deprive"), col = list(), row_random = TRUE, col_random = FALSE))), h$d)
+    a <- run_crossed(s, method = "Laplace")
+    s2 <- estimation(level2(level1(outcome_distribution(hlm_model(d2, y), fam), "x"), "intercept", "deprive"), method = "Laplace")
+    b <- run_model(s2)
+    expect_equal(a$deviance, b$deviance, tolerance = 1e-8)
+    expect_equal(unname(a$gamma), unname(b$gamma[seq_along(a$gamma)]), tolerance = 1e-5)
+  }
+})
+
+test_that("the R and Rust versions of the sparse Laplace fit agree", {
+  skip_if_not(hlmsteps:::.rust_available())
+  h <- hcm2(400)
+  s <- xspec(h$d, "yo", "ordinal")
+  old <- options(hlmsteps.backend = "rust"); on.exit(options(old))
+  a <- run_crossed(s, method = "Laplace")
+  options(hlmsteps.backend = "r")
+  b <- run_crossed(s, method = "Laplace")
+  expect_equal(a$deviance, b$deviance, tolerance = 1e-9)
+  expect_equal(unname(a$gamma), unname(b$gamma), tolerance = 1e-6)
+  expect_equal(sqrt(diag(a$vcov)), sqrt(diag(b$vcov)), tolerance = 1e-4)
+})
+
+test_that("counts in cross-classified and multiple-membership models", {
+  skip_if_not(hlmsteps:::.rust_available())
+  h <- hcm2()
+  f <- run_crossed(xspec(h$d, "yc", "zip", extra = list(zero_inflation = list(predictors = list("x")))))
+  expect_true(f$converged)
+  r <- crossed_results(f)
+  expect_length(r$laplace$zero, 2)
+  expect_true(any(grepl("Model for the excess zeros", r$text, fixed = TRUE)))
+  expect_error(run_crossed(xspec(h$d, "yc", "zip", extra = list(zero_inflation = list(predictors = list(), random = TRUE)))), "two-level models")
+  fm <- function(n) utils::read.csv(system.file("extdata", paste0("mmmc_", n, ".csv"), package = "hlmsteps"))
+  st <- fm("students"); set.seed(5); st$cnt <- rnbinom(nrow(st), size = 2, mu = exp(0.5 + (st$score - mean(st$score)) / 20))
+  d <- hlm_data_mm(st, c("school1", "school2"), c("wsch1", "wsch2"), member_data = fm("schools"), member_id = "school")
+  s <- level1_mm(hlm_model_mm(d, "cnt", family = "negbin"), "ks2", "grand")
+  m <- run_mm(s)
+  expect_s3_class(m, "hlm_mm_lap_fit")
+  expect_true(m$converged)
+  out <- capture.output(print(m))
+  expect_true(any(grepl("Dispersion (negative binomial", out, fixed = TRUE)))
+  expect_false(is.null(mm_results(m)$laplace$alpha))
+})
+
+test_that("SparseNUTS: gradients agree between R and Rust, and the sampler recovers the posterior", {
+  skip_if_not(hlmsteps:::.rust_available())
+  h <- hcm2()
+  s <- crossed_spec_from_list(list(outcome = "yo", distribution = list(family = "ordinal"), level1 = list(list(var = "x")),
+       equations = list(list(coef = "intercept", row = list(), col = list("quality"), row_random = TRUE, col_random = TRUE),
+                        list(coef = "x", row_random = TRUE))), h$d)
+  fit <- run_crossed(s, method = "Laplace"); D <- fit$slap$D
+  st <- hlmsteps:::.snuts_state(D); set.seed(2); x <- c(fit$slap$v, fit$slap$par) + stats::rnorm(ncol(D$Z) + length(fit$slap$par), 0, 0.1)
+  a <- .Call("wrap__rs_slap_logpost", st$ptr, x, 1000, PACKAGE = "hlmsteps"); b <- hlmsteps:::.slap_lp_r(D, x, 1000)
+  expect_equal(a$lp, b$lp, tolerance = 1e-10)
+  expect_equal(a$grad, b$grad, tolerance = 1e-8)
+  k <- ncol(D$Z) + seq_along(fit$slap$par)
+  ng <- vapply(k, function(j) { xp <- x; xp[j] <- xp[j] + 1e-6; xm <- x; xm[j] <- xm[j] - 1e-6
+    (hlmsteps:::.slap_lp_r(D, xp, 1000)$lp - hlmsteps:::.slap_lp_r(D, xm, 1000)$lp) / 2e-6 }, 1)
+  expect_equal(b$grad[k], ng, tolerance = 1e-5)
+  sb <- crossed_spec_from_list(list(outcome = "yb", distribution = list(family = "bernoulli"), level1 = list(list(var = "x")),
+       equations = list(list(coef = "intercept", row = list(), col = list("quality"), row_random = TRUE, col_random = TRUE))), h$d)
+  fb <- run_crossed(sb, method = "Laplace")
+  p <- snuts(fb, chains = 2, iter = 300, warmup = 100, seed = 3)
+  expect_equal(p$diagnostics$divergent, 0)
+  expect_true(all(p$summary$rhat < 1.1))
+  # the fixed effects' posterior means within a posterior SD or so of the ML estimates
+  expect_true(all(abs(p$summary$mean[1:3] - fb$gamma) < 0.5 * p$summary$sd[1:3] + 0.02))
+  expect_true(any(grepl("SparseNUTS", capture.output(print(p)), fixed = TRUE)))
+})

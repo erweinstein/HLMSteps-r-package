@@ -9,7 +9,9 @@
 #'   (a count, log link), "multinomial", "ordinal", or (not in HLM) "negbin" (a count
 #'   with variance mu + alpha mu^2, alpha estimated), "zip" (zero-inflated Poisson) or
 #'   "zinb" (zero-inflated negative binomial), two-level models fitted by full ML with
-#'   adaptive quadrature or the Laplace approximation at each unit's posterior mode (see
+#'   adaptive quadrature or the Laplace approximation at each unit's posterior mode, and
+#'   two-way cross-classified and multiple-membership models by the sparse Laplace
+#'   approximation (see
 #'   [zero_inflation()] for the model of the excess zeros, [estimation()] for the methods).
 #' @param exposure for Poisson outcomes: optional level-1 variable with each
 #'   case's exposure (variable exposure; its log is an offset).
@@ -31,8 +33,9 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
   family <- match.arg(family)
   if (family %in% c("negbin", "zip", "zinb")) {
     # (Dec 6, 2026) counts with over-dispersion or excess zeros, by full ML (adaptive quadrature)
-    if (inherits(spec, "hlm_spec_crossed")) stop("negative binomial and zero-inflated outcomes are available for two-level models, as yet")
-    if (!identical(spec$levels, 2)) stop("negative binomial and zero-inflated outcomes are available for two-level models, as yet")
+    if (inherits(spec, "hlm_spec_crossed") && !identical(spec$data$levels, "crossed"))
+      stop("negative binomial and zero-inflated outcomes are available for two-level and two-way cross-classified models, as yet")
+    if (!inherits(spec, "hlm_spec_crossed") && !identical(spec$levels, 2)) stop("negative binomial and zero-inflated outcomes are available for two-level and two-way cross-classified models, as yet")
     y <- spec$data$l1[[spec$outcome]]
     if (any(y[!is.na(y)] < 0 | y[!is.na(y)] != round(y[!is.na(y)]))) stop("a count outcome must be a count (0, 1, 2, ...)")
     if (!is.null(exposure) && !exposure %in% spec$data$l1vars) stop("exposure must be a level-1 variable")
