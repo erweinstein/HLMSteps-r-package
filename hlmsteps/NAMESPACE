@@ -170,6 +170,7 @@ export(waic)
 export(write_hlm_command)
 export(write_mdm)
 export(write_mdmt)
+export(zero_inflation)
 importFrom(stats,
   coef,
   deviance,

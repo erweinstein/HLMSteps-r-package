@@ -351,7 +351,8 @@ vcov.hlm_cat_fit <- function(object, robust = FALSE, ...) if (robust) object$vco
 print.hlm_cat_fit <- function(x, ...) {
   G <- .greek(); M <- x$categories
   cat("Method of estimation:", .method_label(x$spec$settings), "\n")
-  cat("Level-1 units:", x$n, "   Level-2 units:", x$J, if (!is.na(x$K)) paste("   Level-3 units:", x$K), "   Macro iterations:", x$iterations,
+  pql <- identical(x$method, "PQL")
+  cat("Level-1 units:", x$n, "   Level-2 units:", x$J, if (!is.na(x$K)) paste("   Level-3 units:", x$K), if (pql) "   Macro iterations:" else "   Newton iterations:", x$iterations,
       if (!x$converged) "(NOT converged)" else "", "\n")
   cat("Outcome categories (values of ", toupper(x$spec$outcome), "): ", paste(x$levels_y, collapse = ", "),
       " are categories 0 to ", M - 1, "\n\n", sep = "")
@@ -368,8 +369,10 @@ print.hlm_cat_fit <- function(x, ...) {
     for (i in seq_len(nrow(x$tau3))) cat(sprintf("  %-22s", l3[i]), paste(formatC(x$tau3[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "")
   }
   vc <- .cat_varcomp(x)
-  cat(sprintf("\n%-28s %s\n", "Random coefficient", "Reliability estimate"))
-  for (i in seq_len(nrow(vc))) cat(sprintf("  %-28s %8.3f\n", if (vc$level[i] == 2) lab[i] else vc$effect[i], vc$reliability[i]))
+  if (!is.null(x$unit_ols)) {
+    cat(sprintf("\n%-28s %s\n", "Random coefficient", "Reliability estimate"))
+    for (i in seq_len(nrow(vc))) cat(sprintf("  %-28s %8.3f\n", if (vc$level[i] == 2) lab[i] else vc$effect[i], vc$reliability[i]))
+  }
   cmb <- x$combined
   if (!is.null(cmb)) {
     if (isTRUE(cmb$imputed_data)) cat("\nThe averaged results for this run over", cmb$M, "imputed data sets\n")
@@ -389,6 +392,22 @@ print.hlm_cat_fit <- function(x, ...) {
   for (i in seq_len(nrow(fe))) cat(sprintf("    %s %10.6f   (%.3f, %.3f)\n", format(fe$effect[i], width = 30), fe$odds_ratio[i],
                                          exp(fe$coefficient[i] - z[i] * fe$se[i]), exp(fe$coefficient[i] + z[i] * fe$se[i])))
   cat("\nFinal estimation of variance components\n\n")
+  if (!pql && is.null(x$unit_ols)) {
+    # (full ML by quadrature: the variances' standard errors in place of HLM's chi-squares)
+    cat(sprintf("%-28s %10s %12s %12s\n", "Random Effect", "Standard", "Variance", "Standard"))
+    cat(sprintf("%-28s %10s %12s %12s\n", "", "Deviation", "Component", "error"))
+    tse <- if (length(x$tau_se)) sqrt(pmax(0, diag(x$tau_se)))[.vech_pairs(nrow(x$tau2))[, 1] == .vech_pairs(nrow(x$tau2))[, 2]] else rep(NA, nrow(vc))
+    for (i in seq_len(nrow(vc))) {
+      k <- sub("\\(.*", "", vc$effect[i]); cat_ <- regmatches(vc$effect[i], regexpr("\\(.*\\)", vc$effect[i]))
+      nm <- paste0(.lvl1name(k, FALSE), cat_, ", u", match(k, c("INTRCPT", toupper(x$spec$l1$var))) - 1, cat_)
+      cat(sprintf("%-28s %10s %12s %12s\n", nm, formatC(vc$sd[i], format = "f", digits = 5), formatC(vc$variance[i], format = "f", digits = 5),
+                  if (is.na(tse[i])) "" else formatC(tse[i], format = "f", digits = 5)))
+    }
+    cat(sprintf("\nDeviance = %s\nNumber of estimated parameters = %d\n", formatC(x$deviance, format = "f", digits = 6), as.integer(x$npar)))
+    cat(sprintf("(%s, %d quadrature point%s per random effect)\n", if (x$points == 1) "Laplace approximation" else "adaptive Gauss-Hermite quadrature",
+                as.integer(x$points), if (x$points == 1) "" else "s"))
+    return(invisible(x))
+  }
   cat(sprintf("%-28s %10s %12s %7s %12s %8s\n", "Random Effect", "Standard", "Variance", "d.f.", "chi-square", "p-value"))
   cat(sprintf("%-28s %10s %12s\n", "", "Deviation", "Component"))
   ul <- sub("^INTRCPT", "INTRCPT1", vc$effect)

@@ -26,7 +26,15 @@ HLM's three-level program). For Bernoulli, binomial and Poisson outcomes:
 (first-order Laplace), "Laplace6" (HLM's sixth-order Laplace
 approximation; Bernoulli outcomes only) or "EMLaplace2" (HLM's EM-Laplace-2,
 `laplace:y` in its command files: an EM algorithm whose E-step uses
-fourth-order Laplace moments; two-level Bernoulli and Poisson models).}
+fourth-order Laplace moments; two-level Bernoulli and Poisson models).
+For two-level ordinal and multinomial outcomes: "PQL" (HLM's method), "AGQ" or
+"Laplace"; for negative binomial and zero-inflated counts, "AGQ" (the default) or
+"Laplace". These are full ML with the quadrature centred and scaled at each unit's
+posterior mode, the estimates found by Newton-Raphson on the scores and information
+from the units' posteriors (Louis's identity), as in Hedeker & Gibbons (1994),
+Hedeker (2003) and SuperMix (Pinheiro & Bates, 1995, for the adaptive rule); the
+Laplace approximation (one point) is maximized with numerical derivatives of the
+approximation itself.}
 
 \item{tau}{"unstructured" (all variances and covariances of the random
 effects estimated) or "diagonal" (covariances fixed at 0).}
@@ -35,7 +43,8 @@ effects estimated) or "diagonal" (covariances fixed at 0).}
 (Wilson-Hilferty chi-square p-values, ">.500", deviance computed with
 HLM's integer-division constant). FALSE (default) uses exact values.}
 
-\item{points}{number of adaptive quadrature points per random effect (Bernoulli models).}
+\item{points}{number of adaptive quadrature points per random effect (method "AGQ";
+by default 15, 9, 5 or 3 for one, two, three or four or more random effects).}
 
 \item{gridsearch}{TRUE to print the grid-search ("Q-profile") confidence interval
 of the level-2 variance as well, as HLM2 does with `CI_GRIDSEARCH:y` (two-level
@@ -65,4 +74,15 @@ printed "population-average" estimates move toward the unit-specific ML estimate
 }
 \description{
 Estimation settings (step 5)
+}
+\references{
+Hedeker, D. (2003). A mixed-effects multinomial logistic regression model.
+Statistics in Medicine, 22(9), 1433-1446.
+
+Hedeker, D., & Gibbons, R. D. (1994). A random-effects ordinal regression model for
+multilevel analysis. Biometrics, 50(4), 933-944.
+
+Pinheiro, J. C., & Bates, D. M. (1995). Approximations to the log-likelihood function in
+the nonlinear mixed-effects model. Journal of Computational and Graphical Statistics,
+4(1), 12-35.
 }

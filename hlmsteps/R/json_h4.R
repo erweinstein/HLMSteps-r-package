@@ -147,13 +147,13 @@
     paste0(.lvl1name(k, FALSE), cg, ", ", if (length(fit$tau3)) "r" else "u", match(k, P3) - 1, cg)
   }, "")
   mat <- function(m) if (is.null(m) || !length(m)) NULL else list(names = as.list(colnames(m)), values = lapply(seq_len(nrow(m)), function(i) as.list(unname(m[i, ]))))
-  list(model = hlm_spec_to_list(fit$spec), equations = hlm_equations(fit$spec), method = "PQL", family = fit$family,
+  list(model = hlm_spec_to_list(fit$spec), equations = hlm_equations(fit$spec), method = .or(fit$method, "PQL"), family = fit$family,
        categories = fit$categories, category_values = as.list(fit$levels_y), converged = isTRUE(fit$converged),
        iterations = iteration_info(fit),
        n = fit$n, J = fit$J, K = if (isTRUE(is.na(fit$K))) NULL else fit$K,
        fixed = one(FALSE), fixed_robust = one(TRUE),
        variance = lapply(seq_len(nrow(vc)), function(i) lapply(as.list(vc[i, ]), unname)),
-       tau2 = mat(fit$tau2), tau3 = mat(fit$tau3), deviance = NULL, npar = NULL,
+       tau2 = mat(fit$tau2), tau3 = mat(fit$tau3), deviance = fit$deviance, npar = fit$npar,
        text = utils::capture.output(print(fit)))
 }
 
