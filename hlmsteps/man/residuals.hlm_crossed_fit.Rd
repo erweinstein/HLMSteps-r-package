@@ -4,12 +4,13 @@
 \alias{residuals.hlm_crossed_fit}
 \title{Residual files for cross-classified models}
 \usage{
-\method{residuals}{hlm_crossed_fit}(object, level = c("row", "col", "cluster", "level2", "level1"), ...)
+\method{residuals}{hlm_crossed_fit}(object, level = c("row", "col", "cluster", "level2", "level1", "cell"), ...)
 }
 \arguments{
 \item{object}{a fit from [run_crossed()].}
 
-\item{level}{"row", "col", "cluster" (HCM3), "level2" (HLMHCM) or "level1".}
+\item{level}{"row", "col", "cluster" (HCM3), "level2" (HLMHCM), "cell" (two-way models with a random
+interaction classification: ROWID, COLID, N, EB0, PV00) or "level1".}
 
 \item{...}{unused.}
 }

@@ -17,6 +17,7 @@
     return(list(u = f$u, P = P, fitted = fitted, s2 = f$s2))
   }
   L <- as.matrix(Matrix_bdiag(kronecker(f$Lr, diag(b$R)), kronecker(f$Lc, diag(b$C))))
+  if (isTRUE(b$qk > 0)) L <- Matrix_bdiag(L, diag(f$Lk[1, 1], b$K))
   W <- if (identical(object$method, "PQL")) object$w else rep(1, b$n)
   Zs <- b$Z * sqrt(W)
   A <- diag(ncol(b$Z)) + t(L) %*% crossprod(Zs) %*% L
@@ -58,7 +59,7 @@
 #' @param level "row", "col", "cluster" (HCM3), "level2" (HLMHCM) or "level1".
 #' @param ... unused.
 #' @export
-residuals.hlm_crossed_fit <- function(object, level = c("row", "col", "cluster", "level2", "level1"), ...) {
+residuals.hlm_crossed_fit <- function(object, level = c("row", "col", "cluster", "level2", "level1", "cell"), ...) {
   if (inherits(object, "hlm_crossed_cat_fit")) stop("residual files and graphs are available for linear, Bernoulli, binomial and Poisson outcomes")
   level <- match.arg(level); b <- object$build; spec <- object$spec; D <- spec$data; d <- b$d
   po <- .cc_post(object)
@@ -105,5 +106,7 @@ residuals.hlm_crossed_fit <- function(object, level = c("row", "col", "cluster",
   switch(level,
     row = addvars(.cc_unit_table(po, 0, b$qr, b$R, data.frame(ROWID = first(b$rid, D$row_id)), "NK", tabulate(b$rid, b$R)), b$rid, "row"),
     col = addvars(.cc_unit_table(po, b$qr * b$R, b$qc, b$C, data.frame(COLID = first(b$cid, D$col_id)), "NQ", tabulate(b$cid, b$C)), b$cid, "col"),
-    stop("HCM2 fits have row, col and level1 files"))
+    cell = { if (!isTRUE(b$qk > 0)) stop("the model has no random interaction classification")
+      .cc_unit_table(po, b$qr * b$R + b$qc * b$C, 1L, b$K, data.frame(ROWID = first(b$kid, D$row_id), COLID = first(b$kid, D$col_id)), "N", tabulate(b$kid, b$K)) },
+    stop("HCM2 fits have row, col, cell and level1 files"))
 }

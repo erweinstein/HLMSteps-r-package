@@ -6,6 +6,8 @@
 #' Combines a level-1 data frame and (optionally) a level-2 and a level-3 data
 #' frame, linked by ID variables, the way HLM's MDM file does. Prints the
 #' descriptive statistics for each level, as HLM does when it makes an MDM file.
+#' Level-1 records whose level-2 ID isn't in the level-2 file are left out with a note,
+#' as HLM's MDM step does ("Group ... not in level-2 file").
 #'
 #' @param level1 data frame with one row per level-1 unit.
 #' @param level2 data frame with one row per level-2 unit (optional: if omitted,
@@ -104,8 +106,11 @@ hlm_data <- function(level1, level2 = NULL, level3 = NULL, id2, id3 = NULL,
   # HLM's MDM step does, and match the records by ID (HLM 8.2 pairs the n-th run of
   # level-1 records with the n-th level-2 record whatever their IDs, warning only of "a
   # sorting issue", so its files must be sorted alike; checked Nov 28)
+  # level-1 records whose level-2 ID isn't in the level-2 file are left out, as HLM's MDM step
+  # does ("Group 102 not in level-2 file."; HLM 8.2, checked Dec 5 on the course's violv files)
   miss_l2 <- setdiff(unique(d1[[id2]]), d2[[id2]])
-  if (length(miss_l2)) stop(length(miss_l2), " level-2 IDs in the level-1 data are not in the level-2 data")
+  unmatched <- if (length(miss_l2)) list(ids = miss_l2, records = sum(d1[[id2]] %in% miss_l2))
+  if (length(miss_l2)) d1 <- d1[!d1[[id2]] %in% miss_l2, , drop = FALSE]
   d2 <- d2[d2[[id2]] %in% d1[[id2]], , drop = FALSE]
   if (three) {
     d3 <- d3[d3[[id3]] %in% d2[[id3]], , drop = FALSE]
@@ -140,6 +145,7 @@ hlm_data <- function(level1, level2 = NULL, level3 = NULL, id2, id3 = NULL,
               l1vars = l1vars, l2vars = l2vars, l3vars = if (three) l3vars else character(0),
               n_deleted = n_deleted, n_deleted2 = n_deleted2, n_deleted3 = n_deleted3, missing = missing)
   if (length(empty)) out$empty <- empty
+  if (!is.null(unmatched)) out$unmatched <- unmatched
   class(out) <- "hlm_data"
   out
 }
@@ -160,6 +166,9 @@ print.hlm_data <- function(x, ...) {
   cat("Multilevel data:", nrow(x$l1), "level-1 units in", nrow(x$l2), "level-2 units")
   if (x$levels == 3) cat(" in", nrow(x$l3), "level-3 units")
   cat("\n")
+  if (length(x$unmatched)) cat("Level-2 ID", if (length(x$unmatched$ids) > 1) "s", " ", paste(utils::head(x$unmatched$ids, 5), collapse = ", "),
+                              if (length(x$unmatched$ids) > 5) ", ...", " not in the level-2 file: ", x$unmatched$records, " level-1 record",
+                              if (x$unmatched$records != 1) "s", " left out, as HLM does.\n", sep = "")
   if (x$n_deleted) cat(x$n_deleted, "level-1 records with missing values were deleted.\n")
   if (isTRUE(x$n_deleted2 > 0)) cat(x$n_deleted2, "level-2 units with missing values were deleted, with their level-1 records.\n")
   if (isTRUE(x$n_deleted3 > 0)) cat(x$n_deleted3, "level-3 units with missing values were deleted, with their level-2 units.\n")

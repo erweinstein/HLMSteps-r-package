@@ -19,52 +19,172 @@
   s
 }
 
+# The ID of each wide-form column: the digits after a common prefix (p1, p2, ..., p25 -> 1, 2, ..., 25),
+# otherwise the column name itself.
+.mm_wide_ids <- function(cols) {
+  if (length(cols) > 1) {
+    ch <- strsplit(cols, ""); k <- 0L; m <- min(lengths(ch))
+    while (k < m && length(unique(vapply(ch, `[`, "", k + 1L))) == 1L) k <- k + 1L
+    pre <- sub("[0-9]+$", "", substr(cols[1], 1, k))
+    rest <- substring(cols, nchar(pre) + 1L)
+    if (nzchar(pre) && all(grepl("^[0-9]+$", rest))) return(.mm_idstr(as.numeric(rest)))
+  }
+  cols
+}
+
+# Each record's member units and raw weights (NA when the data give none), one column per membership,
+# from the compact, wide or long layout.
+.mm_memberships <- function(l1, members, weights, format, links, id1, absent) {
+  n <- nrow(l1)
+  if (format == "compact") {
+    if (!is.null(weights) && length(weights) != length(members)) stop("give one weight column per member column")
+    ids <- matrix(vapply(members, function(v) .mm_idstr(l1[[v]]), character(n)), n, length(members))
+    ids[!is.na(ids) & ids %in% .mm_idstr(absent)] <- NA
+    W <- if (is.null(weights)) matrix(NA_real_, n, length(members)) else matrix(vapply(weights, function(v) as.numeric(l1[[v]]), numeric(n)), n, length(members))
+    if (!is.null(weights)) {
+      bad <- which(!is.na(ids) & is.na(W), arr.ind = TRUE)
+      if (nrow(bad)) stop("record ", bad[1, 1], " has a member without a weight (", weights[bad[1, 2]], ")")
+    }
+    return(list(ids = ids, W = W))
+  }
+  if (format == "wide") {
+    if (!is.null(weights)) stop("in the wide layout the member columns hold the weights; leave weights empty")
+    uid <- .mm_wide_ids(members)
+    if (anyDuplicated(uid)) stop("two wide-form columns name the same member unit")
+    V <- matrix(vapply(members, function(v) as.numeric(l1[[v]]), numeric(n)), n, length(members))
+    V[is.na(V)] <- 0
+    k <- lapply(seq_len(n), function(i) which(V[i, ] != 0))
+    M <- max(1L, lengths(k))
+    ids <- matrix(NA_character_, n, M); W <- matrix(NA_real_, n, M)
+    for (i in seq_len(n)) if (length(k[[i]])) { ids[i, seq_along(k[[i]])] <- uid[k[[i]]]; W[i, seq_along(k[[i]])] <- V[i, k[[i]]] }
+    return(list(ids = ids, W = W))
+  }
+  # long: one row per record and member unit in `links` (rows for the same pair are added up)
+  if (is.null(links)) stop("the long layout needs the membership file (links)")
+  if (is.null(id1) || !nzchar(id1)) stop("give id1, the record ID column of the level-1 and membership files")
+  lk <- as.data.frame(links)
+  if (length(members) != 1) stop("in the long layout give one member ID column")
+  if (length(weights) > 1) stop("in the long layout give at most one weight column")
+  miss <- setdiff(c(id1, members, weights), names(lk))
+  if (length(miss)) stop("not in the membership file: ", paste(miss, collapse = ", "))
+  if (!id1 %in% names(l1)) stop(id1, " is not in the level-1 file")
+  rid <- .mm_idstr(l1[[id1]]); if (anyNA(rid)) stop("record ", which(is.na(rid))[1], " has no ", id1)
+  if (anyDuplicated(rid)) stop("the level-1 file must have one row per ", id1)
+  lr <- .mm_idstr(lk[[id1]]); lm <- .mm_idstr(lk[[members]])
+  lw <- if (length(weights)) as.numeric(lk[[weights]]) else rep(NA_real_, nrow(lk))
+  keep <- !is.na(lr) & !is.na(lm) & !(lm %in% .mm_idstr(absent))
+  if (length(weights)) {
+    bad <- which(keep & is.na(lw)); if (length(bad)) stop("membership row ", bad[1], " has no weight (", weights, ")")
+  }
+  lr <- lr[keep]; lm <- lm[keep]; lw <- lw[keep]
+  out <- setdiff(unique(lr), rid)
+  if (length(out)) stop(id1, " ", out[1], " is in the membership file but not the level-1 file")
+  pair <- paste(lr, lm, sep = "\r"); first <- !duplicated(pair)
+  sw <- if (length(weights)) as.vector(tapply(lw, factor(pair, levels = unique(pair)), sum)) else rep(NA_real_, sum(first))
+  pr <- lr[first]; pm <- lm[first]
+  rec <- match(pr, rid); k <- split(seq_along(pr), factor(rec, levels = seq_along(rid)))
+  M <- max(1L, lengths(k))
+  ids <- matrix(NA_character_, length(rid), M); W <- matrix(NA_real_, length(rid), M)
+  for (i in seq_along(rid)) if (length(k[[i]])) { ids[i, seq_along(k[[i]])] <- pm[k[[i]]]; W[i, seq_along(k[[i]])] <- sw[k[[i]]] }
+  list(ids = ids, W = W)
+}
+
 #' Multiple-membership data
 #'
 #' Data for a multiple-membership model ([hlm_model_mm()]): each level-1 record (a patient,
 #' say) belongs to one or more units of one classification (the nurses who saw the patient),
-#' given in `members`, one column per membership (blank where a record has fewer), with
-#' weights that sum to 1 within each record. Records can also belong to one unit of a second,
-#' ordinary classification (`id2`: the patient's clinic or hospital).
+#' with weights that sum to 1 within each record. Records can also belong to one unit of a
+#' second, ordinary classification (`id2`: the patient's clinic or hospital).
+#'
+#' The memberships can come in three layouts:
+#' \describe{
+#'   \item{compact}{(the default) one ID column per membership in the level-1 file (`members`:
+#'     nurse1, nurse2, ...), blank, missing or `absent` (0) where a record has fewer members,
+#'     with matching weight columns (`weights`).}
+#'   \item{wide}{one column per member unit (`members`: p1, p2, ..., p25), holding the record's
+#'     weight for that unit (0 or blank when the record doesn't belong to it). The unit IDs are
+#'     the digits after the columns' common prefix (1, 2, ..., 25), otherwise the column names.}
+#'   \item{long}{a separate membership file (`links`) with one row per record and member unit:
+#'     the record ID (`id1`, also in the level-1 file), the member ID (`members`) and, optionally,
+#'     a weight (`weights`), such as days of care. Rows for the same record and unit are added up.}
+#' }
+#' Members with weight 0 count as absent.
 #' @param level1 data frame of level-1 records.
-#' @param members the columns of `level1` holding each record's member-unit IDs.
-#' @param weights the columns of `level1` holding the matching weights, or NULL for equal
-#'   weights (1 / the number of members). Weights that don't sum to 1 within a record are
-#'   rescaled so that they do.
+#' @param members the member columns: the compact layout's ID columns, the wide layout's
+#'   weight columns (one per unit), or the long layout's member ID column (in `links`).
+#' @param weights the compact layout's weight columns (one per member column) or the long
+#'   layout's weight column, or NULL for equal weights (1 / the number of members).
 #' @param member_data data frame of the member units' characteristics (one row per unit), or NULL.
 #' @param member_id the ID column of `member_data`; also names the classification in the output.
 #' @param level2 data frame of the second classification's units (one row per unit), or NULL.
 #' @param id2 the second classification's ID column (in `level1`, and in `level2` if given).
+#' @param format "compact", "wide" or "long".
+#' @param links for the long layout, the membership file.
+#' @param id1 for the long layout, the record ID column of `level1` and `links`.
+#' @param weighting how to weight each record's members: "given" (the data's weights, rescaled
+#'   to sum to 1 if they don't), "equal" (1 / the number of members), "first" (all weight on
+#'   the first member listed: the naive two-level model) or "largest" (all weight on the member
+#'   with the largest given weight, the first of any ties). Weightings aren't nested, so
+#'   compare their fits by AIC or BIC rather than likelihood-ratio tests (Leckie, 2013).
+#' @param absent member IDs that mean "no member" (default 0).
 #' @return data for [hlm_model_mm()].
 #' @references Browne, W. J., Goldstein, H., & Rasbash, J. (2001). Multiple membership multiple
 #'   classification (MMMC) models. Statistical Modelling, 1(2), 103-124.
 #'
+#'   Leckie, G. (2013). Multiple membership multilevel models. LEMMA VLE Module 13. Centre for
+#'   Multilevel Modelling, University of Bristol.
+#'
 #'   Leckie, G. (2019). Multiple membership multilevel models. arXiv:1907.04148.
 #' @export
-hlm_data_mm <- function(level1, members, weights = NULL, member_data = NULL, member_id = NULL, level2 = NULL, id2 = NULL) {
+hlm_data_mm <- function(level1, members, weights = NULL, member_data = NULL, member_id = NULL, level2 = NULL, id2 = NULL,
+                        format = c("compact", "wide", "long"), links = NULL, id1 = NULL,
+                        weighting = c("given", "equal", "first", "largest"), absent = 0) {
+  format <- match.arg(format); weighting <- match.arg(weighting)
   l1 <- as.data.frame(level1); members <- as.character(unlist(members)); weights <- if (length(weights)) as.character(unlist(weights))
-  if (!length(members)) stop("give the member ID columns (members)")
+  if (!length(members)) stop("give the member columns (members)")
   if (!is.null(id2) && !nzchar(id2)) id2 <- NULL
-  miss <- setdiff(c(members, weights, id2), names(l1))
-  if (length(miss)) stop("not in the level-1 file: ", paste(miss, collapse = ", "))
-  if (!is.null(weights) && length(weights) != length(members)) stop("give one weight column per member column")
-  if (anyDuplicated(c(members, weights, id2))) stop("the member, weight and ID columns must be different columns")
-  n <- nrow(l1); M <- length(members)
-  ids <- matrix(vapply(members, function(v) .mm_idstr(l1[[v]]), character(n)), n, M)
-  has <- !is.na(ids)
-  if (is.null(weights)) W <- has * 1 else {
-    W <- matrix(vapply(weights, function(v) as.numeric(l1[[v]]), numeric(n)), n, M)
-    bad <- which(has & is.na(W), arr.ind = TRUE)
-    if (nrow(bad)) stop("record ", bad[1, 1], " has a member without a weight (", weights[bad[1, 2]], ")")
-    W[!has] <- 0
-    if (any(W < 0)) stop("weights can't be negative")
+  if (format == "long") {
+    if (!is.null(id1) && !nzchar(id1)) id1 <- NULL
+    used <- c(id1, id2); miss <- setdiff(id2, names(l1))
+  } else {
+    used <- c(members, weights, id2); miss <- setdiff(used, names(l1))
   }
+  if (length(miss)) stop("not in the level-1 file: ", paste(miss, collapse = ", "))
+  if (anyDuplicated(used) || (format == "long" && identical(id1, id2))) stop("the member, weight and ID columns must be different columns")
+  ms <- .mm_memberships(l1, members, weights, format, links, id1, absent)
+  ids <- ms$ids; Wr <- ms$W; n <- nrow(l1)
+  if (any(Wr < 0, na.rm = TRUE)) stop("weights can't be negative")
+  ids[!is.na(Wr) & Wr == 0] <- NA                       # weight 0: not a member
+  has <- !is.na(ids); Wr[!has] <- NA
   cnt <- rowSums(has)
   if (any(cnt == 0)) stop("record ", which(cnt == 0)[1], " has no member unit (", sum(cnt == 0), " record", if (sum(cnt == 0) > 1) "s", " in all)")
+  given <- any(!is.na(Wr))
+  # pack each record's members into the first columns
+  if (any(has[, -1] & !has[, -ncol(has)])) {
+    o <- t(apply(has, 1, function(h) c(which(h), which(!h))))
+    ids <- matrix(ids[cbind(rep(seq_len(n), ncol(o)), as.vector(o))], n); Wr <- matrix(Wr[cbind(rep(seq_len(n), ncol(o)), as.vector(o))], n)
+    has <- !is.na(ids)
+  }
+  W <- switch(weighting,
+              given = if (given) { x <- Wr; x[!has] <- 0; x } else has * 1,
+              equal = has * 1,
+              first = { x <- matrix(0, n, ncol(has)); x[, 1] <- 1; x },
+              largest = {
+                if (!given) stop("the largest weighting needs weights")
+                x <- matrix(0, n, ncol(has)); x[cbind(seq_len(n), max.col(replace(Wr, !has, -Inf), "first"))] <- 1; x
+              })
+  if (weighting %in% c("first", "largest")) { ids <- matrix(ids[cbind(seq_len(n), max.col(W, "first"))], n, 1); W <- matrix(1, n, 1); has <- !is.na(ids) }
+  cnt <- rowSums(has)
   s <- rowSums(W)
   if (any(s <= 0)) stop("record ", which(s <= 0)[1], "'s weights sum to 0")
-  rescaled <- !is.null(weights) && any(abs(s - 1) > 1e-6)
+  rescaled <- weighting == "given" && given && any(abs(s - 1) > 1e-6)
   W <- W / s
+  wcols <- if (format == "wide") "the wide-form member columns" else if (length(weights)) paste(toupper(weights), collapse = ", ")
+  wdesc <- switch(weighting,
+                  given = if (given) paste0(wcols, if (rescaled) " (rescaled to sum to 1)") else "equal",
+                  equal = "equal (1 / the number of members)",
+                  first = "the first member only",
+                  largest = paste0("the member with the largest weight only (", wcols, ")"))
   # member units in the order they first appear, record by record
   units <- unique(as.vector(t(ids))); units <- units[!is.na(units)]
   label <- toupper(.or(member_id, "member"))
@@ -93,9 +213,10 @@ hlm_data_mm <- function(level1, members, weights = NULL, member_data = NULL, mem
     }
   }
   structure(list(l1 = d, members = members, weights = weights, member_id = member_id, label = label, ids = ids, W = W,
-                 units = units, unit = matrix(match(ids, units), n, M), member_data = mdat, memvars = mvars,
+                 units = units, unit = matrix(match(ids, units), n, ncol(ids)), member_data = mdat, memvars = mvars,
                  id2 = id2, cid = cid, clusters = cunits, cluster = if (!is.null(cid)) match(cid, cunits), l2vars = l2vars,
-                 l1vars = setdiff(names(l1), c(members, weights, id2)), rescaled = rescaled, n_members = cnt, levels = "mm"),
+                 l1vars = setdiff(names(l1), if (format == "long") c(id1, id2) else c(members, weights, id2)), rescaled = rescaled,
+                 n_members = cnt, levels = "mm", format = format, weighting = weighting, wdesc = wdesc, id1 = id1),
             class = c("hlm_data_mm", "hlm_data_crossed", "hlm_data"))
 }
 
@@ -104,7 +225,7 @@ print.hlm_data_mm <- function(x, ...) {
   cat("Multiple-membership data:", nrow(x$l1), "level-1 records,", length(x$units), x$label, "units",
       if (!is.null(x$id2)) paste0("and ", length(x$clusters), " ", toupper(x$id2), " units"), "\n")
   cat(sprintf("Members per record: %d to %d (mean %.2f); weights: %s\n", min(x$n_members), max(x$n_members), mean(x$n_members),
-              if (is.null(x$weights)) "equal" else paste0(paste(toupper(x$weights), collapse = ", "), if (x$rescaled) " (rescaled to sum to 1)")))
+              .or(x$wdesc, "equal")))
   invisible(x)
 }
 
@@ -273,7 +394,7 @@ print.hlm_spec_mm <- function(x, ...) {
 #' @return `run_mm()`: a fitted model; `residuals()` gives the empirical Bayes estimates of each
 #'   member unit's (`level = "members"`) or cluster's (`"clusters"`) random effects.
 #' @export
-run_mm <- function(spec, method = "ML") {
+run_mm <- function(spec, method = "ML", lrt = TRUE) {
   if (!inherits(spec, "hlm_spec_mm")) stop("give a model from hlm_model_mm()")
   if (!is.null(spec$settings$bayes)) return(.run_bayes_xc(spec))
   if (method != "ML") stop("multiple-membership models use full ML (PQL for non-normal outcomes)")
@@ -290,8 +411,89 @@ run_mm <- function(spec, method = "ML") {
                         npar = length(g) + 1 + f$npar_tau, build = b, fin = f, n_deleted = sum(!b$keep)),
                    class = c("hlm_mm_fit", "hlm_crossed_fit"))
   fit$iter_info <- f$iter
-  if (nn) fit <- .nn_finish(fit, spec, f)
+  if (nn) fit <- .nn_finish(fit, spec, f) else if (lrt) fit$lrt <- .mm_lrt(fit)
   fit
+}
+
+# Likelihood-ratio tests of each classification's random effects (normal outcomes, full ML): the
+# model refitted without them (a single-level regression when no random effects are left). With one
+# variance dropped the statistic is referred to a 50:50 mixture of chi-squares with 0 and 1 d.f.
+# (the null value is on the boundary); with more, to a chi-square with as many d.f. as dropped
+# parameters, which is conservative (Snijders & Bosker, 2012, sec. 6.2.1; Leckie, 2013, C13.2.3).
+.mm_lrt <- function(fit) {
+  spec <- fit$spec; out <- list()
+  for (side in c("members", "clusters")) {
+    key <- paste0(side, "_random")
+    q <- sum(vapply(spec$eq, function(e) isTRUE(e[[key]]), TRUE)); if (!q) next
+    s0 <- spec; for (p in names(s0$eq)) s0$eq[[p]][[key]] <- FALSE
+    left <- any(vapply(s0$eq, function(e) isTRUE(e$members_random) || isTRUE(e$clusters_random), TRUE))
+    d0 <- if (left) run_mm(s0, lrt = FALSE)$deviance else {
+      r <- stats::lm.fit(fit$build$X, fit$build$y)$residuals; n <- length(r); n * (log(2 * pi * sum(r^2) / n) + 1) }
+    df <- q * (q + 1) / 2; lr <- max(0, d0 - fit$deviance)
+    out[[side]] <- list(side = side, label = if (side == "members") spec$data$label else toupper(spec$data$id2), deviance0 = d0,
+                        lr = lr, df = df, p = if (df == 1) 0.5 * stats::pchisq(lr, 1, lower.tail = FALSE) else stats::pchisq(lr, df, lower.tail = FALSE),
+                        mixture = df == 1)
+  }
+  out
+}
+
+# Coverage intervals, variance partition coefficients by care profile, and intraclass correlations
+# (Leckie, 2013, C13.2.4). VPCs and ICCs use the intercepts' random effects with level-1 predictors
+# at 0; for logit models on the latent scale (level-1 variance pi^2 / 3).
+.mm_interpret <- function(fit) {
+  D <- fit$spec$data; fam <- .or(fit$family, "normal"); g <- fit$gamma; info <- fit$build$info
+  s2 <- if (fam == "normal") fit$sigma2 else if (fam %in% c("bernoulli", "binomial")) pi^2 / 3 else NA_real_
+  cov <- list()
+  for (side in c("members", "clusters")) {
+    Tm <- if (side == "members") fit$tau_members else fit$tau_clusters
+    for (k in seq_len(NROW(Tm))) {
+      p <- rownames(Tm)[k]; j <- which(vapply(info, function(z) z$coef == p && z$type == "intercept", TRUE))[1]
+      ctr <- if (is.na(j)) 0 else unname(g[j]); sd <- sqrt(Tm[k, k])
+      cov[[length(cov) + 1]] <- list(side = side, label = if (side == "members") D$label else toupper(D$id2), effect = p,
+                                     center = ctr, sd = sd, lower = ctr - 1.96 * sd, upper = ctr + 1.96 * sd)
+    }
+  }
+  if (fam == "normal") cov[[length(cov) + 1]] <- list(side = "level1", label = "level 1", effect = "e", center = 0, sd = sqrt(s2),
+                                                       lower = -1.96 * sqrt(s2), upper = 1.96 * sqrt(s2))
+  tb <- if (length(fit$tau_members) && rownames(fit$tau_members)[1] == "INTRCPT1") fit$tau_members[1, 1] else 0
+  tc <- if (length(fit$tau_clusters) && rownames(fit$tau_clusters)[1] == "INTRCPT1") fit$tau_clusters[1, 1] else 0
+  out <- list(coverage = cov, family = fam, level1_variance = s2, latent = fam != "normal")
+  if (is.na(s2) || tb <= 0) return(out)
+  b <- fit$build; sw2 <- rowSums(b$W^2, na.rm = TRUE)
+  mx <- min(4, max(rowSums(!is.na(b$unit))))
+  prof <- function(lab, s) { tot <- tb * s + tc + s2; list(profile = lab, sum_w2 = s, members = tb * s / tot, clusters = if (fit$clusters) tc / tot, level1 = s2 / tot) }
+  vpc <- c(lapply(seq_len(mx), function(m) prof(if (m == 1) "1" else paste0(m, ", equally weighted"), 1 / m)),
+           list(prof(sprintf("this sample's mean sum of w^2 (%.3f)", mean(sw2)), mean(sw2))))
+  icc <- function(pair, num, s1) list(pair = pair, value = num / (tb * s1 + tc + s2))
+  same <- if (fit$clusters) paste0(" (in the same ", toupper(D$id2), ")") else ""
+  ic <- list(icc(paste0("the same single ", D$label, " unit", same), tb + tc, 1),
+             icc(paste0("the same two ", D$label, " units, half each", same), 0.5 * tb + tc, 0.5),
+             icc(paste0("one of two ", D$label, " units in common, half each", same), 0.25 * tb + tc, 0.5))
+  if (fit$clusters) ic[[4]] <- icc(paste0("no ", D$label, " unit in common, the same ", toupper(D$id2), " (one ", D$label, " unit each)"), tc, 1)
+  out$vpc <- vpc; out$icc <- ic; out
+}
+
+.mm_interp_lines <- function(fit) {
+  D <- fit$spec$data; o <- character(0); add <- function(...) o <<- c(o, sprintf(...))
+  if (length(fit$lrt)) {
+    add("Likelihood-ratio tests of each classification (the model refitted without its random effects)")
+    for (t in fit$lrt) add("  %-12s deviance without %s, LR = %.3f, d.f. = %d, p %s%s", t$label, formatC(t$deviance0, format = "f", digits = 3), t$lr, as.integer(t$df),
+                           if (t$p < 0.001) "< 0.001" else paste0("= ", formatC(t$p, format = "f", digits = 3)),
+                           if (t$mixture) " (50:50 mixture of chi-squares with 0 and 1 d.f.)" else " (conservative)")
+    add("")
+  }
+  I <- .mm_interpret(fit)
+  add("95%% coverage intervals (the fixed effect +/- 1.96 SD%s)", if (I$latent) "; logit scale" else "")
+  for (c in I$coverage) add("  %-24s %10s +/- 1.96 x %-9s = (%s, %s)", paste(c$label, if (c$side != "level1") c$effect), .fmt(c$center), formatC(c$sd, format = "f", digits = 5),
+                            formatC(c$lower, format = "f", digits = 3), formatC(c$upper, format = "f", digits = 3))
+  if (length(I$vpc)) {
+    add(""); add("Variance partition by care profile (intercepts' random effects, level-1 predictors at 0%s)", if (I$latent) "; latent scale, level-1 variance pi^2/3" else "")
+    add("  %-44s %9s%s %9s", paste(D$label, "units per level-1 unit"), D$label, if (fit$clusters) sprintf(" %9s", toupper(D$id2)) else "", "level 1")
+    for (v in I$vpc) add("  %-44s %9.3f%s %9.3f", v$profile, v$members, if (fit$clusters) sprintf(" %9.3f", v$clusters) else "", v$level1)
+    add(""); add("Intraclass correlations of two level-1 units' outcomes")
+    for (v in I$icc) add("  %-68s %7.3f", v$pair, v$value)
+  }
+  o
 }
 
 #' @export
@@ -301,27 +503,20 @@ print.hlm_mm_fit <- function(x, ...) {
   cat("Level-1 units: ", x$n, "  ", D$label, " units: ", x$members, if (x$clusters) paste0("  ", toupper(D$id2), " units: ", x$clusters), "\n", sep = "")
   nm <- rowSums(!is.na(b$unit))
   cat(sprintf("%s units per level-1 unit: %d to %d (mean %.2f); weights: %s\n", D$label, min(nm), max(nm), mean(nm),
-              if (is.null(D$weights)) "equal" else paste0(paste(toupper(D$weights), collapse = ", "), if (D$rescaled) " (rescaled to sum to 1)")))
+              .or(D$wdesc, "equal")))
   if (isTRUE(x$n_deleted > 0)) cat(x$n_deleted, "level-1 records with missing values left out\n")
   cat("\n"); cat(.mm_equations(x$spec), sep = "\n")
   if (is.numeric(x$sigma2) && !is.na(x$sigma2)) cat("\n", G$s, " = ", formatC(x$sigma2, format = "f", digits = 5), "\n", sep = "")
   pr <- function(Tm, nm) { if (!length(Tm)) return(); cat("\n", nm, "\n", sep = ""); for (i in seq_len(nrow(Tm)))
     cat(sprintf("  %-24s", rownames(Tm)[i]), paste(formatC(Tm[i, ], format = "f", digits = 5, width = 12), collapse = ""), "\n", sep = "") }
   pr(x$tau_members, paste0(G$t, " (", D$label, ", b)")); if (x$clusters) pr(x$tau_clusters, paste0(G$t, " (", toupper(D$id2), ", c)"))
-  if (!is.na(x$deviance)) cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters =", x$npar, "\n\n") else cat("\n")
+  if (!is.na(x$deviance)) cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters =", x$npar,
+                              sprintf("\nAIC = %.3f, BIC = %.3f", x$deviance + 2 * x$npar, x$deviance + log(x$n) * x$npar), "\n\n") else cat("\n")
   se <- sqrt(diag(x$vcov)); z <- x$gamma / se
   cat(sprintf("%-32s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", "d.f.", "p-value"))
   for (i in seq_along(x$gamma)) cat(sprintf("%s %12s %12s %9.3f %8d %8s\n", format(names(x$gamma)[i], width = 32), .fmt(x$gamma[i]), .fmt(se[i]), z[i],
                                             as.integer(x$df[i]), .fmt_p(p_t(z[i], x$df[i]))))
-  # share of the variance of a record's intercept at each level, for a record with one member unit
-  vm <- if (length(x$tau_members) && rownames(x$tau_members)[1] == "INTRCPT1") x$tau_members[1, 1] else 0
-  vc <- if (length(x$tau_clusters) && rownames(x$tau_clusters)[1] == "INTRCPT1") x$tau_clusters[1, 1] else 0
-  if (!is.na(x$sigma2) && vm + vc > 0 && !nrow(x$spec$l1)) {
-    tot <- vm + vc + x$sigma2
-    cat(sprintf("\nShares of the outcome's variance (a level-1 unit with one %s unit): %s %.3f%s, level 1 %.3f\n", D$label, D$label, vm / tot,
-                if (x$clusters) sprintf(", %s %.3f", toupper(D$id2), vc / tot) else "", x$sigma2 / tot))
-    cat(sprintf("  (a level-1 unit with m equally weighted %s units: %s variance %s / m)\n", D$label, D$label, formatC(vm, format = "f", digits = 5)))
-  }
+  cat("\n"); cat(.mm_interp_lines(x), sep = "\n")
   invisible(x)
 }
 
@@ -340,6 +535,7 @@ residuals.hlm_mm_fit <- function(object, level = c("members", "clusters"), ...) 
   nid <- suppressWarnings(as.numeric(ids)); if (!anyNA(nid)) ids <- nid   # numeric IDs as numbers
   out <- data.frame(id = ids, stringsAsFactors = FALSE); names(out) <- if (level == "members") .or(object$spec$data$member_id, "member") else object$spec$data$id2
   out$n <- if (level == "members") as.vector(table(factor(b$unit[!is.na(b$unit)], levels = seq_len(U)))) else as.vector(table(factor(b$cluster, levels = seq_len(U))))
+  if (level == "members") out$n_weighted <- as.vector(tapply(b$W[!is.na(b$unit)], factor(b$unit[!is.na(b$unit)], levels = seq_len(U)), sum))
   for (a in seq_len(q)) { nm <- toupper(gsub("[^A-Za-z0-9]", "", b$facs[[k]]$names[a])); i <- (a - 1) * U + seq_len(U)
     out[[paste0("EB", nm)]] <- f$u[off + i]; out[[paste0("PSD", nm)]] <- sqrt(pv[i]) }
   out
@@ -404,6 +600,7 @@ mm_results <- function(fit) {
        equations = .mm_equations(fit$spec), fixed = fixed, sigma2 = if (isTRUE(is.finite(fit$sigma2))) fit$sigma2,
        tau_members = mat(fit$tau_members), tau_clusters = mat(fit$tau_clusters), variance = vc,
        deviance = if (isTRUE(is.finite(fit$deviance))) fit$deviance, npar = if (isTRUE(is.finite(fit$npar))) fit$npar,
+       lrt = if (length(fit$lrt)) unname(fit$lrt), interpretation = .mm_interpret(fit),
        text = utils::capture.output(print(fit)))
 }
 
@@ -450,6 +647,7 @@ mm_equations <- function(spec) {
   list(level1 = one(d$l1, d$l1vars), members = mem, clusters = clu, rows = mem, cols = .or(clu, list(n = 0, variables = list())),
        kind = "mm", crossed = TRUE, mm = TRUE, member_id = d$member_id, member_label = d$label, id2 = d$id2, row_id = d$label, col_id = d$id2,
        member_columns = as.list(d$members), weight_columns = if (length(d$weights)) as.list(d$weights), rescaled = d$rescaled,
+       format = .or(d$format, "compact"), weighting = .or(d$weighting, "given"), weights_text = .or(d$wdesc, "equal"),
        n_members = list(min = min(d$n_members), max = max(d$n_members), mean = mean(d$n_members)),
        units = list(members = length(d$units), clusters = length(d$clusters)))
 }
