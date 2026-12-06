@@ -34,13 +34,13 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
   if (family %in% c("negbin", "zip", "zinb")) {
     # (Dec 6, 2026) counts with over-dispersion or excess zeros, by full ML (adaptive quadrature)
     if (inherits(spec, "hlm_spec_crossed") && !identical(spec$data$levels, "crossed"))
-      stop("negative binomial and zero-inflated outcomes are available for two-level and two-way cross-classified models, as yet")
-    if (!inherits(spec, "hlm_spec_crossed") && !identical(spec$levels, 2)) stop("negative binomial and zero-inflated outcomes are available for two-level and two-way cross-classified models, as yet")
+      stop("negative binomial and zero-inflated outcomes are available for two- and three-level and two-way cross-classified models, as yet")
+    if (!inherits(spec, "hlm_spec_crossed") && !isTRUE(spec$levels %in% 2:3)) stop("negative binomial and zero-inflated outcomes are available for two- and three-level and two-way cross-classified models, as yet")
     y <- spec$data$l1[[spec$outcome]]
     if (any(y[!is.na(y)] < 0 | y[!is.na(y)] != round(y[!is.na(y)]))) stop("a count outcome must be a count (0, 1, 2, ...)")
     if (!is.null(exposure) && !exposure %in% spec$data$l1vars) stop("exposure must be a level-1 variable")
     spec$settings$family <- family; spec$settings$exposure <- exposure; spec$settings$trials <- NULL
-    spec$settings$method <- "AGQ"; spec$settings$agq_points <- NULL; spec$settings$overdispersion <- NULL
+    spec$settings$method <- if (identical(spec$levels, 3)) "Laplace" else "AGQ"; spec$settings$agq_points <- NULL; spec$settings$overdispersion <- NULL
     if (family == "negbin") spec$settings$zi <- NULL else if (is.null(spec$settings$zi)) spec$settings$zi <- list(predictors = character(0), random = FALSE)
     return(spec)
   }

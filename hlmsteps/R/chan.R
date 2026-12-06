@@ -592,6 +592,10 @@ zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
     for (i in seq_len(nrow(z))) cat(sprintf("%s %12s %12s %9.3f %8s %10.6f\n", paste0(z$effect[i], strrep(" ", max(0, 28 - nchar(z$effect[i])))), .fmt(z$coefficient[i]), .fmt(z$se[i]), z$z[i], .fmt_p(z$p[i]), z$odds_ratio[i]))
     pi0 <- stats::plogis(z$coefficient[1])
     cat(sprintf("    (pi = %.4f at the predictors' zero%s)\n", pi0, if (isTRUE(k$zr)) " and the random intercept's mean" else ""))
+    if (nrow(z) == 1 && !isTRUE(k$zr) && z$coefficient[1] < -10)
+      cat("    The probability of an excess zero went to its boundary (0): the data show no zeros beyond\n",
+          "   the count model's, so the model without zero inflation fits as well. Convergence messages\n",
+          "   and the zero model's standard error are not meaningful at that boundary.\n", sep = "")
     if (isTRUE(k$zr)) {
       Ta <- k$tau_all; qa <- nrow(Ta)
       cat(sprintf("    random intercept of the zero model: variance %.5f (SE %.5f)", Ta[qa, qa], k$se_tau_all[qa, qa]))

@@ -103,3 +103,27 @@ test_that("SparseNUTS: gradients agree between R and Rust, and the sampler recov
   expect_true(all(abs(p$summary$mean[1:3] - fb$gamma) < 0.5 * p$summary$sd[1:3] + 0.02))
   expect_true(any(grepl("SparseNUTS", capture.output(print(p)), fixed = TRUE)))
 })
+
+test_that("three-level count and ordinal models by the sparse Laplace approximation", {
+  skip_if_not(hlmsteps:::.rust_available())
+  x <- function(f) system.file("extdata", f, package = "hlmsteps")
+  l1 <- utils::read.csv(x("eg1.csv.gz"))
+  l1$mo <- cut(l1$math, stats::quantile(l1$math, c(0, .33, .67, 1)), include.lowest = TRUE, labels = FALSE) - 1
+  eg <- hlm_data(l1, utils::read.csv(x("eg2.csv.gz")), utils::read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
+  s <- hlm_model(eg, "cnt") |> outcome_distribution("poisson") |> level1("year") |> level3("intercept", "intercept", "lowinc", "grand") |>
+    estimation(method = "Laplace")
+  a <- hlmsteps:::.run_nested3_lap(s)
+  # lme4: glmer(cnt ~ year + lowinc_c + (1 | schoolid/childid), family = poisson): -2 log L = 22521.406911,
+  # year 0.307136732, variances 0.027407 (children) and 0.012887 (schools)
+  expect_equal(a$deviance, 22521.406072, tolerance = 1e-9)
+  expect_lt(a$deviance, 22521.406911)
+  expect_equal(unname(a$gamma[3]), 0.307136732, tolerance = 1e-5)
+  expect_equal(c(a$tau2[1, 1], a$tau3[1, 1]), c(0.027407, 0.012887), tolerance = 1e-3)
+  b <- run_model(hlm_model(eg, "cnt") |> outcome_distribution("negbin") |> level1("year") |> level3("intercept", "intercept", "lowinc", "grand"))
+  expect_s3_class(b, "hlm_nested_lap_fit")
+  expect_true(any(grepl("Three-level model, negative binomial outcome", capture.output(print(b)), fixed = TRUE)))
+  o <- run_model(hlm_model(eg, "mo") |> outcome_distribution("ordinal") |> level1("year") |> estimation(method = "Laplace"))
+  expect_true(o$converged)
+  expect_true("THOLD2" %in% names(o$gamma))
+  expect_error(run_model(hlm_model(eg, "mo") |> outcome_distribution("ordinal") |> level1("year") |> estimation(method = "AGQ")), "Laplace")
+})
