@@ -331,7 +331,9 @@ run_model <- function(spec, tol = 1e-12) {
     stop("FIRC with an ordinal or multinomial outcome isn't available: FIRC is fitted for linear, Bernoulli, binomial and Poisson models")
   # three levels: ordinal, multinomial (by Laplace) and count outcomes by the sparse Laplace fit
   if (identical(spec$levels, 3) && (spec$settings$family %in% c("negbin", "zip", "zinb") ||
-      (spec$settings$family %in% c("multinomial", "ordinal") && spec$settings$method %in% c("AGQ", "Laplace"))))
+      (spec$settings$family %in% c("multinomial", "ordinal") && spec$settings$method %in% c("AGQ", "Laplace")) ||
+      (spec$settings$family %in% c("bernoulli", "poisson") && identical(spec$settings$method, "Laplace") &&
+       !isTRUE(spec$settings$overdispersion) && !isTRUE(spec$settings[["firc"]]))))
     return(.run_nested3_lap(spec))
   if (spec$settings$family %in% c("multinomial", "ordinal"))
     return(if (spec$settings$method %in% c("AGQ", "Laplace")) .run_chan_cat(spec) else .run_pql_cat(spec))

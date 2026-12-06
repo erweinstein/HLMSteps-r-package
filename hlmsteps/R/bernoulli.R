@@ -200,7 +200,7 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
   if (spec$settings$method == "EMLaplace2") return(.run_emlaplace2(spec))
   if (spec$levels == 3) {
     if (spec$settings$method == "AGQ") return(.run_agq3(spec, .build(spec)))
-    stop("three-level non-normal models can be estimated by PQL (HLM3's default) or AGQ; the Laplace methods are for two-level models")
+    stop("three-level Bernoulli, binomial and Poisson models can be estimated by PQL (HLM3's default), AGQ or (Bernoulli and Poisson) the sparse Laplace approximation; Laplace-6 is for two-level models")
   }
   b <- .build(spec); diag_only <- spec$settings$tau == "diagonal"
   q <- ncol(b$Z2); p <- ncol(b$X)

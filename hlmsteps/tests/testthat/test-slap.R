@@ -122,6 +122,14 @@ test_that("three-level count and ordinal models by the sparse Laplace approximat
   b <- run_model(hlm_model(eg, "cnt") |> outcome_distribution("negbin") |> level1("year") |> level3("intercept", "intercept", "lowinc", "grand"))
   expect_s3_class(b, "hlm_nested_lap_fit")
   expect_true(any(grepl("Three-level model, negative binomial outcome", capture.output(print(b)), fixed = TRUE)))
+  # three-level Bernoulli by the sparse Laplace approximation: lme4's glmer(pos ~ year + (1 | schoolid/childid),
+  # family = binomial) gives -2 log L = 5665.259, gammas -1.292331, 2.556743
+  l1$pos <- as.integer(l1$cnt > 2)
+  egb <- hlm_data(l1, utils::read.csv(x("eg2.csv.gz")), utils::read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
+  lb <- run_model(hlm_model(egb, "pos") |> outcome_distribution("bernoulli") |> level1("year") |> estimation(method = "Laplace"))
+  expect_s3_class(lb, "hlm_nested_lap_fit")
+  expect_lt(lb$deviance, 5665.259); expect_gt(lb$deviance, 5665.2)
+  expect_equal(unname(lb$gamma), c(-1.292331, 2.556743), tolerance = 1e-3)
   o <- run_model(hlm_model(eg, "mo") |> outcome_distribution("ordinal") |> level1("year") |> estimation(method = "Laplace"))
   expect_true(o$converged)
   expect_true("THOLD2" %in% names(o$gamma))
