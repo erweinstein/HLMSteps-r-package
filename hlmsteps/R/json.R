@@ -366,6 +366,7 @@ hlm_equations <- function(spec) {
 #' @export
 hlm_results <- function(fit) {
   if (inherits(fit, "hlm_cat_fit")) return(.cat_results(fit))
+  if (inherits(fit, "hlm_nested_lap_fit")) return(.slap_nested_results(fit))
   if (inherits(fit, "mhlm_fit")) return(.mhlm_results(fit))
   sm <- summary(fit)
   tab <- function(d) if (is.null(d)) NULL else lapply(seq_len(nrow(d)), function(i) {

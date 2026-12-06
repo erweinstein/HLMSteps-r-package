@@ -320,7 +320,12 @@
     cat(sprintf("%-28s %12s %12s\n", "", "", "error"))
     for (i in seq_len(nrow(z))) cat(sprintf("%s %12s %12s %9.3f %8s %10.6f\n", paste0(z$effect[i], strrep(" ", max(0, 28 - nchar(z$effect[i])))),
                                             .fmt(z$coefficient[i]), .fmt(z$se[i]), z$z[i], .fmt_p(z$p[i]), z$odds_ratio[i]))
-    cat(sprintf("    (pi = %.4f at the predictors' zero)\n", stats::plogis(z$coefficient[1]))) }
+    cat(sprintf("    (pi = %.4f at the predictors' zero)\n", stats::plogis(z$coefficient[1])))
+    if (nrow(z) == 1 && z$coefficient[1] < -10)
+      cat("    The probability of an excess zero went to its boundary (0): the data show no zeros beyond\n",
+          "   the count model's, so the model without zero inflation fits as well. Convergence messages\n",
+          "   and the zero model's standard error are not meaningful at that boundary.\n", sep = "")
+  }
 }
 
 #' @export
@@ -429,4 +434,75 @@ print.hlm_mm_lap_fit <- function(x, ...) {
   tl <- unlist(lapply(seq_along(de$D$classes), function(k) { q <- de$D$classes[[k]][1]; pr <- .vech_pairs(q); e <- de$elab[[k]]
     paste0("tau[", names(de$elab)[k], "] ", ifelse(pr[, 1] == pr[, 2], e[pr[, 1]], paste0(e[pr[, 1]], " x ", e[pr[, 2]]))) }))
   list(D = de$D, par = f$par, v = f$v, vcov_par = f$vcov_par, labels = list(fixed = fl, tau = tl))
+}
+
+# ---------------------------------------------------------------- three-level nested models
+
+# Three-level models with ordinal, multinomial or count outcomes: the level-2 and level-3
+# random effects are two classifications of the sparse Laplace fit (each level-2 unit within
+# one level-3 unit), so the same approximation applies (Dec 6, 2026)
+.run_nested3_lap <- function(spec) {
+  st <- spec$settings; fam <- st$family
+  if (!identical(st$method, "Laplace")) stop("three-level ordinal, multinomial and count models are fitted by the Laplace approximation (estimation(method = \"Laplace\")), as yet")
+  if (isTRUE(st[["firc"]]) || !is.null(st$weights) || length(st$constraints)) stop("FIRC, sampling weights and constraints aren't available with the sparse Laplace fit, as yet")
+  b <- .build(spec)
+  J <- max(b$g2); K <- max(b$g3)
+  classes <- list()
+  if (ncol(b$Z2)) classes[[length(classes) + 1]] <- .slap_class(b$Z2, b$g2, J, colnames(b$Z2), "level2")
+  if (ncol(b$Z3)) classes[[length(classes) + 1]] <- .slap_class(b$Z3, b$g3, K, colnames(b$Z3), "level3")
+  if (!length(classes)) stop("the model has no random effects")
+  nt <- .trials(spec, b); off <- .offset(spec, b)
+  df <- tryCatch(.fixed_df(list(spec = spec, build = b, n = length(b$y), J = J, K = K)), error = function(e) rep(length(b$y) - ncol(b$X), ncol(b$X)))
+  xl <- colnames(b$X); xl <- ifelse(grepl("^[0-9]+$", xl), paste0(.greek()$g, xl), xl)
+  de <- .slap_design(spec, b$y, b$X, xl, unname(df), classes, b$d, nt, off)
+  diag_only <- rep(identical(st$tau, "diagonal"), length(classes))
+  f <- .slap_fit(de$D, de$b0, diag_only)
+  if (is.null(f$vcov)) stop("the information matrix is singular at the estimates; try fewer random effects")
+  pc <- .slap_pieces(de, f)
+  side <- vapply(classes, `[[`, "", "side"); tk <- function(s, l) if (any(side == s)) l[[which(side == s)]]
+  structure(list(spec = spec, gamma = pc$gamma, vcov = pc$vcov, tau2 = tk("level2", pc$tau), tau3 = tk("level3", pc$tau),
+                 se_tau2 = tk("level2", pc$se_tau), se_tau3 = tk("level3", pc$se_tau), deviance = -2 * f$ll, df = de$df,
+                 n = length(b$y), J = J, K = K, method = "Laplace", family = fam, categories = if (fam %in% c("ordinal", "multinomial")) de$M,
+                 npar = .slap_npar(de, diag_only), build = b, iterations = f$iterations, converged = isTRUE(f$converged),
+                 iter_info = .iter_em(f$iterations, "Newton-Raphson iterations"), count = pc$count, u = f$u, slap = .slap_keep(de, f)),
+            class = "hlm_nested_lap_fit")
+}
+
+#' @export
+print.hlm_nested_lap_fit <- function(x, ...) {
+  G <- .greek()
+  fl <- switch(x$family, negbin = "negative binomial", zip = "zero-inflated Poisson", zinb = "zero-inflated negative binomial", x$family)
+  cat("Three-level model,", fl, "outcome, full maximum likelihood (Laplace approximation at the random effects' joint mode)", "\n")
+  cat("Level-1 units:", x$n, "   Level-2 units:", x$J, "   Level-3 units:", x$K, "\n\n")
+  eq <- tryCatch(.equations(x$spec), error = function(e) NULL); if (length(eq)) cat(eq, sep = "\n")
+  pr <- function(Tm, nm) { if (!length(Tm)) return(); cat("\n", nm, "\n", sep = ""); for (i in seq_len(nrow(Tm)))
+    cat(sprintf("  %-22s", rownames(Tm)[i]), paste(formatC(Tm[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "") }
+  pr(x$tau2, paste0(G$t, " (level 2)")); pr(x$tau3, paste0(G$t, " (level 3)"))
+  pr(x$se_tau2, paste0("Standard errors of ", G$t, " (level 2)")); pr(x$se_tau3, paste0("Standard errors of ", G$t, " (level 3)"))
+  cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters =", x$npar, "\n\n")
+  se <- sqrt(diag(x$vcov)); z <- x$gamma / se
+  cat(sprintf("%-28s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", "d.f.", "p-value"))
+  for (i in seq_along(x$gamma)) cat(sprintf("%s %12s %12s %9.3f %8d %8s\n", format(names(x$gamma)[i], width = 28), .fmt(x$gamma[i]), .fmt(se[i]), z[i],
+                                            as.integer(x$df[i]), .fmt_p(p_t(z[i], x$df[i]))))
+  rl <- if (x$family %in% c("poisson", "negbin", "zip", "zinb")) "Event rate ratio" else "Odds ratio"
+  cat(sprintf("\n%-28s %12s %14s %20s\n", "Fixed effect", "Coefficient", rl, "95% interval"))
+  for (i in seq_along(x$gamma)) { tq <- stats::qt(0.975, x$df[i])
+    cat(sprintf("%s %12s %14.6f %20s\n", format(names(x$gamma)[i], width = 28), .fmt(x$gamma[i]), exp(x$gamma[i]),
+                sprintf("(%.3f,%.3f)", exp(x$gamma[i] - tq * se[i]), exp(x$gamma[i] + tq * se[i])))) }
+  .slap_count_print(x)
+  ii <- iteration_info(x); if (!is.null(ii)) cat("\n", ii$text, "\n", sep = "")
+  invisible(x)
+}
+
+# serve()'s results for a three-level sparse Laplace fit
+.slap_nested_results <- function(fit) {
+  se <- sqrt(diag(fit$vcov)); z <- fit$gamma / se
+  mat <- function(m) if (length(m)) list(names = as.list(rownames(m)), values = lapply(seq_len(nrow(m)), function(i) as.list(unname(m[i, ]))))
+  list(method = "Laplace", family = fit$family, categories = fit$categories, n = fit$n, J = fit$J, K = fit$K,
+       fixed = lapply(seq_along(fit$gamma), function(i) list(effect = names(fit$gamma)[i], coefficient = unname(fit$gamma[i]), se = unname(se[i]),
+                                                             t = unname(z[i]), df = unname(fit$df[i]), p = unname(p_t(z[i], fit$df[i])))),
+       tau2 = mat(fit$tau2), tau3 = mat(fit$tau3), deviance = fit$deviance, npar = fit$npar, iterations = iteration_info(fit),
+       laplace = list(se_tau = list(level2 = mat(fit$se_tau2), level3 = mat(fit$se_tau3)),
+                      alpha = if (!is.null(fit$count)) .count_parts(list(count = fit$count))$alpha),
+       text = utils::capture.output(print(fit)))
 }
