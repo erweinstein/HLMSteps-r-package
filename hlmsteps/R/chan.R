@@ -630,4 +630,29 @@ zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
                   if (isTRUE(st$zi$random)) paste0(" + z_", unit2) else ""))
   c(out, paste0("    log[", lam, "_", sub1, "] = ", eta, "_", sub1))
 }
-.count_mml <- function(rows) paste0("<math display=\"block\"><mtable>", paste0("<mtr><mtd columnalign=\"left\"><mtext>", .mml_esc(rows), "</mtext></mtd></mtr>", collapse = ""), "</mtable></math>")
+# MathML for the same lines (the outcome y, the level-1 subscript s1, the coefficients' symbol and subscript)
+.count_mml <- function(spec, y, s1, coefsym, u2) {
+  st <- spec$settings; fam <- st$family; ex <- st$exposure
+  mi <- function(x, sub) .mml_sub(paste0("<mi>", x, "</mi>"), sub)
+  mt <- function(x, sub) .mml_sub(paste0("<mtext>", .mml_esc(x), "</mtext>"), sub)
+  par <- function(x) paste0("<mrow><mo>(</mo>", x, "<mo>)</mo></mrow>")
+  row <- function(l, r) paste0("<mtr><mtd columnalign=\"right\">", l, "</mtd><mtd columnalign=\"left\">", r, "</mtd></mtr>")
+  lam <- mi("\u03bb", s1); eta <- mi("\u03b7", s1); pi_ <- mi("\u03c0", s1); al <- "<mi>\u03b1</mi>"
+  mu <- paste0(if (!is.null(ex)) mt(toupper(ex), s1) else "", lam)
+  cnt <- if (fam == "zip") paste0("<mi>Poisson</mi>", par(mu)) else paste0("<mi>NB</mi>", par(paste0(mu, "<mo>,</mo>", al)))
+  lhs <- paste0(mt(y, s1), "<mo>|</mo>", mi(coefsym, u2))
+  rows <- if (fam == "negbin")
+    row(lhs, paste0("<mo>\u223c</mo>", cnt, "<mo>,</mo><mspace width=\"1em\"/><mtext>variance</mtext><mspace width=\"0.5em\"/>",
+                    lam, "<mo>+</mo>", al, "<msup>", lam, "<mn>2</mn></msup>"))
+  else {
+    zp <- st$zi$predictors
+    z <- paste(c(mi("\u03b4", "0"), if (length(zp)) paste0(mi("\u03b4", as.character(seq_along(zp))),
+                 mt(toupper(zp), ifelse(zp %in% spec$data$l1vars, s1, u2)))), collapse = "<mo>+</mo>")
+    if (isTRUE(st$zi$random)) z <- paste0(z, "<mo>+</mo>", mi("z", u2))
+    c(row(lhs, paste0("<mo>=</mo><mn>0</mn><mtext>&#xa0;with probability&#xa0;</mtext>", pi_,
+                      "<mtext>&#xa0;(an excess zero), otherwise&#xa0;</mtext><mo>\u223c</mo>", cnt)),
+      row(paste0("<mi>logit</mi><mrow><mo>[</mo>", pi_, "<mo>]</mo></mrow>"), paste0("<mo>=</mo>", z)))
+  }
+  rows <- c(rows, row(paste0("<mi>log</mi><mrow><mo>[</mo>", lam, "<mo>]</mo></mrow>"), paste0("<mo>=</mo>", eta)))
+  paste0("<math display=\"block\"><mtable>", paste(rows, collapse = ""), "</mtable></math>")
+}

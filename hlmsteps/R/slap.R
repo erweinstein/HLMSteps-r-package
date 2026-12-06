@@ -498,9 +498,26 @@ print.hlm_nested_lap_fit <- function(x, ...) {
 .slap_nested_results <- function(fit) {
   se <- sqrt(diag(fit$vcov)); z <- fit$gamma / se
   mat <- function(m) if (length(m)) list(names = as.list(rownames(m)), values = lapply(seq_len(nrow(m)), function(i) as.list(unname(m[i, ]))))
+  # each row with its level-1, level-2 and level-3 names (HLM's layout), or for ordinal and
+  # multinomial outcomes HLM's heading and label as .cat_results() gives them
+  st <- fit$build$st; ns <- nrow(st); G <- .greek(); P <- c("INTRCPT", toupper(fit$spec$l1$var))
+  catf <- fit$family %in% c("ordinal", "multinomial")
+  fixed <- lapply(seq_along(fit$gamma), function(i) {
+    r <- list(effect = names(fit$gamma)[i], coefficient = unname(fit$gamma[i]), se = unname(se[i]),
+              t = unname(z[i]), df = unname(fit$df[i]), p = unname(p_t(z[i], fit$df[i])))
+    if (!catf) return(if (i <= ns) c(list(l1 = st$l1[i], l2 = st$l2[i], l3 = st$l3[i]), r) else r)
+    k <- if (fit$family == "multinomial") (i - 1) %/% ns
+    j <- if (fit$family == "multinomial") (i - 1) %% ns + 1 else i
+    cg <- if (is.null(k)) "" else paste0("(", k, ")")
+    if (j > ns) { head <- "Thresholds"; lab <- paste0(sub(",.*", "", names(fit$gamma)[i]), ", ", G$d, i - ns) }
+    else {
+      head <- sprintf("%s %s, %s%d%s", "For", .lvl1name(st$l1[j], FALSE), G$b, match(st$l1[j], P) - 1, cg)
+      lab <- paste0(.lvl2name(st$l2[j]), "/", if (st$l3[j] == "INTRCPT") "INTRCPT3" else st$l3[j], ", ", G$g, st$label[j], cg)
+    }
+    c(list(category = k, heading = head, label = lab), r)
+  })
   list(method = "Laplace", family = fit$family, categories = fit$categories, n = fit$n, J = fit$J, K = fit$K,
-       fixed = lapply(seq_along(fit$gamma), function(i) list(effect = names(fit$gamma)[i], coefficient = unname(fit$gamma[i]), se = unname(se[i]),
-                                                             t = unname(z[i]), df = unname(fit$df[i]), p = unname(p_t(z[i], fit$df[i])))),
+       fixed = .with_ratios(fixed),
        tau2 = mat(fit$tau2), tau3 = mat(fit$tau3), deviance = fit$deviance, npar = fit$npar, iterations = iteration_info(fit),
        laplace = list(se_tau = list(level2 = mat(fit$se_tau2), level3 = mat(fit$se_tau3)),
                       alpha = if (!is.null(fit$count)) .count_parts(list(count = fit$count))$alpha),
