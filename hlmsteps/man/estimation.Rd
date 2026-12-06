@@ -34,9 +34,9 @@ posterior mode, the estimates found by Newton-Raphson on the scores and informat
 from the units' posteriors (Louis's identity), as in Hedeker & Gibbons (1994),
 Hedeker (2003) and SuperMix (Pinheiro & Bates, 1995, for the adaptive rule); the
 Laplace approximation (one point) is maximized with numerical derivatives of the
-approximation itself. Three-level ordinal, multinomial and count models (negative
-binomial and zero-inflated counts, and Poisson with method "Laplace") use "Laplace"
-only: the sparse Laplace approximation over all children's and schools' effects
+approximation itself. Three-level ordinal, multinomial, negative binomial and zero-inflated count
+models use "Laplace" only (three-level Bernoulli and Poisson models may also choose
+it): the sparse Laplace approximation over all children's and schools' effects
 at once (as for cross-classified models), since the two-level quadrature does not
 nest.}
 
