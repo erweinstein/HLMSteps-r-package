@@ -519,6 +519,7 @@ hlm_results <- function(fit) {
   }))), vapply(lv, `[[`, "", "name")) |>
     c(list(missing = .or(d$missing, "delete now"), n_deleted = .or(d$n_deleted, 0)),
       if (length(d$empty)) list(empty = as.list(d$empty)),
+      if (length(d$unmatched)) list(unmatched = list(ids = as.list(as.character(d$unmatched$ids)), records = d$unmatched$records)),
       if (crossed) list(crossed = TRUE, row_id = d$row_id, col_id = d$col_id, kind = .or(d$levels, "crossed"),
                         cluster_id = d$clus_id, id2 = d$id2),
       if (!is.null(d$mdm_type)) list(mdm = list(type = d$mdm_type, occasion = as.list(d$mdm_occasion),
@@ -846,7 +847,9 @@ serve <- function(input = file("stdin"), output = stdout()) {
           opt <- function(k) if (!is.null(req[[k]]) && nzchar(req[[k]])) .read_any(req[[k]])
           s1 <- function(k) if (!is.null(req[[k]]) && nzchar(req[[k]])) req[[k]]
           d <- hlm_data_mm(.read_any(req$level1), unlist(req$members), weights = unlist(req$weights), member_data = opt("member_file"),
-                           member_id = s1("member_id"), level2 = opt("level2"), id2 = s1("id2"))
+                           member_id = s1("member_id"), level2 = opt("level2"), id2 = s1("id2"),
+                           format = .or(s1("format"), "compact"), links = opt("links"), id1 = s1("id1"),
+                           weighting = .or(s1("weighting"), "given"), absent = .or(req$absent, 0))
           assign(.or(req$name, "data"), d, envir = store); store$.fit_key <- NULL
           .mm_describe(d)
         },
@@ -863,7 +866,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         run_crossed = crossed_results(crossed_fit_for(req)),
         residuals_crossed = {
-          lv <- if (inherits(.get_data(store, req$data), "hlm_data_mm")) c("members", "clusters") else c("row", "col", "cluster", "level2", "level1")
+          lv <- if (inherits(.get_data(store, req$data), "hlm_data_mm")) c("members", "clusters") else c("row", "col", "cluster", "level2", "level1", "cell")
           r <- stats::residuals(crossed_fit_for(req), match.arg(.or(req$level, lv[1]), lv))
           .resid_file(r, req$level, .or(req$format, "csv"))
         },

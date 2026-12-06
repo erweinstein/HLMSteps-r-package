@@ -50,4 +50,6 @@ level-4 ID (in the level-3 and level-4 files).}
 Combines a level-1 data frame and (optionally) a level-2 and a level-3 data
 frame, linked by ID variables, the way HLM's MDM file does. Prints the
 descriptive statistics for each level, as HLM does when it makes an MDM file.
+Level-1 records whose level-2 ID isn't in the level-2 file are left out with a note,
+as HLM's MDM step does ("Group ... not in level-2 file").
 }

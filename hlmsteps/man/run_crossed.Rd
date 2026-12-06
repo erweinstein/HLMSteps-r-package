@@ -10,7 +10,8 @@ run_crossed(
   cumulative = isTRUE(spec$settings$cumulative),
   time = NULL,
   diagonal = character(0),
-  compat = FALSE
+  compat = FALSE,
+  lrt = TRUE
 )
 }
 \arguments{
@@ -36,6 +37,12 @@ chi-squares, including its slips (see the package's notes on HLMHCM), and, for
 non-normal outcomes, its PQL, whose linear predictor includes the outcome itself
 (eta = y + X theta + Z u, a slip in HLMHCM 8.2); `FALSE` (default) computes them as
 intended.}
+
+\item{lrt}{two-way linear models: also test each classification's random effects (rows,
+columns and, with \code{\link{interaction_crossed}()}, cells) by likelihood ratio, refitting
+the model without them (restricted likelihoods for REML fits). The printout then adds 95\%
+coverage intervals, the shares of the variance, and Hedeker's intraclass correlations for two
+level-1 units in the same row unit, the same column unit, or both.}
 }
 \description{
 Run a cross-classified model

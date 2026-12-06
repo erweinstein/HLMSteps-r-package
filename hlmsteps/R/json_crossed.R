@@ -55,6 +55,7 @@ crossed_spec_from_list <- function(x, data) {
   if (length(uc)) spec <- center_units_crossed(spec, uc)
   spec$settings$method <- if (kind == "crossed") .or(x$estimation$method, "ML") else "ML"
   if (kind == "hcm3") spec$settings$cumulative <- isTRUE(x$estimation$cumulative)
+  if (isTRUE(x$cells_random)) spec <- interaction_crossed(spec)
   spec
 }
 
@@ -86,6 +87,7 @@ crossed_spec_to_list <- function(spec) {
   list(outcome = spec$outcome, distribution = dist,
        level1 = lapply(seq_len(nrow(spec$l1)), function(i) list(var = spec$l1$var[i], center = spec$l1$center[i])),
        equations = eqs, unit_center = if (length(spec$settings$unit_center)) as.list(spec$settings$unit_center),
+       cells_random = if (isTRUE(spec$settings$cells)) TRUE,
        estimation = c(list(method = spec$settings$method), if (kind == "hcm3") list(cumulative = isTRUE(spec$settings$cumulative))))
 }
 
@@ -120,11 +122,13 @@ crossed_results <- function(fit) {
     vc[[length(vc) + 1]] <<- list(effect = rownames(Tm)[k], side = side, variance = Tm[k, k], sd = sqrt(Tm[k, k]),
                                   df = if (!is.null(dfs)) unname(dfs[k]), chisq = if (!is.null(chi)) unname(chi[k]),
                                   p = if (!is.null(chi)) unname(p_chisq(chi[k], dfs[k])))
-  add(fit$tau_row, fit$chisq$row, fit$chisq$row_dfs, "row"); add(fit$tau_col, fit$chisq$col, fit$chisq$col_dfs, "col")
+  add(fit$tau_row, fit$chisq$row, fit$chisq$row_dfs, "row"); add(fit$tau_col, fit$chisq$col, fit$chisq$col_dfs, "col"); add(fit$tau_cell, NULL, NULL, "cell")
   list(model = "HCM2", method = fit$method, family = .or(fit$family, "normal"), categories = fit$categories, n = fit$n, rows = fit$rows, cols = fit$cols,
        iterations = iteration_info(fit),
        equations = .cc_equations(sp), fixed = fixed, sigma2 = if (isTRUE(is.finite(fit$sigma2))) fit$sigma2,
-       tau_row = mat(fit$tau_row), tau_col = mat(fit$tau_col), variance = vc,
+       tau_row = mat(fit$tau_row), tau_col = mat(fit$tau_col), tau_cell = mat(fit$tau_cell), cells = fit$cells, variance = vc,
+       lrt = if (length(fit$lrt)) unname(fit$lrt),
+       interpretation = if (fit$method %in% c("ML", "REML") && isTRUE(is.finite(fit$sigma2))) .cc_interpret(fit),
        deviance = if (isTRUE(is.finite(fit$deviance))) fit$deviance, npar = fit$npar,
        text = utils::capture.output(print(fit)))
 }
@@ -164,6 +168,7 @@ crossed_equations <- function(spec) {
     }
     if (isTRUE(e$row_random)) rr[[length(rr) + 1]] <- list(sym = "b", sub = paste0(p, "0j"))
     if (isTRUE(e$col_random)) rr[[length(rr) + 1]] <- list(sym = "c", sub = paste0(p, "0k"))
+    if (p == 0 && isTRUE(spec$settings$cells)) rr[[length(rr) + 1]] <- list(sym = "d", sub = "0jk")
     l2[[length(l2) + 1]] <- list(lhs = pi_t(p), terms = c(tt, rr))
     # combined: each level-2 term times the level-1 predictor it belongs to
     withx <- function(t) { if (!is.null(xt)) { if (is.null(t$var)) { t$var <- xt$var; t$vsub <- xt$vsub; t$center <- xt$center } else t$times <- list(xt) }; t }

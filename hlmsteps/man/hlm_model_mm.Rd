@@ -19,7 +19,7 @@ level2_mm(
   clusters_random = NULL
 )
 
-run_mm(spec, method = "ML")
+run_mm(spec, method = "ML", lrt = TRUE)
 }
 \arguments{
 \item{data}{data from \code{\link{hlm_data_mm}()}.}
@@ -46,6 +46,13 @@ run_mm(spec, method = "ML")
 member units and over the second classification's units (NULL: unchanged).}
 
 \item{method}{"ML" (the only method for linear models; PQL is used for the others).}
+
+\item{lrt}{for linear models, also test each classification's random effects by likelihood
+ratio (the model refitted without them; a 50:50 mixture of chi-squares with 0 and 1 d.f. when
+one variance is dropped, otherwise a conservative chi-square). The printout then adds 95\%
+coverage intervals, variance partition coefficients for level-1 units with 1 to 4 equally
+weighted member units, and intraclass correlations for pairs of level-1 units that share all
+or part of their member units (Leckie, 2013).}
 }
 \value{
 \code{run_mm()}: a fitted model; \code{residuals()} gives the empirical Bayes estimates of each
@@ -70,6 +77,10 @@ characteristic, \eqn{b_j \sim N(0, T_b)}{b_j ~ N(0, T_b)} and \eqn{c_k \sim N(0,
 profiles out \eqn{\sigma^2}{sigma^2} and the fixed effects and uses a sparse Cholesky factor (as
 \code{\link{run_crossed}()} for HCM3); its estimates agree with lme4's for the same weighted
 design. The d.f. of the t-tests are approximate.
+}
+\references{
+Leckie, G. (2013). Multiple membership multilevel models. LEMMA VLE Module 13. Centre for
+Multilevel Modelling, University of Bristol.
 }
 \examples{
 x <- function(k) read.csv(system.file("extdata", paste0("mm_", k, ".csv"), package = "hlmsteps"))
