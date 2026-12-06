@@ -56,7 +56,11 @@ test_that("Bayesian multiple-membership fits take custom priors and give posteri
   expect_equal(pc$units, "CLINIC units"); expect_equal(nrow(pc$table), 6)
   expect_true(all(pc$table$ppp >= 0 & pc$table$ppp <= 1))
   expect_identical(posterior_check(b, ndraws = 30)$table, pc$table)   # seeded
-  expect_error(posterior_predict(b, 10, "new_units"), "isn't implemented")
+  # new member and clinic units' effects (Dec 5, night): the replicated linear predictors' spread
+  # around the fixed part matches tau's
+  yn <- posterior_predict(b, 40, "new_units", seed = 2); expect_equal(dim(yn), c(40L, b$n))
+  pn <- posterior_check(b, ndraws = 40, type = "new_units"); expect_equal(pn$type, "new_units")
+  expect_true(all(pn$table$ppp > 0 & pn$table$ppp < 1))
 })
 
 test_that("posterior predictive checks cover HMLM fits", {

@@ -15,7 +15,7 @@ test_that("Bayesian HCM3 and HLMHCM models (Nov 22)", {
   expect_equal(dim(f$tau_row), c(2L, 2L)); expect_equal(dim(f$tau_clus), c(1L, 1L))
   expect_equal(nrow(residuals(f, "clus")), ml$clusters); expect_error(residuals(f, 2), "clus")
   expect_equal(waic(f)$n, ml$n); expect_error(waic(f, "marginal"), "cross-classified")
-  expect_equal(dim(posterior_predict(f, 10)), c(10L, ml$n)); expect_error(posterior_predict(f, 10, "new_units"), "HCM3")
+  expect_equal(dim(posterior_predict(f, 10)), c(10L, ml$n)); expect_equal(dim(posterior_predict(f, 10, "new_units")), c(10L, ml$n))
   expect_output(print(f), "tau_clus")
   expect_true(all(f$accept > 0.05))
   # the cumulative Z-structure is passed through

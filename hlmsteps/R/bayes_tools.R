@@ -267,7 +267,9 @@ residuals.hlm_bayes_fit <- function(object, level = 2, ...) {
 #'   random-effect draws).
 #' @param type "conditional" (new level-1 outcomes for the same units, given their
 #'   random effects) or "new_units" (random effects drawn afresh from tau, as for
-#'   new units of the same kind; two- and three-level and HCM2 models).
+#'   new units of the same kind: at every level, or every classification of a crossed or
+#'   multiple-membership model; in HMLM fits new persons' effects with their level-1 errors).
+#'   Linear models with sampling weights are replicated on the data's own scale.
 #' @param seed seed for the random numbers (NULL: the current state).
 #' @return a matrix, one replicated outcome vector per row.
 #' @details (Dec 5, 2026) The outcomes are drawn record by record from uniform or
@@ -286,15 +288,16 @@ posterior_predict <- function(fit, ndraws = 200, type = c("conditional", "new_un
   S <- nrow(pp$par); sel <- unique(round(seq(1, S, length.out = min(S, ndraws))))
   pp <- list(par = pp$par[sel, , drop = FALSE], u = pp$u[sel, , drop = FALSE]); d <- fit$design
   if (type == "new_units") {
-    if (!is.null(fit$xc)) stop("posterior_predict(type = \"new_units\") isn't implemented for HCM3, HLMHCM and multiple-membership fits, as yet")
-    if (!is.null(fit$hmlm)) stop("posterior_predict(type = \"new_units\") isn't implemented for HMLM fits, as yet")
     q2 <- ncol(d$Z2); q3 <- ncol(d$Z3)
     for (s in seq_along(sel)) {
-      drawU <- function(prefix, q, n) { cols <- grep(prefix, colnames(pp$par), fixed = TRUE); Tm <- matrix(0, q, q); Tm[lower.tri(Tm, TRUE)] <- pp$par[s, cols]
+      drawU <- function(prefix, q, n) { cols <- which(startsWith(colnames(pp$par), prefix)); Tm <- matrix(0, q, q); Tm[lower.tri(Tm, TRUE)] <- pp$par[s, cols]
         Tm[upper.tri(Tm)] <- t(Tm)[upper.tri(Tm)]; R <- chol(Tm + diag(1e-12, q)); U <- matrix(stats::rnorm(n * q), n) %*% R
         if (!is.null(fit$lambda)) { nu <- fit$settings$t_df; U <- U / sqrt(stats::rgamma(n, nu / 2, nu / 2)) }   # t random effects
         as.vector(U) }
-      pf <- .tau_prefix(fit); pp$u[s, ] <- c(if (q2) drawU(pf[1], q2, d$J), if (q3) drawU(pf[2], q3, d$K))
+      pf <- .tau_prefix(fit)
+      pp$u[s, ] <- if (!is.null(fit$xc))   # HCM3, HLMHCM and multiple membership: each classification in turn (Dec 5)
+        unlist(lapply(seq_along(fit$xc_facs), function(k) drawU(pf[k], fit$xc_facs[[k]]$q, fit$xc_facs[[k]]$U)))
+        else c(if (q2) drawU(pf[1], q2, d$J), if (q3) drawU(pf[2], q3, d$K))
     }
   }
   E <- .bayes_eta(fit, pp)
