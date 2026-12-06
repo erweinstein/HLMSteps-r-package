@@ -15,7 +15,8 @@ hlm_data_mm(
   links = NULL,
   id1 = NULL,
   weighting = c("given", "equal", "first", "largest"),
-  absent = 0
+  absent = 0,
+  more = NULL
 )
 }
 \arguments{
@@ -48,6 +49,10 @@ largest given weight, the first of any ties). Weightings aren't nested, so compa
 by AIC or BIC rather than likelihood-ratio tests (Leckie, 2013).}
 
 \item{absent}{member IDs that mean "no member" (default 0).}
+
+\item{more}{further classifications, each from \code{\link{mm_classification}()}: another
+multiple-membership classification, or an ordinary one, crossed with the others or nested
+in them (Leckie's three-way multiple-membership multiple-classification model).}
 }
 \value{
 data for \code{\link{hlm_model_mm}()}.

@@ -701,6 +701,12 @@ serve <- function(input = file("stdin"), output = stdout()) {
             mm = { r <- function(k) utils::read.csv(f(paste0("mm_", k, ".csv")))
                    hlm_data_mm(r("patients"), paste0("nurse", 1:4), paste0("w", 1:4), member_data = r("nurses"), member_id = "nurse",
                                level2 = r("clinics"), id2 = "clinic") },
+            # a multiple-membership multiple-classification example (simulated): students' schools,
+            # local authorities and neighbourhoods, each with weights
+            mmmc = { r <- function(k) utils::read.csv(f(paste0("mmmc_", k, ".csv")))
+                     hlm_data_mm(r("students"), c("school1", "school2"), c("wsch1", "wsch2"), member_data = r("schools"), member_id = "school",
+                                 more = list(mm_classification(c("la1", "la2"), c("wla1", "wla2"), data = r("las"), id = "la"),
+                                             mm_classification(paste0("nbhd", 1:3), paste0("wnb", 1:3), data = r("neighbourhoods"), id = "nbhd"))) },
             stop("unknown example: ", ex))
           assign(.or(req$name, "data"), d, envir = store); store$.fit_key <- NULL
           if (inherits(d, "hlm_data_mm")) .mm_describe(d) else .describe(d)
@@ -849,7 +855,14 @@ serve <- function(input = file("stdin"), output = stdout()) {
           d <- hlm_data_mm(.read_any(req$level1), unlist(req$members), weights = unlist(req$weights), member_data = opt("member_file"),
                            member_id = s1("member_id"), level2 = opt("level2"), id2 = s1("id2"),
                            format = .or(s1("format"), "compact"), links = opt("links"), id1 = s1("id1"),
-                           weighting = .or(s1("weighting"), "given"), absent = .or(req$absent, 0))
+                           weighting = .or(s1("weighting"), "given"), absent = .or(req$absent, 0),
+                           more = lapply(.as_records(req$more), function(m) {
+                             o <- function(k) if (!is.null(m[[k]]) && nzchar(m[[k]])) m[[k]]
+                             mm_classification(unlist(m$members), weights = unlist(m$weights),
+                                               data = if (!is.null(o("member_file"))) .read_any(m$member_file),
+                                               id = o("id"), label = o("label"), format = .or(o("format"), "compact"),
+                                               links = if (!is.null(o("links"))) .read_any(m$links), id1 = o("id1"),
+                                               weighting = .or(o("weighting"), "given"), absent = .or(m$absent, 0)) }))
           assign(.or(req$name, "data"), d, envir = store); store$.fit_key <- NULL
           .mm_describe(d)
         },
@@ -866,7 +879,8 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         run_crossed = crossed_results(crossed_fit_for(req)),
         residuals_crossed = {
-          lv <- if (inherits(.get_data(store, req$data), "hlm_data_mm")) c("members", "clusters") else c("row", "col", "cluster", "level2", "level1", "cell")
+          dd <- .get_data(store, req$data)
+          lv <- if (inherits(dd, "hlm_data_mm")) c("members", "clusters", names(dd$more)) else c("row", "col", "cluster", "level2", "level1", "cell")
           r <- stats::residuals(crossed_fit_for(req), match.arg(.or(req$level, lv[1]), lv))
           .resid_file(r, req$level, .or(req$format, "csv"))
         },

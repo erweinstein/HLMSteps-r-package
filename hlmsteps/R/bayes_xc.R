@@ -24,7 +24,8 @@
   # (multiple-membership models, Dec 5: the member units and the second classification)
   facs <- if (is_mm) b$facs else if (hh) list(level2 = fz(b$ze, b$g2, b$J2, FALSE), row = fz(b$zb, b$rid, b$R, FALSE), col = fz(b$zc, b$cid, b$C, FALSE))
           else list(row = fz(b$zr, b$rid, b$R, FALSE), col = fz(b$zc, b$cid, b$C, cumulative), clus = fz(b$zd, b$lid, b$L, cumulative))
-  pfx <- if (is_mm) c(members = paste0("tau_", tolower(spec$data$label), "["), clusters = paste0("tau_", tolower(.or(spec$data$id2, "c")), "["))[names(facs)]
+  pfx <- if (is_mm) c(members = paste0("tau_", tolower(spec$data$label), "["), clusters = paste0("tau_", tolower(.or(spec$data$id2, "c")), "["),
+                      stats::setNames(paste0("tau_", tolower(names(spec$data$more)), "["), names(spec$data$more)))[names(facs)]
          else if (hh) c(level2 = "tau2[", row = "tau_row[", col = "tau_col[") else c(row = "tau_row[", col = "tau_col[", clus = "tau_clus[")
   keepf <- vapply(facs, `[[`, 1, "q") > 0
   if (!any(keepf)) stop("the model has no random effects")
@@ -36,9 +37,9 @@
   ml <- NULL
   if (is.null(pr$tau_scale)) {
     sp <- spec; sp$settings$bayes <- NULL; if (identical(sp$settings$family, "normal")) sp$settings$family <- NULL
-    ml <- tryCatch(if (is_mm) run_mm(sp) else run_crossed(sp, "ML", cumulative = cumulative, time = time), error = function(e) NULL)
+    ml <- tryCatch(if (is_mm) run_mm(sp, lrt = FALSE) else run_crossed(sp, "ML", cumulative = cumulative, time = time), error = function(e) NULL)
   }
-  mlT <- if (is.null(ml)) NULL else if (is_mm) list(members = ml$tau_members, clusters = ml$tau_clusters) else if (hh) list(level2 = ml$tau, row = ml$omega, col = ml$delta) else list(row = ml$tau_row, col = ml$tau_col, clus = ml$tau_clus)
+  mlT <- if (is.null(ml)) NULL else if (is_mm) c(list(members = ml$tau_members, clusters = ml$tau_clusters), ml$tau_more) else if (hh) list(level2 = ml$tau, row = ml$omega, col = ml$delta) else list(row = ml$tau_row, col = ml$tau_col, clus = ml$tau_clus)
   S <- lapply(names(facs), function(f) { q <- facs[[f]]$q
     v <- if (!is.null(pr$tau_scale)) rep(pr$tau_scale, q) else if (!is.null(mlT[[f]]) && length(mlT[[f]])) pmax(diag(as.matrix(mlT[[f]])), 1e-4 * stats::var(y)) else rep(stats::var(y) / 4, q)
     diag(v, q) }); names(S) <- names(facs)
@@ -189,11 +190,12 @@
               design = list(X = X, Z2 = matrix(0, N, 0), Z3 = matrix(0, N, 0), y = y, Zall = Zall, J = 0, K = 0),
               trials = if (fam == "binomial") nt else NULL, crossed = TRUE, xc = if (is_mm) "mm" else if (hh) "hlmhcm" else "hcm3", tau_prefix = unname(pfx),
               df = tryCatch(if (is_mm) b$df else if (hh) .hh_df(b) else .h3_df(b), error = function(e) rep(NA, p)), cumulative = cumulative)
-  if (is_mm) { fit$tau_members <- Tm$members; fit$tau_clusters <- Tm$clusters; fit$members <- b$U; fit$clusters <- b$K }
+  if (is_mm) { fit$tau_members <- Tm$members; fit$tau_clusters <- Tm$clusters; fit$members <- b$U; fit$clusters <- b$K
+    XL <- names(spec$data$more); if (length(XL)) { fit$tau_more <- Tm[intersect(XL, names(Tm))]; fit$more_units <- vapply(b$more, `[[`, 1, "U") } }
   else if (hh) { fit$tau <- Tm$level2; fit$omega <- Tm$row; fit$delta <- Tm$col; fit$n2 <- b$J2; fit$rows <- b$R; fit$cols <- b$C }
   else { fit$tau_row <- Tm$row; fit$tau_col <- Tm$col; fit$tau_clus <- Tm$clus; fit$rows <- b$R; fit$cols <- b$C; fit$clusters <- b$L }
   D <- spec$data; uid <- function(v) unique(b$d[[v]])
-  ids <- if (is_mm) list(members = b$member_ids, clusters = b$cluster_ids) else if (hh) list(level2 = uid(D$id2), row = uid(D$row_id), col = uid(D$col_id)) else list(row = uid(D$row_id), col = uid(D$col_id), clus = uid(D$clus_id))
+  ids <- if (is_mm) c(list(members = b$member_ids, clusters = b$cluster_ids), lapply(b$more, `[[`, "ids")) else if (hh) list(level2 = uid(D$id2), row = uid(D$row_id), col = uid(D$col_id)) else list(row = uid(D$row_id), col = uid(D$col_id), clus = uid(D$clus_id))
   fit$xc_facs <- lapply(names(facs), function(f) list(q = facs[[f]]$q, U = facs[[f]]$U, names = facs[[f]]$names, ids = ids[[f]])); names(fit$xc_facs) <- names(facs)
   class(fit) <- "hlm_bayes_fit"
   fit

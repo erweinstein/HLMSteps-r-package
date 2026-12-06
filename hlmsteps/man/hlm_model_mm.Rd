@@ -16,7 +16,8 @@ level2_mm(
   members = character(0),
   clusters = character(0),
   members_random = NULL,
-  clusters_random = NULL
+  clusters_random = NULL,
+  more = NULL
 )
 
 run_mm(spec, method = "ML", lrt = TRUE)
@@ -44,6 +45,10 @@ run_mm(spec, method = "ML", lrt = TRUE)
 
 \item{members_random, clusters_random}{whether the coefficient varies randomly over the
 member units and over the second classification's units (NULL: unchanged).}
+
+\item{more}{for further classifications (\code{\link{mm_classification}()}), a list named by their
+labels, each a list of \code{predictors} (the units' characteristics, as weighted means) and
+\code{random} (whether the coefficient varies over them); classifications left out are unchanged.}
 
 \item{method}{"ML" (the only method for linear models; PQL is used for the others).}
 
