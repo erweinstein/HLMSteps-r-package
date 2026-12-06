@@ -22,7 +22,7 @@ Description: Fits hierarchical linear models step by step, as in the 'HLM'
 License: GPL (>= 3)
 Encoding: UTF-8
 Depends: R (>= 4.1.0)
-Imports: stats, graphics, grDevices, utils, parallel, Matrix
+Imports: stats, graphics, grDevices, utils, parallel, methods, Matrix
 Suggests: testthat (>= 3.0.0), withr, jsonlite, haven, foreign, lme4, knitr, rmarkdown, rjags, coda, metafor, metadat, MASS
 VignetteBuilder: knitr
 SystemRequirements: Cargo (Rust's package manager), rustc >= 1.84.0 (optional:
