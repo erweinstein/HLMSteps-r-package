@@ -1,0 +1,629 @@
+# Generalized linear mixed models through "channels" (Dec 6, 2026): ordinal and multinomial
+# outcomes by adaptive quadrature or the Laplace approximation, and counts with
+# over-dispersion or excess zeros (negative binomial, zero-inflated Poisson and zero-inflated
+# negative binomial), all by full maximum likelihood (Hedeker & Gibbons, 1994, 2006; Hedeker,
+# 2003; Hall, 2000; SuperMix: Hedeker, Gibbons, du Toit & Cheng, 2008).
+#
+# Each observation's log-likelihood depends on a few linear predictors, its channels: for an
+# ordinal outcome the two cumulative arguments around the observed category, for a multinomial
+# one a logit per non-reference category, for counts log mu, the logit of a structural zero
+# and log alpha. Channel k of observation i is c0 + Jf theta + Jv v (theta the fixed parameters,
+# v the level-2 unit's random effects), so a family needs only its log-likelihood and first and
+# second derivatives in its channels. The marginal likelihood is computed by adaptive
+# Gauss-Hermite quadrature at each unit's posterior mode (Pinheiro & Bates, 1995; one point is
+# the Laplace approximation), with its gradient and Hessian by Louis' identity, and maximized by
+# Newton steps over the fixed parameters and the Cholesky factor of T. The compiled version
+# (src/rust/src/chan.rs, which the HLMSteps engine shares) and the R version below compute the
+# same thing.
+
+.chan_fam_code <- function(f) match(f, c("binary", "ordinal", "poisson", "nominal", "negbin", "zip", "zinb")) - 1L
+.chan_link_code <- function(l) match(.or(l, "logit"), c("logit", "probit", "cloglog")) - 1L
+
+# ---------------------------------------------------------------- the families (R version)
+
+.chan_lcdf <- function(link, x) switch(link,
+  logit = { p <- stats::plogis(x); list(l = stats::plogis(x, log.p = TRUE), d = 1 - p, dd = -p * (1 - p)) },
+  probit = { lp <- stats::pnorm(x, log.p = TRUE); r <- exp(stats::dnorm(x, log = TRUE) - lp); list(l = lp, d = r, dd = -r * (x + r)) },
+  cloglog = { t <- exp(x); em <- expm1(t); g <- t / em
+    list(l = log(-expm1(-t)), d = ifelse(t < 1e-300, 1, g), dd = ifelse(t < 1e-300, 0, t * (em - t * exp(t)) / em^2)) })
+.chan_lsurv <- function(link, x) if (link == "cloglog") { t <- exp(x); list(l = -t, d = -t, dd = -t) } else {
+  a <- .chan_lcdf(link, -x); list(l = a$l, d = -a$d, dd = a$dd) }
+.chan_logdens <- function(link, x) switch(link,
+  logit = { p <- stats::plogis(x); list(l = stats::dlogis(x, log = TRUE), g = 1 - 2 * p) },
+  probit = list(l = stats::dnorm(x, log = TRUE), g = -x),
+  cloglog = list(l = x - exp(x), g = 1 - exp(x)))
+
+.chan_nb <- function(y, eta, s) {
+  mu <- exp(eta); a <- exp(s); r <- 1 / a; am <- a * mu; lp <- log1p(am)
+  d0 <- digamma(y + r) - digamma(r); d1 <- trigamma(y + r) - trigamma(r)
+  l <- lgamma(y + r) - lgamma(r) - lgamma(y + 1) + y * (s + eta) - (y + r) * lp
+  le <- (y - mu) / (1 + am); lee <- -mu * (1 + a * y) / (1 + am)^2
+  la <- -d0 / a^2 + y / a + lp / a^2 - (y + r) * mu / (1 + am)
+  laa <- d1 / a^4 + 2 * d0 / a^3 - y / a^2 - 2 * lp / a^3 + 2 * mu / (a^2 * (1 + am)) + (y + r) * mu^2 / (1 + am)^2
+  les <- -a * mu * (y - mu) / (1 + am)^2
+  list(l = l, e = le, s = a * la, ee = lee, es = les, ss = a^2 * laa + a * la)
+}
+
+# each observation's log-likelihood and its derivatives in the channels: CH is n x nch; returns
+# l (n), d (n x nch) and dd (n x nch x nch)
+.chan_obs <- function(fam, link, y, nt, kind, CH) {
+  n <- nrow(CH); k <- ncol(CH); d <- matrix(0, n, k); dd <- array(0, c(n, k, k))
+  if (fam == "binary") {
+    a <- .chan_lcdf(link, CH[, 1]); b <- .chan_lsurv(link, CH[, 1]); f <- nt - y
+    d[, 1] <- y * a$d + f * b$d; dd[, 1, 1] <- y * a$dd + f * b$dd
+    lc <- ifelse(nt > 1, lgamma(nt + 1) - lgamma(y + 1) - lgamma(f + 1), 0)
+    l <- ifelse(y > 0, y * a$l, 0) + ifelse(f > 0, f * b$l, 0) + lc
+  } else if (fam == "ordinal") {
+    l <- numeric(n)
+    i <- kind == 0; if (any(i)) { a <- .chan_lcdf(link, CH[i, 1]); l[i] <- a$l; d[i, 1] <- a$d; dd[i, 1, 1] <- a$dd }
+    i <- kind == 2; if (any(i)) { a <- .chan_lsurv(link, CH[i, 2]); l[i] <- a$l; d[i, 2] <- a$d; dd[i, 2, 2] <- a$dd }
+    i <- kind == 1
+    if (any(i)) {
+      hi <- CH[i, 1]; lo <- CH[i, 2]
+      lfh <- .chan_lcdf(link, hi)$l; lsh <- .chan_lsurv(link, hi)$l; lfl <- .chan_lcdf(link, lo)$l; lsl <- .chan_lsurv(link, lo)$l
+      lp <- ifelse(hi + lo < 0, lfh + log1p(-exp(lfl - lfh)), lsl + log1p(-exp(lsh - lsl)))
+      dh <- .chan_logdens(link, hi); dl <- .chan_logdens(link, lo)
+      A <- exp(dh$l - lp); B <- exp(dl$l - lp)
+      l[i] <- lp; d[i, 1] <- A; d[i, 2] <- -B
+      dd[i, 1, 1] <- dh$g * A - A^2; dd[i, 1, 2] <- dd[i, 2, 1] <- A * B; dd[i, 2, 2] <- -dl$g * B - B^2
+    }
+  } else if (fam == "poisson") {
+    mu <- exp(CH[, 1]); d[, 1] <- y - mu; dd[, 1, 1] <- -mu; l <- y * CH[, 1] - mu - lgamma(y + 1)
+  } else if (fam == "nominal") {
+    m <- pmax(0, apply(CH, 1, max)); lse <- m + log(exp(-m) + rowSums(exp(CH - m)))
+    P <- exp(CH - lse); Y <- outer(y, seq_len(k), "==") * 1
+    d <- Y - P
+    for (c in seq_len(k)) for (e in seq_len(k)) dd[, c, e] <- -P[, c] * ((c == e) - P[, e])
+    l <- ifelse(y >= 1, CH[cbind(seq_len(n), pmax(y, 1))], 0) - lse
+  } else if (fam == "negbin") {
+    v <- .chan_nb(y, CH[, 1], CH[, 2])
+    l <- v$l; d[, 1] <- v$e; d[, 2] <- v$s; dd[, 1, 1] <- v$ee; dd[, 1, 2] <- dd[, 2, 1] <- v$es; dd[, 2, 2] <- v$ss
+  } else {
+    # zero-inflated counts: channel 2 is the logit of a structural zero
+    zi <- fam == "zinb"; zeta <- CH[, 2]; pi <- stats::plogis(zeta)
+    cnt <- if (zi) .chan_nb(y, CH[, 1], CH[, 3]) else { mu <- exp(CH[, 1]); list(l = y * CH[, 1] - mu - lgamma(y + 1), e = y - mu, ee = -mu) }
+    # zeros: log(pi + (1 - pi) e^c), c the count model's log P(0)
+    mu <- exp(CH[, 1])
+    if (zi) { a <- exp(CH[, 3]); am <- a * mu; lp <- log1p(am)
+      c0 <- -lp / a; ce <- -mu / (1 + am); cee <- -mu / (1 + am)^2; cs <- lp / a - mu / (1 + am)
+      ces <- a * mu^2 / (1 + am)^2; css <- mu / (1 + am) - lp / a + a * mu^2 / (1 + am)^2
+    } else { c0 <- -mu; ce <- -mu; cee <- -mu }
+    mx <- pmax(zeta, c0); l0 <- mx + log(exp(zeta - mx) + exp(c0 - mx))
+    p <- exp(zeta - l0); qq <- 1 - p; pq <- p * qq
+    z0 <- y == 0
+    sp <- ifelse(zeta > 0, zeta + log1p(exp(-zeta)), log1p(exp(zeta)))
+    l <- ifelse(z0, l0, cnt$l) - sp
+    d[, 1] <- ifelse(z0, qq * ce, cnt$e); d[, 2] <- ifelse(z0, p - pi, -pi)
+    dd[, 1, 1] <- ifelse(z0, qq * cee + pq * ce^2, cnt$ee)
+    dd[, 1, 2] <- dd[, 2, 1] <- ifelse(z0, -pq * ce, 0)
+    dd[, 2, 2] <- ifelse(z0, pq, 0) - pi * (1 - pi)
+    if (zi) {
+      d[, 3] <- ifelse(z0, qq * cs, cnt$s)
+      dd[, 1, 3] <- dd[, 3, 1] <- ifelse(z0, qq * ces + pq * ce * cs, cnt$es)
+      dd[, 3, 3] <- ifelse(z0, qq * css + pq * cs^2, cnt$ss)
+      dd[, 2, 3] <- dd[, 3, 2] <- ifelse(z0, -pq * cs, 0)
+    }
+  }
+  list(l = l, d = d, dd = dd)
+}
+
+# ---------------------------------------------------------------- the two-level fit (R version)
+
+.vech_pairs <- function(q) { r <- unlist(lapply(seq_len(q), function(i) rep(i, i))); s <- unlist(lapply(seq_len(q), seq_len)); cbind(r, s) }
+.chan_unvech <- function(phi, q) { m <- matrix(0, q, q); pr <- .vech_pairs(q); m[pr] <- phi; m[pr[, 2:1, drop = FALSE]] <- phi; m }
+
+# one unit at the fixed parameters thf and covariance Phi: its marginal log-likelihood by
+# quadrature at the posterior mode, the gradient and Hessian in (fixed, vech Phi), and the
+# posterior mean, covariance and mode of v
+.chan_unit_r <- function(D, j, thf, Minv, ldet, Z, lw, start, need) {
+  q <- D$q; nch <- D$nch; nf <- D$nf; pr <- .vech_pairs(q); np <- nrow(pr); nt <- nf + np
+  i <- D$ptr[j] + seq_len(D$ptr[j + 1] - D$ptr[j])
+  rows <- as.vector(outer(seq_len(nch), (i - 1) * nch, `+`))     # observation-major channel rows
+  Jf <- D$jf[rows, , drop = FALSE]; Jv <- D$jv[rows, , drop = FALSE]
+  base <- D$c0[rows] + drop(Jf %*% thf)
+  y <- D$y[i]; nt_ <- D$nt[i]; kind <- D$kind[i]; w1 <- D$w1[i]; ni <- length(i)
+  cond <- function(v) {
+    CH <- matrix(base + drop(Jv %*% v), ni, nch, byrow = TRUE)
+    o <- .chan_obs(D$fam, D$link, y, nt_, kind, CH); o$CH <- CH; o
+  }
+  obj <- function(v) {
+    o <- cond(v); l <- sum(w1 * o$l)
+    G <- matrix(o$d * w1, ni, nch); g <- drop(crossprod(Jv, as.vector(t(G))))
+    H <- matrix(0, q, q)
+    for (k in seq_len(nch)) for (k2 in seq_len(nch)) {
+      wk <- w1 * o$dd[, k, k2]; if (all(wk == 0)) next
+      Jk <- Jv[seq(k, by = nch, length.out = ni), , drop = FALSE]; Jk2 <- Jv[seq(k2, by = nch, length.out = ni), , drop = FALSE]
+      H <- H + crossprod(Jk * wk, Jk2)
+    }
+    u <- drop(Minv %*% v)
+    list(l = l - 0.5 * sum(v * u), g = g - u, H = H - Minv)
+  }
+  v <- start; cur <- obj(v)
+  if (!is.finite(cur$l)) { v <- numeric(q); cur <- obj(v) }
+  for (it in 1:200) {
+    R <- tryCatch(chol(-cur$H), error = function(e) NULL); if (is.null(R)) break
+    step <- backsolve(R, backsolve(R, cur$g, transpose = TRUE)); t <- 1; moved <- FALSE
+    for (h in 1:40) {
+      vn <- v + t * step; nv <- obj(vn)
+      if (is.finite(nv$l) && nv$l >= cur$l - 1e-12 * (1 + abs(cur$l))) { v <- vn; cur <- nv; moved <- TRUE; break }
+      t <- t / 2
+    }
+    if (!moved || max(abs(step * t)) < 1e-12) break
+  }
+  mode <- v
+  cl <- tryCatch(t(chol(chol2inv(chol(-cur$H)))), error = function(e) diag(q))
+  ldc <- sum(log(diag(cl))) + 0.5 * q * log(2)
+  # the nodes: v = mode + sqrt(2) L z
+  V <- sweep(sqrt(2) * Z %*% t(cl), 2, mode, `+`)
+  ng <- nrow(Z); lt <- numeric(ng); S <- matrix(0, ng, nt); H2 <- if (need >= 2) vector("list", ng)
+  for (g in seq_len(ng)) {
+    vv <- V[g, ]; o <- cond(vv); l <- sum(w1 * o$l)
+    uu <- drop(Minv %*% vv)
+    lg <- -0.5 * q * log(2 * pi) - 0.5 * ldet - 0.5 * sum(vv * uu)
+    lt[g] <- l + lg + lw[g] + sum(Z[g, ]^2) + ldc
+    if (need >= 1) {
+      G <- matrix(o$d * w1, ni, nch); sf <- drop(crossprod(Jf, as.vector(t(G))))
+      gp <- ifelse(pr[, 1] == pr[, 2], 0.5, 1) * (uu[pr[, 1]] * uu[pr[, 2]] - Minv[pr])
+      S[g, ] <- c(sf, gp)
+    }
+    if (need >= 2) {
+      Hf <- matrix(0, nf, nf)
+      for (k in seq_len(nch)) for (k2 in seq_len(nch)) {
+        wk <- w1 * o$dd[, k, k2]; if (all(wk == 0)) next
+        Jk <- Jf[seq(k, by = nch, length.out = ni), , drop = FALSE]; Jk2 <- Jf[seq(k2, by = nch, length.out = ni), , drop = FALSE]
+        Hf <- Hf + crossprod(Jk * wk, Jk2)
+      }
+      Hp <- matrix(0, np, np); m <- function(a, b) Minv[a, b]
+      for (a in seq_len(np)) for (b in seq_len(a)) {
+        r <- pr[a, 1]; s <- pr[a, 2]; t_ <- pr[b, 1]; w <- pr[b, 2]
+        ca <- if (r == s) 0.5 else 1; cb <- if (t_ == w) 0.5 else 1
+        tr <- m(s, t_) * m(w, r) + m(s, w) * m(t_, r) + m(r, t_) * m(w, s) + m(r, w) * m(t_, s)
+        qf <- uu[r] * (m(s, t_) * uu[w] + m(s, w) * uu[t_]) + uu[s] * (m(r, t_) * uu[w] + m(r, w) * uu[t_])
+        Hp[a, b] <- Hp[b, a] <- ca * cb * (0.5 * tr - qf)
+      }
+      H2[[g]] <- list(f = Hf, p = Hp)
+    }
+  }
+  ok <- is.finite(lt); mx <- max(lt[ok]); e <- ifelse(ok, exp(lt - mx), 0); s0 <- sum(e)
+  ll <- mx + log(s0); wts <- e / s0
+  mean <- drop(crossprod(wts, V)); cov <- crossprod(V * wts, V) - tcrossprod(mean)
+  out <- list(ll = ll, mean = mean, cov = cov, mode = mode)
+  if (need >= 1) out$grad <- drop(crossprod(wts, S))
+  if (need >= 2) {
+    Hs <- crossprod(S * wts, S)
+    for (g in which(ok)) { Hs[seq_len(nf), seq_len(nf)] <- Hs[seq_len(nf), seq_len(nf)] + wts[g] * H2[[g]]$f
+      Hs[nf + seq_len(np), nf + seq_len(np)] <- Hs[nf + seq_len(np), nf + seq_len(np)] + wts[g] * H2[[g]]$p }
+    out$hess <- Hs - tcrossprod(out$grad)
+  }
+  out
+}
+
+.chan_total_r <- function(D, theta, gh, start, need) {
+  q <- D$q; nf <- D$nf; np <- q * (q + 1) / 2; nt <- nf + np
+  Phi <- .chan_unvech(theta[nf + seq_len(np)], q)
+  L <- tryCatch(t(chol(Phi)), error = function(e) NULL); if (is.null(L)) stop("the level-2 covariance matrix is not positive definite")
+  Minv <- chol2inv(t(L)); ldet <- 2 * sum(log(diag(L)))
+  Z <- as.matrix(expand.grid(rep(list(gh$x), q))); lw <- rowSums(log(as.matrix(expand.grid(rep(list(gh$w), q)))))
+  J <- length(D$w2); thf <- theta[seq_len(nf)]
+  tot <- list(ll = 0, grad = numeric(nt), hess = matrix(0, nt, nt), scores = matrix(0, J, nt), mean = matrix(0, J, q),
+              cov = array(0, c(J, q, q)), mode = matrix(0, J, q), lls = numeric(J))
+  for (j in seq_len(J)) {
+    o <- .chan_unit_r(D, j, thf, Minv, ldet, Z, lw, start[j, ], need); w <- D$w2[j]
+    tot$ll <- tot$ll + w * o$ll; tot$lls[j] <- w * o$ll
+    if (need >= 1) { tot$grad <- tot$grad + w * o$grad; tot$scores[j, ] <- w * o$grad }
+    if (need >= 2) tot$hess <- tot$hess + w * o$hess
+    tot$mean[j, ] <- o$mean; tot$cov[j, , ] <- o$cov; tot$mode[j, ] <- o$mode
+  }
+  tot
+}
+
+# Phi from the Cholesky parameters (row-wise vech of L) and the Jacobian d vech(Phi) / d l
+.chan_phi_l <- function(l, q) {
+  pr <- .vech_pairs(q); np <- nrow(pr); L <- matrix(0, q, q); L[pr] <- l
+  phi <- vapply(seq_len(np), function(a) sum(L[pr[a, 1], ] * L[pr[a, 2], ]), 1)
+  jac <- matrix(0, np, np)
+  for (a in seq_len(np)) for (b in seq_len(np)) {
+    r <- pr[a, 1]; s <- pr[a, 2]; t_ <- pr[b, 1]; u <- pr[b, 2]
+    jac[a, b] <- (if (r == t_) L[s, u] else 0) + (if (s == t_) L[r, u] else 0)
+  }
+  list(phi = phi, jac = jac)
+}
+
+# the minimum eigenvalue shift and Newton direction, as the compiled version
+.chan_dir <- function(A, g) {
+  me <- min(eigen(A, symmetric = TRUE, only.values = TRUE)$values); sc <- max(1e-8, abs(diag(A)))
+  if (!(me > 1e-10 * sc)) diag(A) <- diag(A) + (-me + 1e-6 * sc)
+  solve(A, g)
+}
+
+# numerical derivatives of the log-likelihood in theta (fixed, vech Phi) at the free parameters
+# (chan.rs's num_grad() and num_hess())
+.chan_num_step <- function(x) 1e-4 * pmax(abs(x), 1)
+.chan_num_grad_r <- function(D, th, free, gh, start) {
+  t0 <- .chan_total_r(D, th, gh, start, 0); nt <- length(th); g <- numeric(nt); sc <- matrix(0, length(D$w2), nt)
+  for (k in which(free)) {
+    h <- .chan_num_step(th[k]); a <- th; a[k] <- th[k] + h; ta <- .chan_total_r(D, a, gh, t0$mode, 0)
+    a[k] <- th[k] - h; tb <- .chan_total_r(D, a, gh, t0$mode, 0)
+    g[k] <- (ta$ll - tb$ll) / (2 * h); sc[, k] <- (ta$lls - tb$lls) / (2 * h)
+  }
+  list(t = t0, grad = g, scores = sc)
+}
+.chan_num_hess_r <- function(D, th, free, gh, start, ll0) {
+  nt <- length(th); f <- function(a) .chan_total_r(D, a, gh, start, 0)$ll; idx <- which(free)
+  H <- matrix(0, nt, nt); fp <- fm <- numeric(nt)
+  for (k in idx) {
+    hk <- 10 * .chan_num_step(th[k]); a <- th; a[k] <- th[k] + hk; fp[k] <- f(a); a[k] <- th[k] - hk; fm[k] <- f(a)
+    H[k, k] <- (fp[k] - 2 * ll0 + fm[k]) / hk^2
+  }
+  for (x in seq_along(idx)) for (l in idx[-seq_len(x)]) {
+    k <- idx[x]; hk <- 10 * .chan_num_step(th[k]); hl <- 10 * .chan_num_step(th[l])
+    a <- th; a[k] <- th[k] + hk; a[l] <- th[l] + hl; pp <- f(a); a[k] <- th[k] - hk; a[l] <- th[l] - hl; mm <- f(a)
+    H[k, l] <- H[l, k] <- (pp + mm - fp[k] - fm[k] - fp[l] - fm[l] + 2 * ll0) / (2 * hk * hl)
+  }
+  H
+}
+
+.chan_fit_r <- function(D, fixed0, phi0, gh, diag_only, maxit = 200, tol = 1e-8) {
+  q <- D$q; nf <- D$nf; pr <- .vech_pairs(q); np <- nrow(pr); nt <- nf + np; J <- length(D$w2)
+  # one point (Laplace): the gradient numerically, the Newton matrix from a three-point rule
+  lap <- length(gh$x) == 1; hgh <- if (lap) .gh(if (q <= 4) 3 else 2) else gh
+  L0 <- t(chol(phi0)); par <- c(fixed0, ifelse(diag_only & pr[, 1] != pr[, 2], 0, L0[pr]))
+  free <- c(rep(TRUE, nf), !diag_only | pr[, 1] == pr[, 2])
+  start <- matrix(0, J, q)
+  theta_of <- function(p) c(p[seq_len(nf)], .chan_phi_l(p[nf + seq_len(np)], q)$phi)
+  eval <- function(p, start, need) {
+    th <- theta_of(p)
+    if (need == 0) return(list(t = .chan_total_r(D, th, gh, start, 0)))
+    t <- .chan_total_r(D, th, hgh, start, need)
+    if (lap) {
+      ng <- .chan_num_grad_r(D, th, free, gh, start)
+      for (k in c("ll", "lls", "mode", "mean", "cov")) t[[k]] <- ng$t[[k]]
+      t$grad <- ng$grad; t$scores <- ng$scores
+    }
+    jac <- .chan_phi_l(p[nf + seq_len(np)], q)$jac
+    g <- c(t$grad[seq_len(nf)], drop(crossprod(jac, t$grad[nf + seq_len(np)])))
+    H <- matrix(0, nt, nt); fi <- seq_len(nf); pi_ <- nf + seq_len(np)
+    H[fi, fi] <- t$hess[fi, fi]; H[fi, pi_] <- t$hess[fi, pi_] %*% jac; H[pi_, fi] <- t(H[fi, pi_])
+    H2 <- t(jac) %*% t$hess[pi_, pi_] %*% jac
+    for (b in seq_len(np)) for (c in seq_len(np)) {
+      if (pr[b, 2] != pr[c, 2]) next
+      for (a in seq_len(np)) {
+        v <- (pr[a, 1] == pr[b, 1] && pr[a, 2] == pr[c, 1]) + (pr[a, 2] == pr[b, 1] && pr[a, 1] == pr[c, 1])
+        if (v) H2[b, c] <- H2[b, c] + t$grad[nf + a] * v
+      }
+    }
+    H[pi_, pi_] <- H2
+    list(t = t, g = g, H = H)
+  }
+  cur <- eval(par, start, 2); start <- cur$t$mode; it <- 0; converged <- FALSE
+  while (it < maxit) {
+    it <- it + 1; idx <- which(free)
+    dir <- .chan_dir(-cur$H[idx, idx, drop = FALSE], cur$g[idx]); t <- 1; accepted <- FALSE; mg0 <- max(abs(cur$g[idx]))
+    for (h in 1:40) {
+      pn <- par; pn[idx] <- pn[idx] + t * dir
+      nv <- tryCatch(eval(pn, start, 0)$t$ll, error = function(e) NA)
+      if (is.finite(nv) && nv >= cur$t$ll - 1e-10 * (1 + abs(cur$t$ll))) { par <- pn; accepted <- TRUE; break }
+      t <- t / 2
+    }
+    # near the solution the Newton step goes all the way (chan.rs's fit(): with one point, the
+    # score from the posteriors is not quite the Laplace approximation's own gradient)
+    if (!lap && (!accepted || t < 1) && mg0 < 1e-2) {
+      pn <- par; pn[idx] <- pn[idx] + dir
+      nv <- tryCatch(eval(pn, start, 0)$t$ll, error = function(e) NA)
+      if (is.finite(nv)) { par <- pn; t <- 1; accepted <- TRUE }
+    }
+    step <- max(abs(dir * t)); old <- cur$t$ll
+    cur <- eval(par, start, 2); start <- cur$t$mode
+    mg <- max(abs(cur$g[idx]))
+    if (lap) {
+      if (!accepted || (step < 1e-6 && abs(cur$t$ll - old) < 1e-9 * (1 + abs(cur$t$ll))) || mg < 1e-6) { converged <- mg < 1e-3 || (step < 1e-6 && accepted); break }
+    } else if (!accepted || (step < tol && abs(cur$t$ll - old) < tol) || mg < tol * 1e-2) { converged <- mg < 1e-3 || (step < tol && accepted); break }
+  }
+  th <- theta_of(par); idx <- which(free)
+  hfin <- if (lap) .chan_num_hess_r(D, th, free, gh, cur$t$mode, cur$t$ll) else cur$t$hess
+  A <- -hfin[idx, idx, drop = FALSE]
+  vc <- tryCatch({ V <- matrix(0, nt, nt); V[idx, idx] <- solve(A); V }, error = function(e) NULL)
+  list(fixed = th[seq_len(nf)], phi = .chan_unvech(th[nf + seq_len(np)], q), ll = cur$t$ll, vcov = vc, scores = cur$t$scores,
+       mean = cur$t$mean, cov = cur$t$cov, mode = cur$t$mode, iterations = it, converged = converged, max_grad = max(abs(cur$t$grad[idx])))
+}
+
+# Newton on the model without random effects (starting values)
+.chan_fixed_start_r <- function(D, b0, maxit = 100) {
+  nf <- D$nf; n <- length(D$y); nch <- D$nch; unit <- rep(seq_along(D$w2), diff(D$ptr)); w <- D$w1 * D$w2[unit]
+  f <- function(b) {
+    CH <- matrix(D$c0 + drop(D$jf %*% b), n, nch, byrow = TRUE)
+    o <- .chan_obs(D$fam, D$link, D$y, D$nt, D$kind, CH)
+    G <- o$d * w; g <- drop(crossprod(D$jf, as.vector(t(G))))
+    H <- matrix(0, nf, nf)
+    for (k in seq_len(nch)) for (k2 in seq_len(nch)) {
+      wk <- w * o$dd[, k, k2]; if (all(wk == 0)) next
+      H <- H + crossprod(D$jf[seq(k, by = nch, length.out = n), , drop = FALSE] * wk, D$jf[seq(k2, by = nch, length.out = n), , drop = FALSE])
+    }
+    list(l = sum(w * o$l), g = g, H = H)
+  }
+  cur <- f(b0); b <- b0
+  for (it in seq_len(maxit)) {
+    dir <- tryCatch(.chan_dir(-cur$H, cur$g), error = function(e) NULL); if (is.null(dir)) break
+    t <- 1; ok <- FALSE
+    for (h in 1:40) { bn <- b + t * dir; nv <- f(bn)
+      if (is.finite(nv$l) && nv$l >= cur$l - 1e-12 * (1 + abs(cur$l))) { b <- bn; cur <- nv; ok <- TRUE; break }
+      t <- t / 2 }
+    if (!ok || max(abs(dir * t)) < 1e-10) break
+  }
+  b
+}
+
+# the fit, compiled or in R
+.chan_fit <- function(D, fixed0, phi0, gh, diag_only, maxit = 200, tol = 1e-8) {
+  if (.use_rust()) {
+    r <- .Call("wrap__rs_chan_fit", .chan_fam_code(D$fam), .chan_link_code(D$link), as.integer(D$nch), as.integer(D$nf), as.integer(D$q),
+               as.double(D$y), as.double(D$nt), as.integer(D$kind), as.double(D$w1), as.double(D$c0), as.double(t(D$jf)), as.double(t(D$jv)),
+               as.integer(D$ptr), as.double(D$w2), as.double(fixed0), as.double(phi0), as.double(gh$x), as.double(gh$w),
+               isTRUE(diag_only), as.integer(maxit), as.double(tol), PACKAGE = "hlmsteps")
+    if (!is.null(r$error)) stop(r$error, call. = FALSE)
+    q <- D$q; J <- length(D$w2); nt <- D$nf + q * (q + 1) / 2
+    return(list(fixed = r$fixed, phi = matrix(r$phi, q, q), ll = r$ll, vcov = if (length(r$vcov)) matrix(r$vcov, nt, nt),
+                scores = matrix(r$scores, J, nt, byrow = TRUE), mean = matrix(r$mean, J, q, byrow = TRUE),
+                cov = aperm(array(r$cov, c(q, q, J)), c(3, 1, 2)), mode = matrix(r$mode, J, q, byrow = TRUE),
+                iterations = r$iterations, converged = r$converged, max_grad = r$max_grad))
+  }
+  .chan_fit_r(D, fixed0, phi0, gh, diag_only, maxit, tol)
+}
+.chan_fixed_start <- function(D, b0) {
+  if (.use_rust()) return(.Call("wrap__rs_chan_fixed_start", .chan_fam_code(D$fam), .chan_link_code(D$link), as.integer(D$nch), as.integer(D$nf),
+                                as.double(D$y), as.double(D$nt), as.integer(D$kind), as.double(D$w1), as.double(D$c0), as.double(t(D$jf)),
+                                as.integer(D$ptr), as.double(D$w2), as.double(b0), PACKAGE = "hlmsteps"))
+  .chan_fixed_start_r(D, b0)
+}
+
+# ---------------------------------------------------------------- ordinal and multinomial outcomes
+
+# the long design of .run_pql_cat(): each case's C = M - 1 rows (row (i - 1) C + m + 1 for
+# category m), with the fixed-effect labels, the effects' information and HLM's d.f.
+.chan_cat_design <- function(spec) {
+  b <- .build(spec); fam <- spec$settings$family; M <- spec$settings$categories; C <- M - 1
+  lev <- sort(unique(b$y)); if (length(lev) != M) stop(sprintf("the outcome has %d categories, not %d", length(lev), M))
+  y <- match(b$y, lev) - 1
+  n <- length(y); J <- max(b$g2); p <- ncol(b$X); q <- ncol(b$Z2)
+  if (!is.null(b$g3)) stop("adaptive quadrature for ordinal and multinomial outcomes is for two-level models, as yet")
+  if (q == 0) stop("the model has no random effects")
+  rows <- function(m) seq(m + 1, by = C, length.out = n)
+  specs <- NULL; bs <- NULL
+  if (fam == "multinomial") {
+    specs <- lapply(0:(C - 1), function(m) .cat_spec(spec, m)); bs <- lapply(specs, .build)
+    pm <- vapply(bs, function(z) ncol(z$X), 1); qm <- vapply(bs, function(z) ncol(z$Z2), 1)
+    X <- matrix(0, n * C, sum(pm)); Z <- matrix(0, n * C, sum(qm))
+    for (m in 0:(C - 1)) {
+      X[rows(m), sum(pm[seq_len(m)]) + seq_len(pm[m + 1])] <- bs[[m + 1]]$X
+      if (qm[m + 1]) Z[rows(m), sum(qm[seq_len(m)]) + seq_len(qm[m + 1])] <- bs[[m + 1]]$Z2
+    }
+    xlab <- unlist(lapply(0:(C - 1), function(m) paste0(colnames(bs[[m + 1]]$X), "(", m, ")")))
+    zlab <- unlist(lapply(0:(C - 1), function(m) if (qm[m + 1]) paste0(colnames(bs[[m + 1]]$Z2), "(", m, ")") else character(0)))
+  } else {
+    if (!"INTRCPT" %in% b$st$l1) stop("ordinal models need the level-1 intercept")
+    X <- matrix(0, n * C, p + C - 1); Z <- matrix(0, n * C, q)
+    for (m in 0:(C - 1)) { X[rows(m), seq_len(p)] <- b$X; Z[rows(m), ] <- b$Z2; if (m > 0) X[rows(m), p + m] <- 1 }
+    xlab <- c(colnames(b$X), if (C > 1) paste0("THOLD", 2:C) else character(0)); zlab <- colnames(b$Z2)
+  }
+  colnames(X) <- xlab; colnames(Z) <- zlab
+  # which level-1 coefficient each fixed effect belongs to, its category, and HLM's d.f. (as PQL)
+  stc <- function(sm, m) data.frame(l1 = sm$l1, l2 = sm$l2, l3 = NA, category = m, label = sm$label, stringsAsFactors = FALSE)
+  info <- if (fam == "multinomial") do.call(rbind, lapply(0:(C - 1), function(m) stc(bs[[m + 1]]$st, m)))
+          else rbind(stc(b$st, NA), if (C > 1) data.frame(l1 = NA, l2 = NA, l3 = NA, category = NA, label = NA)[rep(1, C - 1), ])
+  rownames(info) <- NULL; info$l3 <- NULL
+  eqof <- function(k, cat) if (is.na(cat)) spec$l2[[k]] else specs[[cat + 1]]$l2[[k]]
+  G <- .greek()
+  info$effect <- ifelse(is.na(info$l1), paste0("THOLD", seq_len(nrow(info)) - p + 1, ", ", G$d, seq_len(nrow(info)) - p),
+                        paste0(vapply(ifelse(is.na(info$l1), "INTRCPT", info$l1), .lvl1name, "", FALSE), " / ",
+                               vapply(ifelse(is.na(info$l2), "INTRCPT", info$l2), .lvl2name, ""),
+                               ", ", G$g, info$label, ifelse(is.na(info$category), "", paste0("(", info$category, ")"))))
+  random_l1 <- vapply(seq_len(nrow(info)), function(r) !is.na(info$l1[r]) && eqof(info$l1[r], info$category[r])$random, TRUE)
+  npred <- vapply(seq_len(nrow(info)), function(r) if (is.na(info$l1[r])) 0L else length(eqof(info$l1[r], info$category[r])$preds), 1L)
+  df <- ifelse(random_l1, J - npred - 1, n - J * ncol(Z) - sum(!random_l1)); names(df) <- xlab
+  # channels: an ordinal case's upper and lower cumulative arguments (rows c and c - 1 for
+  # category c), a multinomial case's logits (rows 0 to C - 1; the last category, the reference, is 0)
+  o <- order(b$g2); g2 <- b$g2[o]
+  nch <- if (fam == "ordinal") 2 else C
+  jf <- matrix(0, n * nch, ncol(X)); jv <- matrix(0, n * nch, ncol(Z)); kind <- integer(n); yy <- numeric(n)
+  for (k in seq_len(n)) {
+    i <- o[k]; c_ <- y[i]; r0 <- (k - 1) * nch
+    if (fam == "ordinal") {
+      kind[k] <- if (c_ == 0) 0L else if (c_ == M - 1) 2L else 1L
+      if (c_ <= C - 1) { jf[r0 + 1, ] <- X[(i - 1) * C + c_ + 1, ]; jv[r0 + 1, ] <- Z[(i - 1) * C + c_ + 1, ] }
+      if (c_ >= 1) { jf[r0 + 2, ] <- X[(i - 1) * C + c_, ]; jv[r0 + 2, ] <- Z[(i - 1) * C + c_, ] }
+      yy[k] <- c_
+    } else {
+      jf[r0 + seq_len(C), ] <- X[(i - 1) * C + seq_len(C), ]; jv[r0 + seq_len(C), ] <- Z[(i - 1) * C + seq_len(C), ]
+      yy[k] <- if (c_ == M - 1) 0 else c_ + 1
+    }
+  }
+  D <- list(fam = if (fam == "ordinal") "ordinal" else "nominal", link = "logit", nch = nch, nf = ncol(X), q = ncol(Z),
+            y = yy, nt = rep(1, n), kind = kind, w1 = rep(1, n), c0 = rep(0, n * nch), jf = jf, jv = jv,
+            ptr = c(0L, cumsum(tabulate(g2, J))), w2 = rep(1, J))
+  list(D = D, b = b, fam = fam, M = M, C = C, lev = lev, n = n, J = J, p = p, xlab = xlab, zlab = zlab, info = info, df = df,
+       start = if (fam == "ordinal") c(rep(0, p), seq_len(C - 1)) else rep(0, ncol(X)))
+}
+
+# the number of quadrature points: HLM's defaults (15, 9, 5 or 3 per random effect), 1 for Laplace
+.chan_points <- function(spec, q) if (identical(spec$settings$method, "Laplace")) 1L else .or(spec$settings$agq_points, c(15, 9, 5, 3)[min(q, 4)])
+
+# robust (sandwich) covariance of the fixed parameters: V (sum of the units' score products) V
+.chan_robust <- function(f, nf) {
+  if (is.null(f$vcov)) return(NULL)
+  meat <- crossprod(f$scores); V <- f$vcov
+  (V %*% meat %*% V)[seq_len(nf), seq_len(nf), drop = FALSE]
+}
+
+.run_chan_cat <- function(spec) {
+  de <- .chan_cat_design(spec); D <- de$D
+  diag_only <- identical(spec$settings$tau, "diagonal")
+  b0 <- .chan_fixed_start(D, de$start)
+  pts <- .chan_points(spec, D$q); gh <- .gh(pts)
+  f <- .chan_fit(D, b0, diag(0.5, D$q), gh, diag_only)
+  nf <- D$nf; q <- D$q
+  if (is.null(f$vcov)) stop("the information matrix is singular at the estimates; try fewer random effects")
+  V <- f$vcov[seq_len(nf), seq_len(nf), drop = FALSE]; Vr <- .chan_robust(f, nf)
+  g <- stats::setNames(f$fixed, de$xlab); dimnames(V) <- dimnames(Vr) <- list(de$xlab, de$xlab)
+  Tm <- f$phi; dimnames(Tm) <- list(de$zlab, de$zlab)
+  np <- q * (q + 1) / 2; Vt <- f$vcov[nf + seq_len(np), nf + seq_len(np), drop = FALSE]
+  spec$settings$agq_points <- pts
+  fit <- list(spec = spec, build = de$b, family = de$fam, categories = de$M, levels_y = de$lev,
+              gamma = g, vcov = V, vcov_robust = Vr, df = de$df, tau2 = Tm, tau3 = matrix(0, 0, 0), info = de$info,
+              n = de$n, J = de$J, K = NA, method = spec$settings$method, iterations = f$iterations, converged = isTRUE(f$converged),
+              unit_ols = NULL, deviance = -2 * f$ll, npar = nf + (if (diag_only) q else np), tau_se = Vt, points = pts,
+              eb = list(mean = f$mean, cov = f$cov, mode = f$mode),
+              iter_info = .iter_em(f$iterations, "Newton-Raphson iterations"))
+  class(fit) <- "hlm_cat_fit"
+  fit
+}
+
+# ---------------------------------------------------------------- negative binomial and zero-inflated counts
+
+#' The model for the excess zeros of a zero-inflated count
+#'
+#' For a zero-inflated Poisson or negative binomial outcome ([outcome_distribution()] with
+#' `family = "zip"` or `"zinb"`), each zero comes either from the count model or, with
+#' probability pi, from a process that gives only zeros (a non-user, a structural zero).
+#' logit(pi) = delta_0 + delta_1 W_1 + ... is modelled here, with level-1 or level-2
+#' predictors W (uncentered), and optionally a random intercept over level-2 units, correlated
+#' with the count model's random effects (Lambert, 1992; Hall, 2000; Min & Agresti, 2005).
+#' @param spec model so far.
+#' @param predictors level-1 or level-2 variables in the model for logit(pi); none: a constant
+#'   probability of a structural zero.
+#' @param random TRUE for a random intercept over level-2 units in logit(pi).
+#' @return the specification.
+#' @references Hall, D. B. (2000). Zero-inflated Poisson and binomial regression with random
+#'   effects: A case study. Biometrics, 56(4), 1030-1039.
+#'
+#'   Lambert, D. (1992). Zero-inflated Poisson regression, with an application to defects in
+#'   manufacturing. Technometrics, 34(1), 1-14.
+#'
+#'   Min, Y., & Agresti, A. (2005). Random effect models for repeated measures of zero-inflated
+#'   count data. Statistical Modelling, 5(1), 1-19.
+#' @export
+zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
+  if (!isTRUE(spec$settings$family %in% c("zip", "zinb"))) stop("zero_inflation() is for zero-inflated outcomes: outcome_distribution(family = \"zip\" or \"zinb\") first")
+  predictors <- as.character(unlist(predictors))
+  for (v in predictors) if (!v %in% c(spec$data$l1vars, spec$data$l2vars)) stop("'", v, "' is not in the data")
+  spec$settings$zi <- list(predictors = predictors, random = isTRUE(random))
+  spec
+}
+
+.run_chan_count <- function(spec) {
+  st <- spec$settings; fam <- st$family
+  b <- .build(spec); if (!is.null(b$g3)) stop("negative binomial and zero-inflated outcomes are available for two-level models, as yet")
+  p <- ncol(b$X); q0 <- ncol(b$Z2); n <- length(b$y); J <- max(b$g2)
+  zi <- fam %in% c("zip", "zinb"); zpred <- if (zi) st$zi$predictors else character(0); zr <- zi && isTRUE(st$zi$random)
+  q <- q0 + zr
+  if (q == 0) stop("the model has no random effects")
+  off <- .offset(spec, b)
+  W <- if (zi) cbind(rep(1, n), if (length(zpred)) as.matrix(b$d[, zpred, drop = FALSE])) else matrix(0, n, 0)
+  if (zi) { colnames(W) <- c("INTRCPT", toupper(zpred)); if (anyNA(W)) stop("missing values in the predictors of the excess zeros") }
+  pz <- ncol(W); na <- fam %in% c("negbin", "zinb")
+  nf <- p + pz + na; nch <- 1 + zi + na
+  o <- order(b$g2); g2 <- b$g2[o]
+  jf <- matrix(0, n * nch, nf); jv <- matrix(0, n * nch, q); c0 <- numeric(n * nch)
+  r <- (seq_len(n) - 1) * nch
+  jf[r + 1, seq_len(p)] <- b$X[o, , drop = FALSE]; if (q0) jv[r + 1, seq_len(q0)] <- b$Z2[o, , drop = FALSE]; c0[r + 1] <- off[o]
+  if (zi) { jf[r + 2, p + seq_len(pz)] <- W[o, , drop = FALSE]; if (zr) jv[r + 2, q] <- 1 }
+  if (na) jf[r + nch, nf] <- 1
+  D <- list(fam = fam, link = "logit", nch = nch, nf = nf, q = q, y = b$y[o], nt = rep(1, n), kind = integer(n), w1 = rep(1, n),
+            c0 = c0, jf = jf, jv = jv, ptr = c(0L, cumsum(tabulate(g2, J))), w2 = rep(1, J))
+  # starting values: a Poisson fit with no random effects, then the full model's fixed part
+  Dp <- D; Dp$fam <- "poisson"; Dp$nch <- 1; Dp$nf <- p; Dp$jf <- jf[r + 1, seq_len(p), drop = FALSE]; Dp$c0 <- c0[r + 1]
+  gp <- .chan_fixed_start(Dp, c(log(mean(b$y) + 0.1), rep(0, p - 1)))
+  b0 <- .chan_fixed_start(D, c(gp, if (zi) c(-1, rep(0, pz - 1)), if (na) 0))
+  pts <- .chan_points(spec, q); gh <- .gh(pts)
+  diag_only <- identical(st$tau, "diagonal")
+  f <- .chan_fit(D, b0, diag(0.5, q), gh, diag_only)
+  if (is.null(f$vcov)) stop("the information matrix is singular at the estimates; try fewer random effects")
+  lab <- colnames(b$X); zlab <- c(colnames(b$Z2), if (zr) "ZERO/INTRCPT")
+  g <- stats::setNames(f$fixed[seq_len(p)], lab)
+  V <- f$vcov[seq_len(p), seq_len(p), drop = FALSE]; Vr <- .chan_robust(f, nf)[seq_len(p), seq_len(p), drop = FALSE]
+  dimnames(V) <- dimnames(Vr) <- list(lab, lab)
+  Tm <- f$phi; dimnames(Tm) <- list(zlab, zlab)
+  np <- q * (q + 1) / 2; pr <- .vech_pairs(q)
+  Vt <- f$vcov[nf + seq_len(np), nf + seq_len(np), drop = FALSE]
+  St <- matrix(0, q, q); St[pr] <- sqrt(pmax(0, diag(Vt))); St[pr[, 2:1, drop = FALSE]] <- St[pr]; dimnames(St) <- dimnames(Tm)
+  # the count model's tau is the part over its own random effects; the zero model's random intercept is reported with it
+  T2 <- Tm[seq_len(q0), seq_len(q0), drop = FALSE]
+  spec$settings$agq_points <- pts
+  fit <- list(spec = spec, build = b, gamma = g, vcov = V, vcov_robust = Vr, sigma2 = NA, tau2 = T2, tau3 = matrix(0, 0, 0),
+              deviance = -2 * f$ll, n = n, J = J, K = NA, method = st$method, converged = isTRUE(f$converged), settings = spec$settings,
+              family = fam, npar = nf + (if (diag_only) q else np), quad_points = pts,
+              se_tau = list(sigma2 = NA, tau2 = St[seq_len(q0), seq_len(q0), drop = FALSE]),
+              count = list(fixed_all = f$fixed, vcov_all = f$vcov, p = p, pz = pz, na = na, zlab = colnames(W), zr = zr,
+                           tau_all = Tm, se_tau_all = St, robust_all = .chan_robust(f, nf)),
+              eb = list(mean = f$mean, cov = f$cov, mode = f$mode),
+              iter_info = .iter_em(f$iterations, "Newton-Raphson iterations"), unit_ols = NULL)
+  fit$df <- .fixed_df(fit)
+  class(fit) <- c("hlm_count_fit", "hlm_fit")
+  fit
+}
+
+# the dispersion and the model for the excess zeros, after the count model's fixed effects
+.count_parts <- function(fit) {
+  k <- fit$count; G <- .greek()
+  se <- sqrt(pmax(0, diag(k$vcov_all)))
+  ser <- sqrt(pmax(0, diag(k$robust_all)))
+  zero <- if (k$pz) {
+    i <- k$p + seq_len(k$pz); z <- k$fixed_all[i] / se[i]
+    data.frame(effect = paste0(vapply(k$zlab, .lvl2name, ""), ", ", G$d, seq_len(k$pz) - 1), coefficient = k$fixed_all[i], se = se[i], se_robust = ser[i],
+               z = z, p = 2 * stats::pnorm(-abs(z)), odds_ratio = exp(k$fixed_all[i]), stringsAsFactors = FALSE)
+  }
+  alpha <- if (k$na) { i <- length(k$fixed_all); la <- k$fixed_all[i]
+    list(log_alpha = la, se_log_alpha = se[i], alpha = exp(la), se_alpha = exp(la) * se[i]) }
+  list(zero = zero, alpha = alpha)
+}
+
+.count_print <- function(fit) {
+  pa <- .count_parts(fit); k <- fit$count
+  if (!is.null(pa$alpha)) {
+    a <- pa$alpha
+    cat(sprintf("\nDispersion (negative binomial: variance mu + alpha mu^2)\n    alpha = %.6f   SE %.6f   (log alpha = %.6f, SE %.6f)\n", a$alpha, a$se_alpha, a$log_alpha, a$se_log_alpha))
+  }
+  if (!is.null(pa$zero)) {
+    z <- pa$zero
+    cat("\nModel for the excess zeros: logit(pi) =", paste0(.greek()$d, seq_len(nrow(z)) - 1, c("", if (nrow(z) > 1) paste0("*", k$zlab[-1])), collapse = " + "),
+        if (isTRUE(k$zr)) "+ a random intercept over level-2 units" else "", "\n")
+    cat(sprintf("%-28s %12s %12s %9s %8s %10s\n", "Effect", "Coefficient", "Standard", "z-ratio", "p-value", "Odds ratio"))
+    cat(sprintf("%-28s %12s %12s\n", "", "", "error"))
+    # (padded by characters: sprintf pads by bytes)
+    for (i in seq_len(nrow(z))) cat(sprintf("%s %12s %12s %9.3f %8s %10.6f\n", paste0(z$effect[i], strrep(" ", max(0, 28 - nchar(z$effect[i])))), .fmt(z$coefficient[i]), .fmt(z$se[i]), z$z[i], .fmt_p(z$p[i]), z$odds_ratio[i]))
+    pi0 <- stats::plogis(z$coefficient[1])
+    cat(sprintf("    (pi = %.4f at the predictors' zero%s)\n", pi0, if (isTRUE(k$zr)) " and the random intercept's mean" else ""))
+    if (isTRUE(k$zr)) {
+      Ta <- k$tau_all; qa <- nrow(Ta)
+      cat(sprintf("    random intercept of the zero model: variance %.5f (SE %.5f)", Ta[qa, qa], k$se_tau_all[qa, qa]))
+      if (qa > 1) cat(sprintf("; correlation with the count model's INTRCPT1 %.3f", Ta[1, qa] / sqrt(Ta[1, 1] * Ta[qa, qa])))
+      cat("\n")
+    }
+  }
+  cat(sprintf("\n(%s, %d quadrature point%s per random effect)\n", if (fit$quad_points == 1) "Laplace approximation at each unit's posterior mode" else "adaptive Gauss-Hermite quadrature at each unit's posterior mode",
+              as.integer(fit$quad_points), if (fit$quad_points == 1) "" else "s"))
+}
+
+.count_results <- function(fit) {
+  pa <- .count_parts(fit); k <- fit$count
+  list(alpha = pa$alpha, zero = if (!is.null(pa$zero)) lapply(seq_len(nrow(pa$zero)), function(i) lapply(as.list(pa$zero[i, ]), unname)),
+       zero_random = isTRUE(k$zr), tau_all = list(names = as.list(colnames(k$tau_all)), values = lapply(seq_len(nrow(k$tau_all)), function(i) as.list(unname(k$tau_all[i, ])))),
+       se_tau = list(names = as.list(colnames(k$se_tau_all)), values = lapply(seq_len(nrow(k$se_tau_all)), function(i) as.list(unname(k$se_tau_all[i, ])))),
+       points = fit$quad_points)
+}
+
+# the level-1 sampling model and links of a negative binomial or zero-inflated count (text)
+.count_level1_text <- function(spec, Y, coefsym, unit2, sub1, greek = FALSE) {
+  st <- spec$settings; fam <- st$family; ex <- st$exposure
+  lam <- if (greek) "\u03bb" else "lambda"; eta <- if (greek) "\u03b7" else "eta"; pi_ <- if (greek) "\u03c0" else "pi"
+  al <- if (greek) "\u03b1" else "alpha"; dl <- if (greek) "\u03b4" else "delta"
+  mu <- paste0(if (!is.null(ex)) paste0(toupper(ex), "_", sub1, "*") else "", lam, "_", sub1)
+  cnt <- if (fam == "zip") paste0("Poisson(", mu, ")") else paste0("NB(", mu, ", ", al, ")")
+  out <- if (fam == "negbin") paste0("    ", Y, " | ", coefsym, "_", unit2, " ~ ", cnt, ", variance ", lam, " + ", al, " ", lam, "^2")
+         else c(paste0("    ", Y, " | ", coefsym, "_", unit2, " = 0 with probability ", pi_, "_", sub1, " (an excess zero), otherwise ~ ", cnt),
+                paste0("    logit[", pi_, "_", sub1, "] = ", paste(c(paste0(dl, "0"), if (length(st$zi$predictors))
+                  paste0(dl, seq_along(st$zi$predictors), "*", toupper(st$zi$predictors), "_",
+                    ifelse(st$zi$predictors %in% spec$data$l1vars, sub1, unit2))), collapse = " + "),
+                  if (isTRUE(st$zi$random)) paste0(" + z_", unit2) else ""))
+  c(out, paste0("    log[", lam, "_", sub1, "] = ", eta, "_", sub1))
+}
+.count_mml <- function(rows) paste0("<math display=\"block\"><mtable>", paste0("<mtr><mtd columnalign=\"left\"><mtext>", .mml_esc(rows), "</mtext></mtd></mtr>", collapse = ""), "</mtable></math>")

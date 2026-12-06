@@ -6,7 +6,11 @@
 #' @param spec model so far.
 #' @param family "normal" (default), "bernoulli" (a 0/1 outcome, logit link),
 #'   "binomial" (a count of successes out of `trials`, logit link), "poisson"
-#'   (a count, log link), "multinomial" or "ordinal".
+#'   (a count, log link), "multinomial", "ordinal", or (not in HLM) "negbin" (a count
+#'   with variance mu + alpha mu^2, alpha estimated), "zip" (zero-inflated Poisson) or
+#'   "zinb" (zero-inflated negative binomial), two-level models fitted by full ML with
+#'   adaptive quadrature or the Laplace approximation at each unit's posterior mode (see
+#'   [zero_inflation()] for the model of the excess zeros, [estimation()] for the methods).
 #' @param exposure for Poisson outcomes: optional level-1 variable with each
 #'   case's exposure (variable exposure; its log is an offset).
 #' @param trials for binomial outcomes: the level-1 variable with the number of trials.
@@ -15,15 +19,29 @@
 #'   order, become categories 0, 1, ..., M-1. Multinomial models use the last
 #'   category as the reference; ordinal models are cumulative logits for
 #'   Pr(R <= m) with thresholds, as in HLM. Both use the same level-1 and
-#'   level-2 equations for every category and are estimated by PQL.
+#'   level-2 equations for every category and are estimated by PQL, as in HLM,
+#'   or (two-level models) by full ML: see [estimation()].
 #' @param overdispersion TRUE for HLM's over-dispersion option (Bernoulli, binomial
 #'   and Poisson, PQL): the level-1 variance is sigma^2 v(mu) with sigma^2 estimated
 #'   instead of fixed at 1. HLM fits this whenever a command file lacks
 #'   `FIXSIGMA2:1`; the dialogs leave it off unless the box is checked.
 #' @export
-outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomial", "poisson", "multinomial", "ordinal"),
+outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomial", "poisson", "multinomial", "ordinal", "negbin", "zip", "zinb"),
                                  exposure = NULL, trials = NULL, categories = NULL, overdispersion = FALSE) {
   family <- match.arg(family)
+  if (family %in% c("negbin", "zip", "zinb")) {
+    # (Dec 6, 2026) counts with over-dispersion or excess zeros, by full ML (adaptive quadrature)
+    if (inherits(spec, "hlm_spec_crossed")) stop("negative binomial and zero-inflated outcomes are available for two-level models, as yet")
+    if (!identical(spec$levels, 2)) stop("negative binomial and zero-inflated outcomes are available for two-level models, as yet")
+    y <- spec$data$l1[[spec$outcome]]
+    if (any(y[!is.na(y)] < 0 | y[!is.na(y)] != round(y[!is.na(y)]))) stop("a count outcome must be a count (0, 1, 2, ...)")
+    if (!is.null(exposure) && !exposure %in% spec$data$l1vars) stop("exposure must be a level-1 variable")
+    spec$settings$family <- family; spec$settings$exposure <- exposure; spec$settings$trials <- NULL
+    spec$settings$method <- "AGQ"; spec$settings$agq_points <- NULL; spec$settings$overdispersion <- NULL
+    if (family == "negbin") spec$settings$zi <- NULL else if (is.null(spec$settings$zi)) spec$settings$zi <- list(predictors = character(0), random = FALSE)
+    return(spec)
+  }
+  spec$settings$zi <- NULL
   if (family %in% c("multinomial", "ordinal")) {
     if (inherits(spec, "hlm_spec_crossed") && !identical(spec$data$levels, "crossed")) stop("ordinal and multinomial outcomes are available for two-way cross-classified (HCM2) models")
     y <- spec$data$l1[[spec$outcome]]; k <- length(unique(y[!is.na(y)]))

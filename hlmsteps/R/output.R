@@ -78,7 +78,7 @@ vcov.hlm_fit <- function(object, robust = FALSE, ...) if (robust) object$vcov_ro
 variance_components <- function(fit) {
   compat <- fit$spec$settings$compat
   G <- .greek()
-  nonnormal <- isTRUE(fit$family %in% c("bernoulli", "binomial", "poisson"))
+  nonnormal <- isTRUE(fit$family %in% c("bernoulli", "binomial", "poisson", "negbin", "zip", "zinb"))
   if (inherits(fit, "hlm4_fit")) return(.h4_vc_table(fit))
   if (fit$spec$levels == 2) {
     u <- fit$unit_ols; rand <- colnames(fit$build$Z2)
@@ -288,13 +288,14 @@ print.summary_hlm_fit <- function(x, ...) {
     .print_fixed(fixed_effects(tmp), three, "Population-average model: final estimation of fixed effects", compat)
     .print_fixed(fixed_effects(tmp, TRUE), three, "Population-average model (with robust standard errors)", compat)
   }
-  if (isTRUE(fit$family %in% c("bernoulli", "binomial", "poisson"))) {
-    cat(if (fit$family == "poisson") "\nEvent-rate ratios" else "\nOdds ratios", "(unit-specific model): exp(coefficient)\n")
+  if (isTRUE(fit$family %in% c("bernoulli", "binomial", "poisson", "negbin", "zip", "zinb"))) {
+    cat(if (fit$family %in% c("poisson", "negbin", "zip", "zinb")) "\nEvent-rate ratios" else "\nOdds ratios", "(unit-specific model): exp(coefficient)\n")
     or <- data.frame(effect = x$fixed$effect, odds_ratio = exp(x$fixed$coefficient),
                      lower95 = exp(x$fixed$coefficient - stats::qt(0.975, x$fixed$df) * x$fixed$se),
                      upper95 = exp(x$fixed$coefficient + stats::qt(0.975, x$fixed$df) * x$fixed$se))
     for (i in seq_len(nrow(or))) cat(sprintf("    %s %10.6f   (%.3f, %.3f)\n", format(or$effect[i], width = 10), or$odds_ratio[i], or$lower95[i], or$upper95[i]))
   }
+  if (inherits(fit, "hlm_count_fit")) .count_print(fit)
   vc <- x$vc
   cat("\nFinal estimation of variance components\n\n")
   cat(sprintf("%-28s %10s %12s %7s %12s %8s\n", "Random Effect", "Standard", "Variance", "d.f.", "chi-square", "p-value"))

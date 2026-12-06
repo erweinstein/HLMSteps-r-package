@@ -366,7 +366,8 @@ firc <- function(spec, on = TRUE, compat = FALSE) {
 #' Estimation settings (step 5)
 #'
 #' @param spec model so far.
-#' @param points number of adaptive quadrature points per random effect (Bernoulli models).
+#' @param points number of adaptive quadrature points per random effect (method "AGQ";
+#'   by default 15, 9, 5 or 3 for one, two, three or four or more random effects).
 #' @param method "REML" (restricted maximum likelihood; HLM's default for
 #'   two-level models) or "ML" (full maximum likelihood; the only choice in
 #'   HLM's three-level program). For Bernoulli, binomial and Poisson outcomes:
@@ -375,6 +376,14 @@ firc <- function(spec, on = TRUE, compat = FALSE) {
 #'   approximation; Bernoulli outcomes only) or "EMLaplace2" (HLM's EM-Laplace-2,
 #'   `laplace:y` in its command files: an EM algorithm whose E-step uses
 #'   fourth-order Laplace moments; two-level Bernoulli and Poisson models).
+#'   For two-level ordinal and multinomial outcomes: "PQL" (HLM's method), "AGQ" or
+#'   "Laplace"; for negative binomial and zero-inflated counts, "AGQ" (the default) or
+#'   "Laplace". These are full ML with the quadrature centred and scaled at each unit's
+#'   posterior mode, the estimates found by Newton-Raphson on the scores and information
+#'   from the units' posteriors (Louis's identity), as in Hedeker & Gibbons (1994),
+#'   Hedeker (2003) and SuperMix (Pinheiro & Bates, 1995, for the adaptive rule); the
+#'   Laplace approximation (one point) is maximized with numerical derivatives of the
+#'   approximation itself.
 #' @param em_control for method = "EMLaplace2": `list(stop =, maxit =)`, HLM's
 #'   stopmacro (the largest relative change in the estimates; default 1e-4) and
 #'   iteration limit (default 100).
@@ -402,6 +411,15 @@ firc <- function(spec, on = TRUE, compat = FALSE) {
 #'   (so the marginal adjustment is made twice); the standard errors are unchanged. The
 #'   printed "population-average" estimates move toward the unit-specific ML estimates
 #'   (HSB: -0.449461, 0.714898 at order 2, against AGQ's -0.449074, 0.714197).
+#' @references Hedeker, D. (2003). A mixed-effects multinomial logistic regression model.
+#'   Statistics in Medicine, 22(9), 1433-1446.
+#'
+#'   Hedeker, D., & Gibbons, R. D. (1994). A random-effects ordinal regression model for
+#'   multilevel analysis. Biometrics, 50(4), 933-944.
+#'
+#'   Pinheiro, J. C., & Bates, D. M. (1995). Approximations to the log-likelihood function in
+#'   the nonlinear mixed-effects model. Journal of Computational and Graphical Statistics,
+#'   4(1), 12-35.
 #' @export
 estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = NULL, gridsearch = NULL, bayes_modal = NULL, em_control = NULL, taylor = NULL) {
   if (!is.null(taylor)) {
@@ -422,6 +440,13 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
     if (isTRUE(spec$settings$family %in% c("bernoulli", "binomial", "poisson"))) {
       ok <- c("PQL", "AGQ", "Laplace", "Laplace6", "EMLaplace2"); k <- if (length(method) == 1) pmatch(method, ok) else NA
       if (is.na(k)) stop("the estimation method for a Bernoulli, binomial or Poisson model is PQL, AGQ, Laplace, Laplace6 or EMLaplace2")
+    } else if (isTRUE(spec$settings$family %in% c("ordinal", "multinomial"))) {
+      # (Dec 6, 2026: full ML by adaptive quadrature or the Laplace approximation, beside HLM's PQL)
+      ok <- c("PQL", "AGQ", "Laplace"); k <- if (length(method) == 1) pmatch(method, ok) else NA
+      if (is.na(k)) stop("the estimation method for an ordinal or multinomial model is PQL, AGQ or Laplace")
+    } else if (isTRUE(spec$settings$family %in% c("negbin", "zip", "zinb"))) {
+      ok <- c("AGQ", "Laplace"); k <- if (length(method) == 1) pmatch(method, ok) else NA
+      if (is.na(k)) stop("the estimation method for a negative binomial or zero-inflated model is AGQ or Laplace")
     } else {
       ok <- c("REML", "ML"); k <- if (length(method) == 1) pmatch(toupper(method), ok) else NA
       if (is.na(k)) stop("the estimation method for a linear model is REML or ML")
@@ -491,7 +516,7 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
   unit2 <- if (three) "jk" else "j"
   terms <- if ("INTRCPT" %in% .P(spec)) paste0(coefsym, "0", unit2) else character(0)
   for (i in seq_len(nrow(lv1))) terms <- c(terms, paste0(coefsym, i, unit2, "*", .cname(lv1$var[i], lv1$center[i], 1, paste0("_", sub1))))
-  bern <- isTRUE(spec$settings$family %in% c("bernoulli", "binomial", "poisson", "multinomial", "ordinal"))
+  bern <- isTRUE(spec$settings$family %in% c("bernoulli", "binomial", "poisson", "multinomial", "ordinal", "negbin", "zip", "zinb"))
   if (isTRUE(spec$settings$family %in% c("multinomial", "ordinal"))) {
     M <- spec$settings$categories
     if (spec$settings$family == "multinomial") {
@@ -521,6 +546,8 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
              paste0("    E(", Y, " | ", coefsym, "_", unit2, ") = ", if (!is.null(ex)) paste0(toupper(ex), "_", sub1, "*") else "", "lambda_", sub1),
              paste0("    log[lambda_", sub1, "] = eta_", sub1),
              paste0("    eta_", sub1, " = ", paste(terms, collapse = " + ")))
+  } else if (isTRUE(spec$settings$family %in% c("negbin", "zip", "zinb"))) {
+    out <- c(out, "Level-1 model", .count_level1_text(spec, Y, coefsym, unit2, sub1), paste0("    eta_", sub1, " = ", paste(terms, collapse = " + ")))
   } else out <- c(out, "Level-1 model", paste0("    ", Y, " = ", paste(terms, collapse = " + "), " + ", if (three) "e" else "r", "_", sub1))
   out <- c(out, "Level-2 model")
   comb_fixed <- character(0); comb_rand <- character(0)
@@ -621,6 +648,8 @@ print.hlm_spec <- function(x, ...) {
 
 .method_label <- function(st) {
   fam <- switch(if (is.null(st$family)) "normal" else st$family, poisson = "Poisson outcome, log link", binomial = "binomial outcome, logit link",
+                negbin = "negative binomial outcome, log link", zip = "zero-inflated Poisson outcome, log link (logit for the excess zeros)",
+                zinb = "zero-inflated negative binomial outcome, log link (logit for the excess zeros)",
                 multinomial = paste0("multinomial outcome (", st$categories, " categories), baseline-category logits"),
                 ordinal = paste0("ordinal outcome (", st$categories, " categories), cumulative logits"), "Bernoulli outcome, logit link")
   lab <- switch(st$method, REML = "restricted maximum likelihood (REML)",
@@ -630,6 +659,10 @@ print.hlm_spec <- function(x, ...) {
          Laplace6 = "full maximum likelihood, HLM's sixth-order Laplace approximation (Laplace-6); Bernoulli outcome, logit link",
          EMLaplace2 = "full maximum likelihood via EM-Laplace 2 (EM with fourth-order Laplace moments, as HLM2); Bernoulli outcome, logit link",
          PQL = "penalized quasi-likelihood (PQL, full ML on the working model, as in HLM); Bernoulli outcome, logit link")
+  if (isTRUE(st$family %in% c("ordinal", "multinomial", "negbin", "zip", "zinb")) && st$method %in% c("AGQ", "Laplace"))
+    lab <- if (st$method == "AGQ") paste0("full maximum likelihood, adaptive Gauss-Hermite quadrature at each unit's posterior mode (",
+                                         if (is.null(st$agq_points)) "default number of" else st$agq_points, " points per random effect); Bernoulli outcome, logit link")
+           else "full maximum likelihood, Laplace approximation at each unit's posterior mode; Bernoulli outcome, logit link"
   sub("Bernoulli outcome, logit link", fam, lab, fixed = TRUE)
 }
 

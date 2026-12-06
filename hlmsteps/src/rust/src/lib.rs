@@ -11,6 +11,7 @@ use extendr_api::prelude::*;
 
 mod agq;
 mod agq_v2;
+mod chan;
 mod par;
 mod small;
 mod fam;
@@ -409,6 +410,74 @@ fn rs_hm_agg3(g: &[f64], nrow: i32, w: &[f64], start: &[i32], d: i32, p: i32, q3
     }
 }
 
+
+/// the channel family from its codes (R/chan.R: .chan_fam_code, .chan_link_code)
+fn chan_family(fam: i32, link: i32) -> chan::Family {
+    let l = match link {
+        1 => chan::Link::Probit,
+        2 => chan::Link::Cloglog,
+        _ => chan::Link::Logit,
+    };
+    match fam {
+        1 => chan::Family::Ordinal(l),
+        2 => chan::Family::Poisson,
+        3 => chan::Family::Nominal,
+        4 => chan::Family::NegBin,
+        5 => chan::Family::Zip,
+        6 => chan::Family::Zinb,
+        _ => chan::Family::Binary(l),
+    }
+}
+
+/// Two-level channel models by adaptive quadrature at the units' posterior modes (R/chan.R)
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_chan_fit(fam: i32, link: i32, nch: i32, nf: i32, q: i32, y: &[f64], nt: &[f64], kind: &[i32], w1: &[f64], c0: &[f64], jf: &[f64], jv: &[f64], ptr: &[i32], w2: &[f64],
+               fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag: bool, maxit: i32, tol: f64) -> List {
+    let d = chan::Data {
+        fam: chan_family(fam, link),
+        nch: nch as usize,
+        nf: nf as usize,
+        q: q as usize,
+        y: y.to_vec(),
+        nt: nt.to_vec(),
+        kind: kind.iter().map(|&k| k as u8).collect(),
+        w1: w1.to_vec(),
+        c0: c0.to_vec(),
+        jf: jf.to_vec(),
+        jv: jv.to_vec(),
+        ptr: ptr.iter().map(|&p| p as usize).collect(),
+        w2: w2.to_vec(),
+    };
+    match chan::fit(&d, fixed0, phi0, gx, gw, diag, maxit as usize, tol) {
+        Ok(f) => list!(fixed = f.fixed, phi = f.phi, ll = f.ll, vcov = f.vcov.unwrap_or_default(), scores = f.scores, mean = f.mean, cov = f.cov,
+                       mode = f.mode, iterations = f.iterations as i32, converged = f.converged, max_grad = f.max_grad),
+        Err(e) => list!(error = e),
+    }
+}
+
+/// Starting values: the channel model without random effects (R/chan.R)
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_chan_fixed_start(fam: i32, link: i32, nch: i32, nf: i32, y: &[f64], nt: &[f64], kind: &[i32], w1: &[f64], c0: &[f64], jf: &[f64], ptr: &[i32], w2: &[f64], b0: &[f64]) -> Vec<f64> {
+    let d = chan::Data {
+        fam: chan_family(fam, link),
+        nch: nch as usize,
+        nf: nf as usize,
+        q: 0,
+        y: y.to_vec(),
+        nt: nt.to_vec(),
+        kind: kind.iter().map(|&k| k as u8).collect(),
+        w1: w1.to_vec(),
+        c0: c0.to_vec(),
+        jf: jf.to_vec(),
+        jv: Vec::new(),
+        ptr: ptr.iter().map(|&p| p as usize).collect(),
+        w2: w2.to_vec(),
+    };
+    chan::fixed_start(&d, b0, 100)
+}
+
 extendr_module! {
     mod hlmsteps;
     fn rs_ok;
@@ -425,4 +494,6 @@ extendr_module! {
     fn rs_hmlm_run;
     fn rs_xc_run;
     fn rs_hm_agg3;
+    fn rs_chan_fit;
+    fn rs_chan_fixed_start;
 }

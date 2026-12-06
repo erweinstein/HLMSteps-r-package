@@ -53,6 +53,7 @@
 #' @export
 hlm_combine <- function(x, outcomes = NULL, compat = NULL, data = NULL) {
   if (inherits(x, "hlm_spec") && !is.null(x$settings$spatial)) stop(.spatial_settings_msg)
+  if (inherits(x, "hlm_spec")) .no_combine_ml(x)
   if (inherits(x, "hlm_spec") && !is.null(x$settings$autoimpute) && (!is.null(data) || length(outcomes)))
     stop("automatic imputation can't be combined with plausible values or multiply imputed data files")
   fits <- if (inherits(x, "hlm_spec") && !is.null(data)) {

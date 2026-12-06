@@ -73,8 +73,12 @@ hlm_spec_from_list <- function(x, data) {
   if (length(x$constraints)) spec <- do.call(constrain_fixed, c(list(spec), lapply(x$constraints, function(s) as.character(unlist(s)))))
   if (isTRUE(x$firc) || (is.list(x$firc) && length(x$firc))) spec <- firc(spec, TRUE, compat = is.list(x$firc) && isTRUE(x$firc$compat))
   es <- x$estimation
-  # ordinal and multinomial outcomes are always fitted by PQL (outcome_distribution() sets it)
-  if (!is.null(es) && .or(ds$family, "normal") %in% c("ordinal", "multinomial")) es$method <- NULL
+  # ordinal and multinomial outcomes: PQL (outcome_distribution() sets it) unless AGQ or Laplace is asked for
+  if (!is.null(es) && .or(ds$family, "normal") %in% c("ordinal", "multinomial") && !isTRUE(es$method %in% c("AGQ", "Laplace"))) es$method <- NULL
+  # zero-inflated counts: the model for the excess zeros
+  zi <- ds$zero_inflation
+  if (.or(ds$family, "normal") %in% c("zip", "zinb") && !is.null(zi))
+    spec <- zero_inflation(spec, predictors = as.character(unlist(zi$predictors)), random = isTRUE(zi$random))
   if (!is.null(es)) spec <- estimation(spec, method = es$method, tau = es$tau, compat = es$compat, points = es$points,
                                        gridsearch = es$gridsearch, bayes_modal = es$bayes_modal, taylor = es$taylor)
   w <- x$weights
@@ -137,7 +141,8 @@ hlm_spec_to_list <- function(spec) {
   }
   list(outcome = spec$outcome, levels = spec$levels,
        distribution = Filter(Negate(is.null), list(family = st$family, trials = st$trials, exposure = st$exposure,
-                                                   categories = st$categories, overdispersion = st$overdispersion)),
+                                                   categories = st$categories, overdispersion = st$overdispersion,
+                                                   zero_inflation = if (!is.null(st$zi)) list(predictors = as.list(st$zi$predictors), random = isTRUE(st$zi$random)))),
        level1 = lapply(seq_len(nrow(spec$l1)), function(i) list(var = spec$l1$var[i], center = spec$l1$center[i])),
        intercept = "INTRCPT" %in% names(spec$l2),
        level2 = l2, level3 = l3, level4 = if (!is.null(h4)) h4$level4,
@@ -176,7 +181,7 @@ hlm_equations <- function(spec) {
   }
   if (fam %in% c("ordinal", "multinomial") && spec$levels %in% 2:3) return(.cat_equations(spec))
   text <- .equations(spec)
-  if (!fam %in% c("normal", "bernoulli", "binomial", "poisson") || !spec$levels %in% 2:3)
+  if (!fam %in% c("normal", "bernoulli", "binomial", "poisson", "negbin", "zip", "zinb") || !spec$levels %in% 2:3)
     return(list(structured = FALSE, text = text))
   three <- spec$levels == 3
   G <- list(b = "\u03b2", g = "\u03b3", p = "\u03c0")
@@ -198,7 +203,7 @@ hlm_equations <- function(spec) {
   }
   if (!nonnormal) t1[[length(t1) + 1]] <- term(if (three) "e" else "r", s1, kind = "random")
   level1 <- list(list(lhs = lhs1, terms = t1))
-  link <- switch(fam, bernoulli = , binomial = "logit", poisson = "log", NULL)
+  link <- switch(fam, bernoulli = , binomial = "logit", poisson = , negbin = , zip = , zinb = "log", NULL)
   # level 2 (and 3)
   level2 <- list(); level3 <- list(); comb <- list()
   x1 <- function(key) if (key == "INTRCPT") NULL else list(var = var1(key), vsub = s1, center = cen1(key))
@@ -261,10 +266,11 @@ hlm_equations <- function(spec) {
       binomial = c(paste0(toupper(spec$outcome), "_", s1, " | ", coefsym, "_", u2, " ~ Binomial(", toupper(.or(spec$settings$trials, "n")), "_", s1, ", \u03c6_", s1, ")"),
                    paste0("log[\u03c6_", s1, "/(1 - \u03c6_", s1, ")] = \u03b7_", s1)),
       poisson = c(paste0("E(", toupper(spec$outcome), "_", s1, " | ", coefsym, "_", u2, ") = \u03bb_", s1),
-                  paste0("log[\u03bb_", s1, "] = \u03b7_", s1)))
+                  paste0("log[\u03bb_", s1, "] = \u03b7_", s1)),
+      trimws(.count_level1_text(spec, paste0(toupper(spec$outcome), "_", s1), coefsym, u2, s1, greek = TRUE)))
     lev[[1]]$link <- link; lev[[1]]$preamble <- pre
-    lev[[1]]$preamble_mathml <- .mml_preamble(fam, toupper(spec$outcome), s1, coefsym, u2,
-                                              if (!is.null(spec$settings$trials)) toupper(spec$settings$trials))
+    lev[[1]]$preamble_mathml <- if (fam %in% c("negbin", "zip", "zinb")) .count_mml(pre)
+      else .mml_preamble(fam, toupper(spec$outcome), s1, coefsym, u2, if (!is.null(spec$settings$trials)) toupper(spec$settings$trials))
   }
   combined <- list(lhs = lhs1, terms = comb)
   for (i in seq_along(lev)) {
@@ -383,6 +389,7 @@ hlm_results <- function(fit) {
   rat <- function(rows) if (is.null(rows) || identical(.or(fit$family, "normal"), "normal")) rows else .with_ratios(rows)
   list(model = hlm_spec_to_list(fit$spec), equations = hlm_equations(fit$spec),
        method = fit$method, family = .or(fit$family, "normal"), converged = isTRUE(fit$converged),
+       count_model = if (inherits(fit, "hlm_count_fit")) .count_results(fit),
        iterations = iteration_info(fit),
        n = fit$n, J = fit$J, K = if (isTRUE(is.na(fit$K))) NULL else fit$K, L = fit$L,
        fixed = rat(tab(sm$fixed)), fixed_robust = if (!inherits(fit, "hlm4_fit")) rat(tab(sm$robust)),

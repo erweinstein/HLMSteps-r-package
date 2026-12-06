@@ -300,6 +300,7 @@ run_model <- function(spec, tol = 1e-12) {
   if (!is.null(st$spatial) && (!is.null(st$weights) || !is.null(st$hetero) || isTRUE(st[["firc"]]) || !is.null(st$vknown) ||
                                length(st$constraints) || !is.null(st$autoimpute)))
     stop(.spatial_settings_msg)
+  if (!is.null(spec$settings$autoimpute)) .no_combine_ml(spec)
   if (!is.null(spec$settings$autoimpute)) {
     # HLM's automatic imputation (autoimpute:): impute, fit each data set, average
     # (until Dec 4, 2026 Bayesian and four-level models ignored it without a word)
@@ -328,7 +329,9 @@ run_model <- function(spec, tol = 1e-12) {
   # random intercepts: not FIRC)
   if (spec$settings$family %in% c("multinomial", "ordinal") && isTRUE(spec$settings[["firc"]]))
     stop("FIRC with an ordinal or multinomial outcome isn't available: FIRC is fitted for linear, Bernoulli, binomial and Poisson models")
-  if (spec$settings$family %in% c("multinomial", "ordinal")) return(.run_pql_cat(spec))
+  if (spec$settings$family %in% c("multinomial", "ordinal"))
+    return(if (spec$settings$method %in% c("AGQ", "Laplace")) .run_chan_cat(spec) else .run_pql_cat(spec))
+  if (spec$settings$family %in% c("negbin", "zip", "zinb")) return(.run_chan_count(spec))
   if (spec$settings$family %in% c("bernoulli", "binomial", "poisson")) return(.run_bernoulli(spec))
   # (this failed with "non-conformable arrays" until Dec 3, 2026)
   if (!is.null(spec$settings$hetero) && isTRUE(spec$settings[["firc"]])) stop("FIRC with a model for the level-1 variance isn't available")
@@ -524,4 +527,15 @@ run_model <- function(spec, tol = 1e-12) {
     }
   }
   stats::setNames(df, st$label)
+}
+
+# averaged results (plausible values, imputed data sets, automatic imputation) aren't
+# available for the full-ML ordinal, multinomial and count fits (R/chan.R), as yet
+.no_combine_ml <- function(spec) {
+  st <- spec$settings
+  if (isTRUE(st$family %in% c("negbin", "zip", "zinb")))
+    stop("plausible values and imputed data sets are not available with negative binomial and zero-inflated outcomes, as yet")
+  if (isTRUE(st$family %in% c("ordinal", "multinomial")) && isTRUE(st$method %in% c("AGQ", "Laplace")))
+    stop("plausible values and imputed data sets with an ordinal or multinomial outcome are fitted by PQL")
+  invisible(NULL)
 }
