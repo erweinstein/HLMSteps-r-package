@@ -303,17 +303,24 @@ print.hlm_data_mm <- function(x, ...) {
 #' non-normal outcomes) or [bayesian()] and [run_mm()].
 #' @param data data from [hlm_data_mm()].
 #' @param outcome the level-1 outcome.
-#' @param family "normal" (default), "bernoulli", "binomial" (with `trials`) or "poisson".
+#' @param family "normal" (default), "bernoulli", "binomial" (with `trials`) or "poisson"
+#'   (PQL by default, or full ML by `run_mm(method = "Laplace")`), or, by full ML with the
+#'   sparse Laplace approximation, "ordinal", "multinomial", "negbin", "zip" or "zinb" (see
+#'   [zero_inflation()] for the model of the excess zeros).
 #' @param trials for binomial outcomes, the level-1 variable holding the number of trials.
 #' @export
 hlm_model_mm <- function(data, outcome, family = "normal", trials = NULL) {
   if (!inherits(data, "hlm_data_mm")) stop("give data from hlm_data_mm()")
   if (!outcome %in% data$l1vars) stop(outcome, " is not a level-1 variable")
-  family <- match.arg(family, c("normal", "bernoulli", "binomial", "poisson"))
+  family <- match.arg(family, c("normal", "bernoulli", "binomial", "poisson", "ordinal", "multinomial", "negbin", "zip", "zinb"))
+  y <- data$l1[[outcome]]
+  if (family %in% c("poisson", "negbin", "zip", "zinb") && any(y[!is.na(y)] < 0 | y[!is.na(y)] != round(y[!is.na(y)]))) stop("a count outcome must be a count (0, 1, 2, ...)")
+  if (family %in% c("ordinal", "multinomial") && length(unique(y[!is.na(y)])) < 3) stop("use family = \"bernoulli\" for two categories")
   if (family == "binomial" && is.null(trials)) stop("binomial outcomes need trials")
   structure(list(data = data, outcome = outcome, l1 = data.frame(var = character(0), center = character(0), stringsAsFactors = FALSE),
                  eq = list(INTRCPT1 = .mm_eq(TRUE, !is.null(data$id2), data, TRUE)),
-                 settings = list(method = "ML", family = if (family != "normal") family, trials = trials)),
+                 settings = list(method = "ML", family = if (family != "normal") family, trials = trials,
+                                 zi = if (family %in% c("zip", "zinb")) list(predictors = character(0), random = FALSE))),
             class = c("hlm_spec_mm", "hlm_spec_crossed"))
 }
 
@@ -493,13 +500,20 @@ print.hlm_spec_mm <- function(x, ...) {
 }
 
 #' @rdname hlm_model_mm
-#' @param method "ML" (the only method for linear models; PQL is used for the others).
+#' @param method "ML" (the only method for linear models; PQL for Bernoulli, binomial and Poisson
+#'   outcomes), "Laplace" (full ML by the sparse Laplace approximation, the method for ordinal,
+#'   multinomial and count outcomes) or "SNUTS" (Bayesian: the Laplace fit, then [snuts()]).
 #' @return `run_mm()`: a fitted model; `residuals()` gives the empirical Bayes estimates of each
 #'   member unit's (`level = "members"`) or cluster's (`"clusters"`) random effects.
 #' @export
 run_mm <- function(spec, method = "ML", lrt = TRUE) {
   if (!inherits(spec, "hlm_spec_mm")) stop("give a model from hlm_model_mm()")
   if (!is.null(spec$settings$bayes)) return(.run_bayes_xc(spec))
+  # full ML by the sparse Laplace approximation (R/slap.R): ordinal, multinomial and count
+  # outcomes always, Bernoulli, binomial and Poisson outcomes when asked
+  fam <- .or(spec$settings$family, "normal")
+  if (identical(method, "SNUTS")) return(.snuts_from(.run_mm_lap(spec), spec))
+  if (fam %in% c("ordinal", "multinomial", "negbin", "zip", "zinb") || (identical(method, "Laplace") && fam != "normal")) return(.run_mm_lap(spec))
   if (method != "ML") stop("multiple-membership models use full ML (PQL for non-normal outcomes)")
   b <- .mm_build(spec)
   if (!sum(vapply(b$facs, `[[`, 1, "q"))) stop("the model has no random effects")
@@ -679,6 +693,9 @@ mm_spec_from_list <- function(x, data) {
   if (is.null(x$outcome)) stop("choose the outcome")
   ds <- x$distribution
   spec <- hlm_model_mm(data, x$outcome, family = .or(ds$family, "normal"), trials = ds$trials)
+  if (!is.null(x$estimation$snuts)) spec$settings$snuts <- x$estimation$snuts
+  if (isTRUE(ds$family %in% c("zip", "zinb")) && !is.null(ds$zero_inflation))
+    spec <- zero_inflation(spec, predictors = as.character(unlist(ds$zero_inflation$predictors)), random = isTRUE(ds$zero_inflation$random))
   for (v in .as_records(x$level1)) spec <- level1_mm(spec, v$var, center = .or(v$center, "none"))
   ch <- function(z) as.character(unlist(z))
   # (the app's cross-classified model pane writes row and col for the member units and the second
@@ -699,7 +716,8 @@ mm_spec_from_list <- function(x, data) {
 mm_spec_to_list <- function(spec) {
   nm <- function(k) if (k == "INTRCPT1") "intercept" else tolower(k)
   st <- spec$settings
-  list(outcome = spec$outcome, distribution = if (!identical(.or(st$family, "normal"), "normal")) Filter(Negate(is.null), list(family = st$family, trials = st$trials)),
+  list(outcome = spec$outcome, distribution = if (!identical(.or(st$family, "normal"), "normal")) Filter(Negate(is.null), list(family = st$family, trials = st$trials,
+         zero_inflation = if (!is.null(st$zi)) list(predictors = as.list(st$zi$predictors), random = isTRUE(st$zi$random)))),
        level1 = lapply(seq_len(nrow(spec$l1)), function(i) list(var = spec$l1$var[i], center = spec$l1$center[i])),
        equations = lapply(names(spec$eq), function(k) { e <- spec$eq[[k]]
          c(list(coef = nm(k), members = as.list(e$members), clusters = as.list(e$clusters), members_random = isTRUE(e$members_random),
@@ -728,7 +746,8 @@ mm_results <- function(fit) {
        more = if (length(fit$more_units)) lapply(names(fit$more_units), function(lb) list(label = lb, units = unname(fit$more_units[lb]), tau = mat(fit$tau_more[[lb]]),
                                                                                   sum_w2 = mean(rowSums(fit$build$more[[lb]]$W^2, na.rm = TRUE)))),
        deviance = if (isTRUE(is.finite(fit$deviance))) fit$deviance, npar = if (isTRUE(is.finite(fit$npar))) fit$npar,
-       lrt = if (length(fit$lrt)) unname(fit$lrt), interpretation = .mm_interpret(fit),
+       lrt = if (length(fit$lrt)) unname(fit$lrt), interpretation = tryCatch(.mm_interpret(fit), error = function(e) NULL),
+       laplace = if (inherits(fit, "hlm_mm_lap_fit")) .slap_results(fit),
        text = utils::capture.output(print(fit)))
 }
 

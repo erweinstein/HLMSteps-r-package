@@ -18,7 +18,11 @@ run_crossed(
 \item{spec}{model specification.}
 
 \item{method}{"ML" (full maximum likelihood, as in HLM's HCM2 and HCM3; default) or
-"REML" (two-way crossed models only).}
+"REML" (two-way crossed models only). For non-normal outcomes of two-way crossed models (and
+multiple-membership models): PQL by default (as HCM2), "Laplace" for full ML by the sparse
+Laplace approximation at the random effects' joint mode (the method for negative binomial and
+zero-inflated counts, see \code{\link[=outcome_distribution]{outcome_distribution()}}), or "SNUTS"
+for Bayesian estimation by NUTS preconditioned with that fit (\code{\link[=snuts]{snuts()}}).}
 
 \item{cumulative}{three-level (HCM3) models only: `TRUE` for HCM3's cumulative
 Z-structure, in which column and cluster effects carry over to the row's later

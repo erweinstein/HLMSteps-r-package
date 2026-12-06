@@ -12,6 +12,7 @@ use extendr_api::prelude::*;
 mod agq;
 mod agq_v2;
 mod chan;
+mod slap;
 mod par;
 mod small;
 mod fam;
@@ -478,6 +479,67 @@ fn rs_chan_fixed_start(fam: i32, link: i32, nch: i32, nf: i32, y: &[f64], nt: &[
     chan::fixed_start(&d, b0, 100)
 }
 
+/// The sparse Laplace fit (slap.rs) for crossed and multiple-membership models: Z as CSR
+/// (zp, zj, zx) over the channel rows, classes (cq, cj); an error comes back as list(error =)
+#[extendr]
+fn rs_slap_fit(fam: i32, link: i32, nch: i32, nf: i32, y: &[f64], nt: &[f64], kind: &[i32], w1: &[f64], c0: &[f64], jf: &[f64],
+               zp: &[i32], zj: &[i32], zx: &[f64], cq: &[i32], cj: &[i32], fixed0: &[f64], diag: &[i32], maxit: i32) -> List {
+    let d = slap::SData {
+        fam: chan_family(fam, link),
+        nch: nch as usize,
+        nf: nf as usize,
+        y: y.to_vec(),
+        nt: nt.to_vec(),
+        kind: kind.iter().map(|&k| k as u8).collect(),
+        w1: w1.to_vec(),
+        c0: c0.to_vec(),
+        jf: jf.to_vec(),
+        zp: zp.iter().map(|&p| p as usize).collect(),
+        zi: zj.iter().map(|&p| p as usize).collect(),
+        zx: zx.to_vec(),
+        classes: cq.iter().zip(cj).map(|(&q, &j)| (q as usize, j as usize)).collect(),
+    };
+    let dg: Vec<bool> = diag.iter().map(|&b| b != 0).collect();
+    match slap::fit(&d, fixed0, &dg, maxit as usize) {
+        Ok(f) => list!(fixed = f.fixed, tau = List::from_values(f.tau.iter().map(|t| Robj::from(t.clone()))), ll = f.ll,
+                       vcov = f.vcov.unwrap_or_default(), vcov_par = f.vcov_par.unwrap_or_default(), u = f.u, v = f.v,
+                       iterations = f.iterations as i32, converged = f.converged, max_grad = f.max_grad, par = f.par),
+        Err(e) => list!(error = e),
+    }
+}
+
+/// The sampler's state for snuts(): the design and its sparse structure (slap.rs)
+#[extendr]
+fn rs_slap_setup(fam: i32, link: i32, nch: i32, nf: i32, y: &[f64], nt: &[f64], kind: &[i32], w1: &[f64], c0: &[f64], jf: &[f64],
+                 zp: &[i32], zj: &[i32], zx: &[f64], cq: &[i32], cj: &[i32]) -> Result<ExternalPtr<slap::State>> {
+    let d = slap::SData {
+        fam: chan_family(fam, link),
+        nch: nch as usize,
+        nf: nf as usize,
+        y: y.to_vec(),
+        nt: nt.to_vec(),
+        kind: kind.iter().map(|&k| k as u8).collect(),
+        w1: w1.to_vec(),
+        c0: c0.to_vec(),
+        jf: jf.to_vec(),
+        zp: zp.iter().map(|&p| p as usize).collect(),
+        zi: zj.iter().map(|&p| p as usize).collect(),
+        zx: zx.to_vec(),
+        classes: cq.iter().zip(cj).map(|(&q, &j)| (q as usize, j as usize)).collect(),
+    };
+    let sys = slap::Sys::new(&d).map_err(Error::Other)?;
+    Ok(ExternalPtr::new(slap::State { d, sys }))
+}
+
+/// The log posterior and its gradient for snuts() (slap.rs's logpost())
+#[extendr]
+fn rs_slap_logpost(state: Robj, x: &[f64], sd_fixed: f64) -> Result<List> {
+    let st: ExternalPtr<slap::State> = state.try_into()?;
+    let mut g = vec![0.0; x.len()];
+    let lp = slap::logpost(&st.d, &st.sys, x, sd_fixed, &mut g);
+    Ok(list!(lp = lp, grad = g))
+}
+
 extendr_module! {
     mod hlmsteps;
     fn rs_ok;
@@ -496,4 +558,7 @@ extendr_module! {
     fn rs_hm_agg3;
     fn rs_chan_fit;
     fn rs_chan_fixed_start;
+    fn rs_slap_fit;
+    fn rs_slap_setup;
+    fn rs_slap_logpost;
 }

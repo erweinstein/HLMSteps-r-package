@@ -27,7 +27,10 @@ run_mm(spec, method = "ML", lrt = TRUE)
 
 \item{outcome}{the level-1 outcome.}
 
-\item{family}{"normal" (default), "bernoulli", "binomial" (with \code{trials}) or "poisson".}
+\item{family}{"normal" (default), "bernoulli", "binomial" (with \code{trials}) or "poisson"
+(PQL by default, or full ML by \code{run_mm(method = "Laplace")}), or, by full ML with the
+sparse Laplace approximation, "ordinal", "multinomial", "negbin", "zip" or "zinb" (see
+\code{\link[=zero_inflation]{zero_inflation()}} for the model of the excess zeros).}
 
 \item{trials}{for binomial outcomes, the level-1 variable holding the number of trials.}
 
@@ -50,7 +53,9 @@ member units and over the second classification's units (NULL: unchanged).}
 labels, each a list of \code{predictors} (the units' characteristics, as weighted means) and
 \code{random} (whether the coefficient varies over them); classifications left out are unchanged.}
 
-\item{method}{"ML" (the only method for linear models; PQL is used for the others).}
+\item{method}{"ML" (the only method for linear models; PQL for Bernoulli, binomial and Poisson
+outcomes), "Laplace" (full ML by the sparse Laplace approximation, the method for ordinal,
+multinomial and count outcomes) or "SNUTS" (Bayesian: the Laplace fit, then \code{\link[=snuts]{snuts()}}).}
 
 \item{lrt}{for linear models, also test each classification's random effects by likelihood
 ratio (the model refitted without them; a 50:50 mixture of chi-squares with 0 and 1 d.f. when

@@ -151,7 +151,11 @@ print.hlm_spec_crossed <- function(x, ...) {
 #' Run a cross-classified model
 #' @param spec model specification.
 #' @param method "ML" (full maximum likelihood, as in HLM's HCM2 and HCM3; default) or
-#'   "REML" (two-way crossed models only).
+#'   "REML" (two-way crossed models only). For non-normal outcomes of two-way crossed models (and
+#'   multiple-membership models): PQL by default (as HCM2), "Laplace" for full ML by the sparse
+#'   Laplace approximation at the random effects' joint mode (the method for negative binomial and
+#'   zero-inflated counts, see [outcome_distribution()]), or "SNUTS" for Bayesian estimation by NUTS
+#'   preconditioned with that fit ([snuts()]).
 #' @param cumulative three-level (HCM3) models only: `TRUE` for HCM3's cumulative
 #'   Z-structure, in which column and cluster effects carry over to the row's later
 #'   records (e.g. teacher effects that persist into later years). By default the
@@ -187,6 +191,11 @@ run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$c
     return(.run_hcm3(spec, cumulative = cumulative, time = time, diagonal = diagonal))
   }
   if (isTRUE(spec$settings$cells) && !identical(.or(spec$settings$family, "normal"), "normal")) stop("the random interaction classification is for linear models")
+  # full ML by the sparse Laplace approximation (R/slap.R): counts always, other non-normal
+  # outcomes when asked
+  if (identical(method, "SNUTS")) return(.snuts_from(.run_crossed_lap(spec), spec))
+  if (isTRUE(spec$settings$family %in% c("negbin", "zip", "zinb")) || (identical(method, "Laplace") && !identical(.or(spec$settings$family, "normal"), "normal")))
+    return(.run_crossed_lap(spec))
   if (!is.null(spec$settings$family) && spec$settings$family %in% c("ordinal", "multinomial")) return(.run_crossed_cat(spec))
   if (!is.null(spec$settings$family) && spec$settings$family != "normal") return(.run_crossed_pql(spec))
   b <- .cc_build(spec)
