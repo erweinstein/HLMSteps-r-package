@@ -269,7 +269,7 @@ hlm_equations <- function(spec) {
                   paste0("log[\u03bb_", s1, "] = \u03b7_", s1)),
       trimws(.count_level1_text(spec, paste0(toupper(spec$outcome), "_", s1), coefsym, u2, s1, greek = TRUE)))
     lev[[1]]$link <- link; lev[[1]]$preamble <- pre
-    lev[[1]]$preamble_mathml <- if (fam %in% c("negbin", "zip", "zinb")) .count_mml(pre)
+    lev[[1]]$preamble_mathml <- if (fam %in% c("negbin", "zip", "zinb")) .count_mml(spec, toupper(spec$outcome), s1, coefsym, u2)
       else .mml_preamble(fam, toupper(spec$outcome), s1, coefsym, u2, if (!is.null(spec$settings$trials)) toupper(spec$settings$trials))
   }
   combined <- list(lhs = lhs1, terms = comb)
