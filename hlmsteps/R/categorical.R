@@ -403,6 +403,7 @@ print.hlm_cat_fit <- function(x, ...) {
       cat(sprintf("%-28s %10s %12s %12s\n", nm, formatC(vc$sd[i], format = "f", digits = 5), formatC(vc$variance[i], format = "f", digits = 5),
                   if (is.na(tse[i])) "" else formatC(tse[i], format = "f", digits = 5)))
     }
+    if (isTRUE(x$boundary)) cat(.boundary_note())
     cat(sprintf("\nDeviance = %s\nNumber of estimated parameters = %d\n", formatC(x$deviance, format = "f", digits = 6), as.integer(x$npar)))
     cat(sprintf("(%s, %d quadrature point%s per random effect)\n", if (x$points == 1) "Laplace approximation" else "adaptive Gauss-Hermite quadrature",
                 as.integer(x$points), if (x$points == 1) "" else "s"))

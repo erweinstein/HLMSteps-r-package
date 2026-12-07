@@ -230,16 +230,18 @@
   V <- f$vcov
   g <- stats::setNames(f$fixed[i], de$lab)
   Vg <- if (!is.null(V)) V[i, i, drop = FALSE] else matrix(NA, length(i), length(i)); dimnames(Vg) <- list(de$lab, de$lab)
-  o <- nf; Ts <- list(); Ss <- list()
+  o <- nf; Ts <- list(); Ss <- list(); bd <- logical(length(de$D$classes))
   for (k in seq_along(de$D$classes)) {
     q <- de$D$classes[[k]][1]; pr <- .vech_pairs(q); np <- nrow(pr)
     Tm <- f$tau[[k]]; dimnames(Tm) <- list(de$elab[[k]], de$elab[[k]])
     S <- matrix(0, q, q); if (!is.null(V)) { S[pr] <- sqrt(pmax(0, diag(V)[o + seq_len(np)])); S[pr[, 2:1, drop = FALSE]] <- S[pr] }
     dimnames(S) <- dimnames(Tm); Ts[[k]] <- Tm; Ss[[k]] <- S; o <- o + np
+    # (a covariance matrix on its boundary, singular to rounding: chan.rs's Fit::boundary)
+    mx <- max(0, diag(Tm)); bd[k] <- q > 0 && (mx == 0 || min(eigen(Tm, symmetric = TRUE, only.values = TRUE)$values) < 1e-6 * mx)
   }
   count <- if (de$pz + de$na > 0) list(fixed_all = f$fixed, vcov_all = V, robust_all = matrix(NA_real_, nf, nf), p = de$nreg, pz = de$pz, na = de$na,
                                        zlab = de$zlab, zr = FALSE, tau_all = NULL, se_tau_all = NULL)
-  list(gamma = g, vcov = Vg, tau = Ts, se_tau = Ss, count = count)
+  list(gamma = g, vcov = Vg, tau = Ts, se_tau = Ss, count = count, boundary = bd)
 }
 
 # a classification's random effects for .slap_design(): each observation's (unit, effect, value)
@@ -313,7 +315,8 @@
   if (is.null(fit$count)) return(invisible())
   k <- fit$count; pa <- .count_parts(list(count = k))
   if (!is.null(pa$alpha)) { a <- pa$alpha
-    cat(sprintf("\nDispersion (negative binomial: variance mu + alpha mu^2)\n    alpha = %.6f   SE %.6f   (log alpha = %.6f, SE %.6f)\n", a$alpha, a$se_alpha, a$log_alpha, a$se_log_alpha)) }
+    cat(sprintf("\nDispersion (negative binomial: variance mu + alpha mu^2)\n    alpha = %.6f   SE %.6f   (log alpha = %.6f, SE %.6f)\n", a$alpha, a$se_alpha, a$log_alpha, a$se_log_alpha))
+    if (a$log_alpha < -10) cat(.alpha_note()) }
   if (!is.null(pa$zero)) { z <- pa$zero
     cat("\nModel for the excess zeros: logit(pi) =", paste0(.greek()$d, seq_len(nrow(z)) - 1, c("", if (nrow(z) > 1) paste0("*", k$zlab[-1])), collapse = " + "), "\n")
     cat(sprintf("%-28s %12s %12s %9s %8s %10s\n", "Effect", "Coefficient", "Standard", "z-ratio", "p-value", "Odds ratio"))
@@ -443,7 +446,8 @@ print.hlm_mm_lap_fit <- function(x, ...) {
 # one level-3 unit), so the same approximation applies (Dec 6, 2026)
 .run_nested3_lap <- function(spec) {
   st <- spec$settings; fam <- st$family
-  if (!identical(st$method, "Laplace")) stop("three-level ordinal, multinomial and count models are fitted by the Laplace approximation (estimation(method = \"Laplace\")), as yet")
+  if (identical(st$method, "AGQ")) return(.run_nested3_agq(spec))
+  if (!identical(st$method, "Laplace")) stop("three-level ordinal, multinomial and count models are fitted by adaptive quadrature (estimation(method = \"AGQ\")) or the Laplace approximation (\"Laplace\")")
   if (isTRUE(st[["firc"]]) || !is.null(st$weights) || length(st$constraints)) stop("FIRC, sampling weights and constraints aren't available with the sparse Laplace fit, as yet")
   b <- .build(spec)
   J <- max(b$g2); K <- max(b$g3)
@@ -459,12 +463,13 @@ print.hlm_mm_lap_fit <- function(x, ...) {
   f <- .slap_fit(de$D, de$b0, diag_only)
   if (is.null(f$vcov)) stop("the information matrix is singular at the estimates; try fewer random effects")
   pc <- .slap_pieces(de, f)
+  for (k in which(pc$boundary)) pc$se_tau[[k]][] <- NA
   side <- vapply(classes, `[[`, "", "side"); tk <- function(s, l) if (any(side == s)) l[[which(side == s)]]
   structure(list(spec = spec, gamma = pc$gamma, vcov = pc$vcov, tau2 = tk("level2", pc$tau), tau3 = tk("level3", pc$tau),
-                 se_tau2 = tk("level2", pc$se_tau), se_tau3 = tk("level3", pc$se_tau), deviance = -2 * f$ll, df = de$df,
+                 se_tau2 = tk("level2", pc$se_tau), se_tau3 = tk("level3", pc$se_tau), boundary = any(pc$boundary), deviance = -2 * f$ll, df = de$df,
                  n = length(b$y), J = J, K = K, method = "Laplace", family = fam, categories = if (fam %in% c("ordinal", "multinomial")) de$M,
                  npar = .slap_npar(de, diag_only), build = b, iterations = f$iterations, converged = isTRUE(f$converged),
-                 iter_info = .iter_em(f$iterations, "Newton-Raphson iterations"), count = pc$count, u = f$u, slap = .slap_keep(de, f)),
+                 iter_info = .iter_em(f$iterations, "Newton-Raphson iterations"), count = pc$count, u = f$u, slap = .slap_keep(de, f), slap_de = de),
             class = "hlm_nested_lap_fit")
 }
 
@@ -472,14 +477,19 @@ print.hlm_mm_lap_fit <- function(x, ...) {
 print.hlm_nested_lap_fit <- function(x, ...) {
   G <- .greek()
   fl <- switch(x$family, negbin = "negative binomial", zip = "zero-inflated Poisson", zinb = "zero-inflated negative binomial", x$family)
-  cat("Three-level model,", fl, "outcome, full maximum likelihood (Laplace approximation at the random effects' joint mode)", "\n")
+  cat("Three-level model,", fl, "outcome, full maximum likelihood", if (identical(x$method, "AGQ"))
+    sprintf("(adaptive Gauss-Hermite quadrature, nested: %d points per level-2 and %d per level-3 random effect)", as.integer(x$points[1]), as.integer(x$points[2]))
+    else "(Laplace approximation at the random effects' joint mode)", "\n")
   cat("Level-1 units:", x$n, "   Level-2 units:", x$J, "   Level-3 units:", x$K, "\n\n")
   eq <- tryCatch(.equations(x$spec), error = function(e) NULL); if (length(eq)) cat(eq, sep = "\n")
   pr <- function(Tm, nm) { if (!length(Tm)) return(); cat("\n", nm, "\n", sep = ""); for (i in seq_len(nrow(Tm)))
     cat(sprintf("  %-22s", rownames(Tm)[i]), paste(formatC(Tm[i, ], format = "f", digits = 5, width = 11), collapse = ""), "\n", sep = "") }
   pr(x$tau2, paste0(G$t, " (level 2)")); pr(x$tau3, paste0(G$t, " (level 3)"))
-  pr(x$se_tau2, paste0("Standard errors of ", G$t, " (level 2)")); pr(x$se_tau3, paste0("Standard errors of ", G$t, " (level 3)"))
-  cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters =", x$npar, "\n\n")
+  if (!isTRUE(x$boundary)) { pr(x$se_tau2, paste0("Standard errors of ", G$t, " (level 2)")); pr(x$se_tau3, paste0("Standard errors of ", G$t, " (level 3)")) }
+  else cat(sub("level-2 covariance matrix is", "level-2 or level-3 covariance matrix is", .boundary_note(), fixed = TRUE))
+  cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters =", x$npar, "\n")
+  if (!is.null(x$laplace_deviance)) cat("(the Laplace approximation's deviance:", formatC(x$laplace_deviance, format = "f", digits = 6), ")\n")
+  cat("\n")
   se <- sqrt(diag(x$vcov)); z <- x$gamma / se
   cat(sprintf("%-28s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", "d.f.", "p-value"))
   for (i in seq_along(x$gamma)) cat(sprintf("%s %12s %12s %9.3f %8d %8s\n", format(names(x$gamma)[i], width = 28), .fmt(x$gamma[i]), .fmt(se[i]), z[i],
@@ -516,7 +526,8 @@ print.hlm_nested_lap_fit <- function(x, ...) {
     }
     c(list(category = k, heading = head, label = lab), r)
   })
-  list(method = "Laplace", family = fit$family, categories = fit$categories, n = fit$n, J = fit$J, K = fit$K,
+  list(method = fit$method, points = fit$points, laplace_deviance = fit$laplace_deviance, boundary = isTRUE(fit$boundary),
+       family = fit$family, categories = fit$categories, n = fit$n, J = fit$J, K = fit$K,
        fixed = .with_ratios(fixed),
        tau2 = mat(fit$tau2), tau3 = mat(fit$tau3), deviance = fit$deviance, npar = fit$npar, iterations = iteration_info(fit),
        laplace = list(se_tau = list(level2 = mat(fit$se_tau2), level3 = mat(fit$se_tau3)),

@@ -35,10 +35,15 @@ from the units' posteriors (Louis's identity), as in Hedeker & Gibbons (1994),
 Hedeker (2003) and SuperMix (Pinheiro & Bates, 1995, for the adaptive rule); the
 Laplace approximation (one point) is maximized with numerical derivatives of the
 approximation itself. Three-level ordinal, multinomial, negative binomial and zero-inflated count
-models use "Laplace" only (three-level Bernoulli and Poisson models may also choose
-it): the sparse Laplace approximation over all children's and schools' effects
-at once (as for cross-classified models), since the two-level quadrature does not
-nest.}
+models take "AGQ" or "Laplace" (three-level Bernoulli and Poisson models may also
+choose "Laplace"). "AGQ" is nested adaptive quadrature: each school's effects
+integrated at their joint mode, each child's effects at its mode given the school's
+(Rabe-Hesketh, Skrondal & Pickles, 2005), 15 points per random effect at each level
+(5 for two effects, 3 for three or more; \code{points} sets both), starting from the sparse
+Laplace estimates; "Laplace" is the sparse Laplace approximation over all children's
+and schools' effects at once (as for cross-classified models). With binary-like
+outcomes, few level-1 units per child and a large child-level variance the two can
+differ by many deviance units; the quadrature is then the one to trust.}
 
 \item{tau}{"unstructured" (all variances and covariances of the random
 effects estimated) or "diagonal" (covariances fixed at 0).}

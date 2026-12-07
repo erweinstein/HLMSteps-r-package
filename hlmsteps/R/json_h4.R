@@ -154,7 +154,7 @@
        fixed = one(FALSE), fixed_robust = one(TRUE),
        variance = lapply(seq_len(nrow(vc)), function(i) lapply(as.list(vc[i, ]), unname)),
        tau2 = mat(fit$tau2), tau3 = mat(fit$tau3), deviance = fit$deviance, npar = fit$npar,
-       text = utils::capture.output(print(fit)))
+       boundary = fit$boundary, text = utils::capture.output(print(fit)))
 }
 
 # hlm_equations() for ordinal and multinomial outcomes: the Bernoulli form of the

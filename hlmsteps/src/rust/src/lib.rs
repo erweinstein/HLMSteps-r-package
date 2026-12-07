@@ -13,6 +13,7 @@ mod agq;
 mod agq_v2;
 mod chan;
 mod slap;
+mod chan3;
 mod par;
 mod small;
 mod fam;
@@ -451,8 +452,38 @@ fn rs_chan_fit(fam: i32, link: i32, nch: i32, nf: i32, q: i32, y: &[f64], nt: &[
         w2: w2.to_vec(),
     };
     match chan::fit(&d, fixed0, phi0, gx, gw, diag, maxit as usize, tol) {
-        Ok(f) => list!(fixed = f.fixed, phi = f.phi, ll = f.ll, vcov = f.vcov.unwrap_or_default(), scores = f.scores, mean = f.mean, cov = f.cov,
+        Ok(f) => list!(fixed = f.fixed, phi = f.phi, ll = f.ll, vcov = f.vcov.unwrap_or_default(), scores = f.scores,
+                       robust = f.robust.unwrap_or_default(), boundary = f.boundary, mean = f.mean, cov = f.cov,
                        mode = f.mode, iterations = f.iterations as i32, converged = f.converged, max_grad = f.max_grad),
+        Err(e) => list!(error = e),
+    }
+}
+
+/// Three-level channel models by nested adaptive quadrature (R/chan3.R)
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_chan3_fit(fam: i32, link: i32, nch: i32, nf: i32, y: &[f64], nt: &[f64], kind: &[i32], c0: &[f64], jf: &[f64], q2: i32, q3: i32,
+                z2: &[f64], z3: &[f64], kid_ptr: &[i32], sch_ptr: &[i32], par0: &[f64], free: &[i32], g2x: &[f64], g2w: &[f64],
+                g3x: &[f64], g3w: &[f64], maxit: i32) -> List {
+    let d = chan3::Data3 {
+        fam: chan_family(fam, link),
+        nch: nch as usize,
+        nf: nf as usize,
+        y: y.to_vec(),
+        nt: nt.to_vec(),
+        kind: kind.iter().map(|&k| k as u8).collect(),
+        c0: c0.to_vec(),
+        jf: jf.to_vec(),
+        q2: q2 as usize,
+        q3: q3 as usize,
+        z2: z2.to_vec(),
+        z3: z3.to_vec(),
+        kid_ptr: kid_ptr.iter().map(|&p| p as usize).collect(),
+        sch_ptr: sch_ptr.iter().map(|&p| p as usize).collect(),
+    };
+    let fr: Vec<bool> = free.iter().map(|&x| x != 0).collect();
+    match chan3::fit(&d, par0, &fr, (g2x, g2w), (g3x, g3w), maxit as usize) {
+        Ok(f) => list!(par = f.par, ll = f.ll, vcov_par = f.vcov_par.unwrap_or_default(), iterations = f.iterations as i32, converged = f.converged, max_grad = f.max_grad),
         Err(e) => list!(error = e),
     }
 }
@@ -558,6 +589,7 @@ extendr_module! {
     fn rs_hm_agg3;
     fn rs_chan_fit;
     fn rs_chan_fixed_start;
+    fn rs_chan3_fit;
     fn rs_slap_fit;
     fn rs_slap_setup;
     fn rs_slap_logpost;
