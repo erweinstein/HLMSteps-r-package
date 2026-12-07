@@ -28,6 +28,18 @@ test_that("a crossed Bernoulli model by Laplace gives lme4's estimates", {
   expect_true(any(grepl("Prob(YB_ijk = 1", out, fixed = TRUE)))
 })
 
+test_that("a crossed ordinal model by Laplace gives ordinal::clmm()'s fit", {
+  skip_if_not(hlmsteps:::.rust_available())
+  h <- hcm2()
+  f <- run_crossed(xspec(h$d, "yo", "ordinal"), method = "Laplace")
+  # ordinal 2026.7-26: clmm(factor(yo, ordered = TRUE) ~ x + deprive + quality + (1 | nb) + (1 | sch)) gives
+  # -2 log L = 3774.741191, thresholds -1.1353912 and 0.1367812, x 0.3885104, deprive -0.6323965,
+  # quality 0.4458454 (its sign convention is the reverse of HLM's), variances 0.5078577 and 0.0807883
+  expect_equal(f$deviance, 3774.741191, tolerance = 1e-9)
+  expect_equal(unname(f$gamma), c(-1.1353912, 0.6323965, -0.4458454, -0.3885104, 0.1367812 + 1.1353912), tolerance = 1e-5)
+  expect_equal(c(f$tau_row[1, 1], f$tau_col[1, 1]), c(0.5078577, 0.0807883), tolerance = 1e-5)
+})
+
 test_that("with one classification the sparse Laplace fit is the two-level Laplace fit", {
   skip_if_not(hlmsteps:::.rust_available())
   h <- hcm2()
