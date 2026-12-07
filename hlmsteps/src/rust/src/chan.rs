@@ -683,39 +683,6 @@ fn unvech(phi: &[f64], q: usize) -> Vec<f64> {
     m
 }
 
-/// log N(v; 0, Phi), with its gradient and Hessian in vech(Phi)
-fn log_g(v: &[f64], minv: &[f64], ldet: f64, q: usize, pairs: &[(usize, usize)], want_h: bool, g: &mut [f64], h: &mut [f64]) -> f64 {
-    let mut u = vec![0.0; q];
-    for r in 0..q {
-        let mut s = 0.0;
-        for c in 0..q {
-            s += minv[r + c * q] * v[c];
-        }
-        u[r] = s;
-    }
-    let vu: f64 = (0..q).map(|r| v[r] * u[r]).sum();
-    let m = |a: usize, b: usize| minv[a + b * q];
-    let np = pairs.len();
-    for (k, &(r, s)) in pairs.iter().enumerate() {
-        let f = if r == s { 0.5 } else { 1.0 };
-        g[k] = f * (u[r] * u[s] - m(r, s));
-    }
-    if want_h {
-        for (a, &(r, s)) in pairs.iter().enumerate() {
-            let ca = if r == s { 0.5 } else { 1.0 };
-            for (b, &(t, w)) in pairs.iter().enumerate().take(a + 1) {
-                let cb = if t == w { 0.5 } else { 1.0 };
-                let tr = m(s, t) * m(w, r) + m(s, w) * m(t, r) + m(r, t) * m(w, s) + m(r, w) * m(t, s);
-                let qf = u[r] * (m(s, t) * u[w] + m(s, w) * u[t]) + u[s] * (m(r, t) * u[w] + m(r, w) * u[t]);
-                let val = ca * cb * (0.5 * tr - qf);
-                h[a + b * np] = val;
-                h[b + a * np] = val;
-            }
-        }
-    }
-    -0.5 * (q as f64) * (2.0 * std::f64::consts::PI).ln() - 0.5 * ldet - 0.5 * vu
-}
-
 // ------------------------------------------------------------------ the two-level model
 
 /// Observations sorted by level-2 unit; channel rows are observation-major (row = i * nch + k)
@@ -816,20 +783,36 @@ impl Data {
         l
     }
 
-    /// the unit's posterior mode of v (Newton steps from `start`, halved when the log posterior
-    /// falls) and the lower Cholesky factor of minus the inverse Hessian there
-    fn mode(&self, j: usize, base: &[f64], minv: &[f64], start: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    /// the unit's posterior mode of the standardized effects w (u = L w, w ~ N(0, I); Newton
+    /// steps from `start`, halved when the log posterior falls) and the lower Cholesky factor of
+    /// minus the inverse Hessian there. In w the posterior is proper whatever L is, so a
+    /// singular covariance matrix needs no inverse.
+    fn mode(&self, j: usize, base: &[f64], lm: &[f64], start: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let q = self.q;
-        let obj = |v: &[f64], g: &mut [f64], h: &mut [f64]| -> f64 {
-            let mut l = self.cond(j, base, v, g, h);
+        let (mut gu, mut hu) = (vec![0.0; q], vec![0.0; q * q]);
+        let mut u = vec![0.0; q];
+        let mut obj = |w: &[f64], g: &mut [f64], h: &mut [f64]| -> f64 {
             for r in 0..q {
-                let mut s = 0.0;
-                for c in 0..q {
-                    s += minv[r + c * q] * v[c];
-                    h[r + c * q] -= minv[r + c * q];
+                u[r] = (0..=r).map(|c| lm[r + c * q] * w[c]).sum();
+            }
+            let mut l = self.cond(j, base, &u, &mut gu, &mut hu);
+            // g = L' gu - w, h = L' hu L - I
+            for a in 0..q {
+                g[a] = (a..q).map(|r| lm[r + a * q] * gu[r]).sum::<f64>() - w[a];
+                for b in 0..q {
+                    let mut v = 0.0;
+                    for r in a..q {
+                        let la = lm[r + a * q];
+                        if la == 0.0 {
+                            continue;
+                        }
+                        for c in b..q {
+                            v += la * hu[r + c * q] * lm[c + b * q];
+                        }
+                    }
+                    h[a + b * q] = v - if a == b { 1.0 } else { 0.0 };
                 }
-                g[r] -= s;
-                l -= 0.5 * v[r] * s;
+                l -= 0.5 * w[a] * w[a];
             }
             l
         };
@@ -878,25 +861,30 @@ impl Data {
     }
 
     /// One unit: the marginal log-likelihood by quadrature (nodes z, log weights lw, q per node)
-    /// at the posterior mode, its gradient and Hessian (need = 0, 1, 2) in (theta_fixed, vech
-    /// Phi), and the posterior mean and covariance of v
-    fn unit(&self, j: usize, thf: &[f64], minv: &[f64], ldet: f64, pairs: &[(usize, usize)], z: &[f64], lw: &[f64], start: &[f64], need: u8) -> UnitOut {
+    /// at the posterior mode of the standardized effects w (u = L w), its gradient and Hessian
+    /// (need = 0, 1, 2) in (theta_fixed, the lower Cholesky factor L, row-wise vech), and the
+    /// posterior mode, mean and covariance of w. With w, the linear predictor is linear in the
+    /// fixed parameters and in L (its derivative in L_rs is the effect r's design times w_s), so
+    /// Louis's identity gives both derivatives from the same per-node sums.
+    fn unit(&self, j: usize, thf: &[f64], lm: &[f64], pairs: &[(usize, usize)], z: &[f64], lw: &[f64], start: &[f64], need: u8) -> UnitOut {
         let (q, nch, nf) = (self.q, self.nch, self.nf);
         let np = pairs.len();
         let nt = nf + np;
         let a = self.ptr[j];
         let base = self.base(j, thf);
-        let (mu, cl) = self.mode(j, &base, minv, start);
+        let (mu, cl) = self.mode(j, &base, lm, start);
         let ldc: f64 = (0..q).map(|r| cl[r + r * q].ln()).sum::<f64>() + 0.5 * (q as f64) * 2f64.ln();
+        let lg0 = -0.5 * (q as f64) * (2.0 * std::f64::consts::PI).ln();
         let ng = lw.len();
-        let mut v = vec![0.0; q];
+        let mut w = vec![0.0; q];
+        let mut u = vec![0.0; q];
         let mut ch = vec![0.0; nch];
         let mut dch = vec![0.0; nch];
         let mut ddch = vec![0.0; nch * nch];
         let mut s = vec![0.0; nt];
-        let mut hf = vec![0.0; nf * nf];
-        let mut gphi = vec![0.0; np];
-        let mut hphi = vec![0.0; np * np];
+        let mut hh = vec![0.0; nt * nt];
+        // each channel's derivative of eta in theta
+        let mut de = vec![0.0; nch * nt];
         let mut mx = f64::NEG_INFINITY;
         let mut s0 = 0.0;
         let mut s1 = vec![0.0; if need >= 1 { nt } else { 0 }];
@@ -911,40 +899,52 @@ impl Data {
                 for c in 0..=r {
                     t += sq2 * cl[r + c * q] * zg[c];
                 }
-                v[r] = t;
+                w[r] = t;
+            }
+            for r in 0..q {
+                u[r] = (0..=r).map(|c| lm[r + c * q] * w[c]).sum();
             }
             let zz: f64 = zg.iter().map(|x| x * x).sum();
+            let ww: f64 = w.iter().map(|x| x * x).sum();
             let mut l = 0.0;
             if need >= 1 {
-                s[..nf].iter_mut().for_each(|x| *x = 0.0);
+                s.iter_mut().for_each(|x| *x = 0.0);
             }
             if need >= 2 {
-                hf.iter_mut().for_each(|x| *x = 0.0);
+                hh.iter_mut().for_each(|x| *x = 0.0);
             }
             for i in a..self.ptr[j + 1] {
-                let w = self.w1[i];
-                if w == 0.0 {
+                let wt = self.w1[i];
+                if wt == 0.0 {
                     continue;
                 }
                 for k in 0..nch {
                     let row = i * nch + k;
                     let mut t = base[(i - a) * nch + k];
                     for r in 0..q {
-                        t += self.jv[row * q + r] * v[r];
+                        t += self.jv[row * q + r] * u[r];
                     }
                     ch[k] = t;
                 }
                 dch.iter_mut().for_each(|x| *x = 0.0);
                 ddch.iter_mut().for_each(|x| *x = 0.0);
-                l += w * obs_ll(&self.fam, self.y[i], self.nt[i], self.kind[i], &ch, &mut dch, &mut ddch);
+                l += wt * obs_ll(&self.fam, self.y[i], self.nt[i], self.kind[i], &ch, &mut dch, &mut ddch);
                 if need >= 1 {
+                    for k in 0..nch {
+                        let row = i * nch + k;
+                        let dk = &mut de[k * nt..(k + 1) * nt];
+                        dk[..nf].copy_from_slice(&self.jf[row * nf..(row + 1) * nf]);
+                        for (p, &(r, c)) in pairs.iter().enumerate() {
+                            dk[nf + p] = self.jv[row * q + r] * w[c];
+                        }
+                    }
                     for k in 0..nch {
                         if dch[k] == 0.0 {
                             continue;
                         }
-                        let jf = &self.jf[(i * nch + k) * nf..(i * nch + k + 1) * nf];
-                        for f in 0..nf {
-                            s[f] += w * dch[k] * jf[f];
+                        let x = wt * dch[k];
+                        for t in 0..nt {
+                            s[t] += x * de[k * nt + t];
                         }
                     }
                 }
@@ -955,23 +955,20 @@ impl Data {
                             if dd == 0.0 {
                                 continue;
                             }
-                            let ja = &self.jf[(i * nch + k) * nf..(i * nch + k + 1) * nf];
-                            let jb = &self.jf[(i * nch + k2) * nf..(i * nch + k2 + 1) * nf];
-                            for f1 in 0..nf {
-                                if ja[f1] == 0.0 {
+                            for t1 in 0..nt {
+                                let x = wt * dd * de[k * nt + t1];
+                                if x == 0.0 {
                                     continue;
                                 }
-                                let x = w * dd * ja[f1];
-                                for f2 in 0..nf {
-                                    hf[f1 + f2 * nf] += x * jb[f2];
+                                for t2 in 0..nt {
+                                    hh[t1 + t2 * nt] += x * de[k2 * nt + t2];
                                 }
                             }
                         }
                     }
                 }
             }
-            let lg = log_g(&v, minv, ldet, q, pairs, need >= 2, &mut gphi, &mut hphi);
-            let lt = l + lg + lw[gi] + zz + ldc;
+            let lt = l + lg0 - 0.5 * ww + lw[gi] + zz + ldc;
             if !lt.is_finite() {
                 continue;
             }
@@ -989,13 +986,12 @@ impl Data {
             let e = (lt - mx).exp();
             s0 += e;
             for r in 0..q {
-                sv[r] += e * v[r];
+                sv[r] += e * w[r];
                 for c in 0..q {
-                    svv[r + c * q] += e * v[r] * v[c];
+                    svv[r + c * q] += e * w[r] * w[c];
                 }
             }
             if need >= 1 {
-                s[nf..].copy_from_slice(&gphi);
                 for t in 0..nt {
                     s1[t] += e * s[t];
                 }
@@ -1003,17 +999,7 @@ impl Data {
             if need >= 2 {
                 for c in 0..nt {
                     for r in 0..nt {
-                        s2[r + c * nt] += e * s[r] * s[c];
-                    }
-                }
-                for c in 0..nf {
-                    for r in 0..nf {
-                        s2[r + c * nt] += e * hf[r + c * nf];
-                    }
-                }
-                for c in 0..np {
-                    for r in 0..np {
-                        s2[(nf + r) + (nf + c) * nt] += e * hphi[r + c * np];
+                        s2[r + c * nt] += e * (s[r] * s[c] + hh[r + c * nt]);
                     }
                 }
             }
@@ -1126,17 +1112,21 @@ pub struct Total {
     pub lls: Vec<f64>,
 }
 
-/// All units at theta (fixed parameters, then vech Phi); `start` holds the units' starting points
-/// for the posterior modes (J x q)
+/// All units at theta (fixed parameters, then the lower Cholesky factor L of Phi, row-wise
+/// vech); `start` holds the units' starting points for the posterior modes of the standardized
+/// effects (J x q). The modes, means and covariances returned are of the standardized effects w.
 pub fn total(d: &Data, theta: &[f64], gx: &[f64], gw: &[f64], start: &[f64], need: u8) -> Result<Total, String> {
     let (q, nf) = (d.q, d.nf);
     let pairs = vech_pairs(q);
     let np = pairs.len();
     let nt = nf + np;
-    let phi = unvech(&theta[nf..nf + np], q);
-    let l = chol(&phi, q).ok_or("the level-2 covariance matrix is not positive definite")?;
-    let minv = chol_inv(&l, q);
-    let ldet: f64 = 2.0 * (0..q).map(|r| l[r + r * q].ln()).sum::<f64>();
+    let mut lm = vec![0.0; q * q];
+    for (k, &(r, c)) in pairs.iter().enumerate() {
+        lm[r + c * q] = theta[nf + k];
+    }
+    if theta.iter().any(|x| !x.is_finite()) {
+        return Err("the parameters are not finite".into());
+    }
     // the product rule's nodes and log weights
     let n1 = gx.len();
     let total_n = n1.pow(q as u32);
@@ -1162,7 +1152,7 @@ pub fn total(d: &Data, theta: &[f64], gx: &[f64], gw: &[f64], start: &[f64], nee
     let thf = &theta[..nf];
     let mut t = Total { ll: 0.0, grad: vec![0.0; if need >= 1 { nt } else { 0 }], hess: vec![0.0; if need >= 2 { nt * nt } else { 0 }], scores: Vec::new(), mean: Vec::with_capacity(nj * q), cov: Vec::with_capacity(nj * q * q), mode: Vec::with_capacity(nj * q), lls: Vec::with_capacity(nj) };
     for j in 0..nj {
-        let o = d.unit(j, thf, &minv, ldet, &pairs, &z, &lw, &start[j * q..(j + 1) * q], need);
+        let o = d.unit(j, thf, &lm, &pairs, &z, &lw, &start[j * q..(j + 1) * q], need);
         let w = d.w2[j];
         t.ll += w * o.ll;
         t.lls.push(w * o.ll);
@@ -1181,6 +1171,9 @@ pub fn total(d: &Data, theta: &[f64], gx: &[f64], gw: &[f64], start: &[f64], nee
         t.cov.extend_from_slice(&o.cov);
         t.mode.extend_from_slice(&o.mode);
     }
+    if !t.ll.is_finite() {
+        return Err("the log-likelihood is not finite".into());
+    }
     Ok(t)
 }
 
@@ -1193,8 +1186,13 @@ pub struct Fit {
     pub ll: f64,
     /// the inverse of minus the Hessian in (fixed, vech Phi) (None where it isn't invertible)
     pub vcov: Option<Vec<f64>>,
-    /// the units' scores in (fixed, vech Phi), for robust standard errors (J x nt, unit-major)
+    /// the units' scores in (fixed, vech Phi), for robust standard errors (J x nt, unit-major;
+    /// zeros in the vech Phi part where Phi is singular)
     pub scores: Vec<f64>,
+    /// the robust (sandwich) covariance matrix of the fixed parameters (nf x nf)
+    pub robust: Option<Vec<f64>>,
+    /// Phi is singular (to rounding) at the estimates: its standard errors are not meaningful
+    pub boundary: bool,
     /// each unit's posterior mean and covariance of v, and mode
     pub mean: Vec<f64>,
     pub cov: Vec<f64>,
@@ -1238,22 +1236,6 @@ fn phi_of_l(l: &[f64], q: usize, pairs: &[(usize, usize)]) -> (Vec<f64>, Vec<f64
     (phi, jac)
 }
 
-/// d2 Phi_a / d L_b d L_c = delta(r,t1) delta(s,t2) delta(u1,u2) + delta(s,t1) delta(r,t2) delta(u1,u2)
-fn phi_second(a: (usize, usize), b: (usize, usize), c: (usize, usize)) -> f64 {
-    let ((r, s), (t1, u1), (t2, u2)) = (a, b, c);
-    if u1 != u2 {
-        return 0.0;
-    }
-    let mut v = 0.0;
-    if r == t1 && s == t2 {
-        v += 1.0;
-    }
-    if s == t1 && r == t2 {
-        v += 1.0;
-    }
-    v
-}
-
 /// Maximize the quadrature likelihood from the fixed parameters `fixed0` and covariance `phi0`
 /// (q x q). `diag`: Phi diagonal (its off-diagonal Cholesky parameters held at 0).
 pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag: bool, maxit: usize, tol: f64) -> Result<Fit, String> {
@@ -1275,21 +1257,14 @@ pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag:
     // effects) rule's Louis Hessian
     let lap = gx.len() == 1;
     let (hx, hw) = if lap { gauss_hermite(if q <= 4 { 3 } else { 2 }) } else { (gx.to_vec(), gw.to_vec()) };
-    let theta_of = |p: &[f64]| -> Vec<f64> {
-        let (phi, _) = phi_of_l(&p[nf..], q, &pairs);
-        let mut th = p[..nf].to_vec();
-        th.extend(phi);
-        th
-    };
     // value, gradient and Hessian in the (fixed, Cholesky) parameters
     let eval = |p: &[f64], start: &[f64], need: u8| -> Result<(Total, Vec<f64>, Vec<f64>), String> {
-        let th = theta_of(p);
         if need == 0 {
-            return Ok((total(d, &th, gx, gw, start, 0)?, vec![], vec![]));
+            return Ok((total(d, p, gx, gw, start, 0)?, vec![], vec![]));
         }
-        let mut t = total(d, &th, &hx, &hw, start, need)?;
+        let mut t = total(d, p, &hx, &hw, start, need)?;
         if lap {
-            let (t1, gr, sc) = num_grad(d, &th, &free, gx, gw, start)?;
+            let (t1, gr, sc) = num_grad(d, p, &free, gx, gw, start)?;
             t.ll = t1.ll;
             t.lls = t1.lls;
             t.grad = gr;
@@ -1298,48 +1273,8 @@ pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag:
             t.mean = t1.mean;
             t.cov = t1.cov;
         }
-        let (_, jac) = phi_of_l(&p[nf..], q, &pairs);
-        let mut g = vec![0.0; nt];
-        g[..nf].copy_from_slice(&t.grad[..nf]);
-        for b in 0..np {
-            g[nf + b] = (0..np).map(|a| t.grad[nf + a] * jac[a + b * np]).sum();
-        }
-        let mut h = vec![0.0; nt * nt];
-        if need >= 2 {
-            // fixed-fixed
-            for c in 0..nf {
-                for r in 0..nf {
-                    h[r + c * nt] = t.hess[r + c * nt];
-                }
-            }
-            // fixed-chol
-            for b in 0..np {
-                for r in 0..nf {
-                    let v: f64 = (0..np).map(|a| t.hess[r + (nf + a) * nt] * jac[a + b * np]).sum();
-                    h[r + (nf + b) * nt] = v;
-                    h[(nf + b) + r * nt] = v;
-                }
-            }
-            // chol-chol: J' H J + sum_a g_a d2 phi_a
-            for c in 0..np {
-                for b in 0..np {
-                    let mut v = 0.0;
-                    for a1 in 0..np {
-                        let ja = jac[a1 + b * np];
-                        if ja == 0.0 {
-                            continue;
-                        }
-                        for a2 in 0..np {
-                            v += ja * t.hess[(nf + a1) + (nf + a2) * nt] * jac[a2 + c * np];
-                        }
-                    }
-                    for a in 0..np {
-                        v += t.grad[nf + a] * phi_second(pairs[a], pairs[b], pairs[c]);
-                    }
-                    h[(nf + b) + (nf + c) * nt] = v;
-                }
-            }
-        }
+        let g = t.grad.clone();
+        let h = t.hess.clone();
         Ok((t, g, h))
     };
     let (mut cur, mut g, mut h) = eval(&par, &start, 2)?;
@@ -1421,18 +1356,18 @@ pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag:
             break;
         }
     }
-    // the sampling variances in (fixed, vech Phi): minus the inverse Hessian (free parameters)
-    let th = theta_of(&par);
-    let idx: Vec<usize> = (0..nt).filter(|&k| k < nf || !diag || pairs[k - nf].0 == pairs[k - nf].1).collect();
+    // the sampling variances: minus the inverse Hessian in (fixed, L) (free parameters), then by
+    // the delta method in (fixed, vech Phi); the sandwich for the fixed parameters in (fixed, L)
+    let idx: Vec<usize> = (0..nt).filter(|&k| free[k]).collect();
     let m = idx.len();
-    let hfin = if lap { num_hess(d, &th, &free, gx, gw, &cur.mode, cur.ll)? } else { cur.hess.clone() };
+    let hfin = if lap { num_hess(d, &par, &free, gx, gw, &cur.mode, cur.ll)? } else { cur.hess.clone() };
     let mut a = vec![0.0; m * m];
     for (c, &kc) in idx.iter().enumerate() {
         for (r, &kr) in idx.iter().enumerate() {
             a[r + c * m] = -hfin[kr + kc * nt];
         }
     }
-    let vcov = inv_sym(&a, m).map(|ai| {
+    let vl = inv_sym(&a, m).map(|ai| {
         let mut v = vec![0.0; nt * nt];
         for (c, &kc) in idx.iter().enumerate() {
             for (r, &kr) in idx.iter().enumerate() {
@@ -1441,8 +1376,134 @@ pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag:
         }
         v
     });
+    let (phiv, jac) = phi_of_l(&par[nf..], q, &pairs);
+    // T = [I 0; 0 J], vcov = T V_L T'
+    let tmat = |v: &[f64]| -> Vec<f64> {
+        let mut tm = vec![0.0; nt * nt];
+        for k in 0..nf {
+            tm[k + k * nt] = 1.0;
+        }
+        for b in 0..np {
+            for a2 in 0..np {
+                tm[(nf + a2) + (nf + b) * nt] = jac[a2 + b * np];
+            }
+        }
+        let mut tv = vec![0.0; nt * nt];
+        for c in 0..nt {
+            for r in 0..nt {
+                tv[r + c * nt] = (0..nt).map(|k| tm[r + k * nt] * v[k + c * nt]).sum();
+            }
+        }
+        let mut out = vec![0.0; nt * nt];
+        for c in 0..nt {
+            for r in 0..nt {
+                out[r + c * nt] = (0..nt).map(|k| tv[r + k * nt] * tm[c + k * nt]).sum();
+            }
+        }
+        out
+    };
+    let vcov = vl.as_ref().map(|v| tmat(v));
+    let robust = vl.as_ref().map(|v| {
+        let mut meat = vec![0.0; nt * nt];
+        for j in 0..nj {
+            let sc = &cur.scores[j * nt..(j + 1) * nt];
+            for c in 0..nt {
+                for r in 0..nt {
+                    meat[r + c * nt] += sc[r] * sc[c];
+                }
+            }
+        }
+        let mut vm = vec![0.0; nt * nt];
+        for c in 0..nt {
+            for r in 0..nt {
+                vm[r + c * nt] = (0..nt).map(|k| v[r + k * nt] * meat[k + c * nt]).sum();
+            }
+        }
+        let mut out = vec![0.0; nf * nf];
+        for c in 0..nf {
+            for r in 0..nf {
+                out[r + c * nf] = (0..nt).map(|k| vm[r + k * nt] * v[k + c * nt]).sum();
+            }
+        }
+        out
+    });
+    let phi = unvech(&phiv, q);
+    let mxd = (0..q).map(|r| phi[r + r * q]).fold(0.0, f64::max);
+    let boundary = q > 0 && (min_eigen(&phi, q) < 1e-6 * mxd.max(1e-300) || mxd == 0.0);
+    // the units' scores in (fixed, vech Phi): s_phi solves J' s_phi = s_L (zeros where J is singular)
+    let mut jt = vec![0.0; np * np];
+    for b in 0..np {
+        for a2 in 0..np {
+            jt[b + a2 * np] = jac[a2 + b * np];
+        }
+    }
+    let mut scores = cur.scores.clone();
+    for j in 0..nj {
+        let sl: Vec<f64> = cur.scores[j * nt + nf..(j + 1) * nt].to_vec();
+        let sp = if boundary { None } else { solve_sym_gen(&jt, np, &sl) };
+        let sp = sp.unwrap_or_else(|| vec![0.0; np]);
+        scores[j * nt + nf..(j + 1) * nt].copy_from_slice(&sp);
+    }
+    // the units' posteriors of u = L w
+    let mut lm = vec![0.0; q * q];
+    for (k, &(r, c)) in pairs.iter().enumerate() {
+        lm[r + c * q] = par[nf + k];
+    }
+    let lu = |v: &[f64]| -> Vec<f64> { (0..q).map(|r| (0..=r).map(|c| lm[r + c * q] * v[c]).sum()).collect() };
+    let mut mean = Vec::with_capacity(nj * q);
+    let mut mode = Vec::with_capacity(nj * q);
+    let mut cov = Vec::with_capacity(nj * q * q);
+    for j in 0..nj {
+        mean.extend(lu(&cur.mean[j * q..(j + 1) * q]));
+        mode.extend(lu(&cur.mode[j * q..(j + 1) * q]));
+        let cw = &cur.cov[j * q * q..(j + 1) * q * q];
+        let mut lc = vec![0.0; q * q];
+        for c in 0..q {
+            for r in 0..q {
+                lc[r + c * q] = (0..q).map(|k| lm[r + k * q] * cw[k + c * q]).sum();
+            }
+        }
+        for c in 0..q {
+            for r in 0..q {
+                cov.push((0..q).map(|k| lc[r + k * q] * lm[c + k * q]).sum());
+            }
+        }
+    }
     let mg = idx.iter().map(|&k| cur.grad[k].abs()).fold(0.0, f64::max);
-    Ok(Fit { fixed: th[..nf].to_vec(), phi: unvech(&th[nf..], q), ll: cur.ll, vcov, scores: cur.scores, mean: cur.mean, cov: cur.cov, mode: cur.mode, iterations: it, converged, max_grad: mg })
+    Ok(Fit { fixed: par[..nf].to_vec(), phi, ll: cur.ll, vcov, scores, robust, boundary, mean, cov, mode, iterations: it, converged, max_grad: mg })
+}
+
+/// Solve a general (non-symmetric) n x n system by Gaussian elimination with partial pivoting
+pub fn solve_sym_gen(a: &[f64], n: usize, b: &[f64]) -> Option<Vec<f64>> {
+    let mut m = a.to_vec();
+    let mut x = b.to_vec();
+    for k in 0..n {
+        let p = (k..n).max_by(|&i, &j| m[i + k * n].abs().total_cmp(&m[j + k * n].abs()))?;
+        if m[p + k * n].abs() < 1e-300 {
+            return None;
+        }
+        if p != k {
+            for c in 0..n {
+                m.swap(k + c * n, p + c * n);
+            }
+            x.swap(k, p);
+        }
+        for i in k + 1..n {
+            let f = m[i + k * n] / m[k + k * n];
+            for c in k..n {
+                m[i + c * n] -= f * m[k + c * n];
+            }
+            x[i] -= f * x[k];
+        }
+    }
+    for k in (0..n).rev() {
+        let mut v = x[k];
+        for c in k + 1..n {
+            v -= m[k + c * n] * x[c];
+        }
+        x[k] = v / m[k + k * n];
+    }
+    Some(x)
 }
 
 /// The step for numerical first derivatives in parameter k (second derivatives take ten
@@ -1452,7 +1513,7 @@ fn num_step(x: f64) -> f64 {
     1e-4 * x.abs().max(1.0)
 }
 
-/// The log-likelihood, its gradient in theta (fixed, vech Phi) and the units' scores, by
+/// The log-likelihood, its gradient in theta (fixed, vech L) and the units' scores, by
 /// central differences (the free parameters; the others' entries 0), with the total at theta
 pub fn num_grad(d: &Data, th: &[f64], free: &[bool], gx: &[f64], gw: &[f64], start: &[f64]) -> Result<(Total, Vec<f64>, Vec<f64>), String> {
     let nt = th.len();

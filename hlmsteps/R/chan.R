@@ -112,31 +112,32 @@
 .vech_pairs <- function(q) { r <- unlist(lapply(seq_len(q), function(i) rep(i, i))); s <- unlist(lapply(seq_len(q), seq_len)); cbind(r, s) }
 .chan_unvech <- function(phi, q) { m <- matrix(0, q, q); pr <- .vech_pairs(q); m[pr] <- phi; m[pr[, 2:1, drop = FALSE]] <- phi; m }
 
-# one unit at the fixed parameters thf and covariance Phi: its marginal log-likelihood by
-# quadrature at the posterior mode, the gradient and Hessian in (fixed, vech Phi), and the
-# posterior mean, covariance and mode of v
-.chan_unit_r <- function(D, j, thf, Minv, ldet, Z, lw, start, need) {
+# one unit at the fixed parameters thf and Cholesky factor Lm of Phi: its marginal
+# log-likelihood by quadrature at the posterior mode of the standardized effects w (u = Lm w,
+# w ~ N(0, I), so a singular Phi needs no inverse), the gradient and Hessian in (fixed, vech L)
+# and the posterior mean, covariance and mode of w (chan.rs's Data::unit())
+.chan_unit_r <- function(D, j, thf, Lm, Z, lw, start, need) {
   q <- D$q; nch <- D$nch; nf <- D$nf; pr <- .vech_pairs(q); np <- nrow(pr); nt <- nf + np
   i <- D$ptr[j] + seq_len(D$ptr[j + 1] - D$ptr[j])
   rows <- as.vector(outer(seq_len(nch), (i - 1) * nch, `+`))     # observation-major channel rows
   Jf <- D$jf[rows, , drop = FALSE]; Jv <- D$jv[rows, , drop = FALSE]
   base <- D$c0[rows] + drop(Jf %*% thf)
   y <- D$y[i]; nt_ <- D$nt[i]; kind <- D$kind[i]; w1 <- D$w1[i]; ni <- length(i)
-  cond <- function(v) {
-    CH <- matrix(base + drop(Jv %*% v), ni, nch, byrow = TRUE)
-    o <- .chan_obs(D$fam, D$link, y, nt_, kind, CH); o$CH <- CH; o
+  JvL <- Jv %*% Lm
+  cond <- function(w) {
+    CH <- matrix(base + drop(JvL %*% w), ni, nch, byrow = TRUE)
+    .chan_obs(D$fam, D$link, y, nt_, kind, CH)
   }
-  obj <- function(v) {
-    o <- cond(v); l <- sum(w1 * o$l)
-    G <- matrix(o$d * w1, ni, nch); g <- drop(crossprod(Jv, as.vector(t(G))))
+  obj <- function(w) {
+    o <- cond(w); l <- sum(w1 * o$l)
+    G <- matrix(o$d * w1, ni, nch); g <- drop(crossprod(JvL, as.vector(t(G))))
     H <- matrix(0, q, q)
     for (k in seq_len(nch)) for (k2 in seq_len(nch)) {
       wk <- w1 * o$dd[, k, k2]; if (all(wk == 0)) next
-      Jk <- Jv[seq(k, by = nch, length.out = ni), , drop = FALSE]; Jk2 <- Jv[seq(k2, by = nch, length.out = ni), , drop = FALSE]
+      Jk <- JvL[seq(k, by = nch, length.out = ni), , drop = FALSE]; Jk2 <- JvL[seq(k2, by = nch, length.out = ni), , drop = FALSE]
       H <- H + crossprod(Jk * wk, Jk2)
     }
-    u <- drop(Minv %*% v)
-    list(l = l - 0.5 * sum(v * u), g = g - u, H = H - Minv)
+    list(l = l - 0.5 * sum(w * w), g = g - w, H = H - diag(q))
   }
   v <- start; cur <- obj(v)
   if (!is.finite(cur$l)) { v <- numeric(q); cur <- obj(v) }
@@ -153,67 +154,58 @@
   mode <- v
   cl <- tryCatch(t(chol(chol2inv(chol(-cur$H)))), error = function(e) diag(q))
   ldc <- sum(log(diag(cl))) + 0.5 * q * log(2)
-  # the nodes: v = mode + sqrt(2) L z
-  V <- sweep(sqrt(2) * Z %*% t(cl), 2, mode, `+`)
+  # the nodes: w = mode + sqrt(2) C z
+  W <- sweep(sqrt(2) * Z %*% t(cl), 2, mode, `+`)
   ng <- nrow(Z); lt <- numeric(ng); S <- matrix(0, ng, nt); H2 <- if (need >= 2) vector("list", ng)
   for (g in seq_len(ng)) {
-    vv <- V[g, ]; o <- cond(vv); l <- sum(w1 * o$l)
-    uu <- drop(Minv %*% vv)
-    lg <- -0.5 * q * log(2 * pi) - 0.5 * ldet - 0.5 * sum(vv * uu)
-    lt[g] <- l + lg + lw[g] + sum(Z[g, ]^2) + ldc
+    ww <- W[g, ]; o <- cond(ww); l <- sum(w1 * o$l)
+    lt[g] <- l - 0.5 * q * log(2 * pi) - 0.5 * sum(ww * ww) + lw[g] + sum(Z[g, ]^2) + ldc
     if (need >= 1) {
-      G <- matrix(o$d * w1, ni, nch); sf <- drop(crossprod(Jf, as.vector(t(G))))
-      gp <- ifelse(pr[, 1] == pr[, 2], 0.5, 1) * (uu[pr[, 1]] * uu[pr[, 2]] - Minv[pr])
-      S[g, ] <- c(sf, gp)
-    }
-    if (need >= 2) {
-      Hf <- matrix(0, nf, nf)
-      for (k in seq_len(nch)) for (k2 in seq_len(nch)) {
-        wk <- w1 * o$dd[, k, k2]; if (all(wk == 0)) next
-        Jk <- Jf[seq(k, by = nch, length.out = ni), , drop = FALSE]; Jk2 <- Jf[seq(k2, by = nch, length.out = ni), , drop = FALSE]
-        Hf <- Hf + crossprod(Jk * wk, Jk2)
+      # each channel row's derivative of eta in (fixed, L): the fixed design, then Jv[, r] w[s]
+      De <- cbind(Jf, Jv[, pr[, 1], drop = FALSE] * rep(ww[pr[, 2]], each = nrow(Jv)))
+      G <- matrix(o$d * w1, ni, nch); S[g, ] <- drop(crossprod(De, as.vector(t(G))))
+      if (need >= 2) {
+        Hg <- matrix(0, nt, nt)
+        for (k in seq_len(nch)) for (k2 in seq_len(nch)) {
+          wk <- w1 * o$dd[, k, k2]; if (all(wk == 0)) next
+          Dk <- De[seq(k, by = nch, length.out = ni), , drop = FALSE]; Dk2 <- De[seq(k2, by = nch, length.out = ni), , drop = FALSE]
+          Hg <- Hg + crossprod(Dk * wk, Dk2)
+        }
+        H2[[g]] <- Hg
       }
-      Hp <- matrix(0, np, np); m <- function(a, b) Minv[a, b]
-      for (a in seq_len(np)) for (b in seq_len(a)) {
-        r <- pr[a, 1]; s <- pr[a, 2]; t_ <- pr[b, 1]; w <- pr[b, 2]
-        ca <- if (r == s) 0.5 else 1; cb <- if (t_ == w) 0.5 else 1
-        tr <- m(s, t_) * m(w, r) + m(s, w) * m(t_, r) + m(r, t_) * m(w, s) + m(r, w) * m(t_, s)
-        qf <- uu[r] * (m(s, t_) * uu[w] + m(s, w) * uu[t_]) + uu[s] * (m(r, t_) * uu[w] + m(r, w) * uu[t_])
-        Hp[a, b] <- Hp[b, a] <- ca * cb * (0.5 * tr - qf)
-      }
-      H2[[g]] <- list(f = Hf, p = Hp)
     }
   }
   ok <- is.finite(lt); mx <- max(lt[ok]); e <- ifelse(ok, exp(lt - mx), 0); s0 <- sum(e)
   ll <- mx + log(s0); wts <- e / s0
-  mean <- drop(crossprod(wts, V)); cov <- crossprod(V * wts, V) - tcrossprod(mean)
+  mean <- drop(crossprod(wts, W)); cov <- crossprod(W * wts, W) - tcrossprod(mean)
   out <- list(ll = ll, mean = mean, cov = cov, mode = mode)
   if (need >= 1) out$grad <- drop(crossprod(wts, S))
   if (need >= 2) {
     Hs <- crossprod(S * wts, S)
-    for (g in which(ok)) { Hs[seq_len(nf), seq_len(nf)] <- Hs[seq_len(nf), seq_len(nf)] + wts[g] * H2[[g]]$f
-      Hs[nf + seq_len(np), nf + seq_len(np)] <- Hs[nf + seq_len(np), nf + seq_len(np)] + wts[g] * H2[[g]]$p }
+    for (g in which(ok)) Hs <- Hs + wts[g] * H2[[g]]
     out$hess <- Hs - tcrossprod(out$grad)
   }
   out
 }
 
+# all units at theta (fixed parameters, then the Cholesky factor of Phi, row-wise vech); the
+# modes, means and covariances are of the standardized effects
 .chan_total_r <- function(D, theta, gh, start, need) {
-  q <- D$q; nf <- D$nf; np <- q * (q + 1) / 2; nt <- nf + np
-  Phi <- .chan_unvech(theta[nf + seq_len(np)], q)
-  L <- tryCatch(t(chol(Phi)), error = function(e) NULL); if (is.null(L)) stop("the level-2 covariance matrix is not positive definite")
-  Minv <- chol2inv(t(L)); ldet <- 2 * sum(log(diag(L)))
+  q <- D$q; nf <- D$nf; pr <- .vech_pairs(q); np <- nrow(pr); nt <- nf + np
+  if (any(!is.finite(theta))) stop("the parameters are not finite")
+  Lm <- matrix(0, q, q); Lm[pr] <- theta[nf + seq_len(np)]
   Z <- as.matrix(expand.grid(rep(list(gh$x), q))); lw <- rowSums(log(as.matrix(expand.grid(rep(list(gh$w), q)))))
   J <- length(D$w2); thf <- theta[seq_len(nf)]
   tot <- list(ll = 0, grad = numeric(nt), hess = matrix(0, nt, nt), scores = matrix(0, J, nt), mean = matrix(0, J, q),
               cov = array(0, c(J, q, q)), mode = matrix(0, J, q), lls = numeric(J))
   for (j in seq_len(J)) {
-    o <- .chan_unit_r(D, j, thf, Minv, ldet, Z, lw, start[j, ], need); w <- D$w2[j]
+    o <- .chan_unit_r(D, j, thf, Lm, Z, lw, start[j, ], need); w <- D$w2[j]
     tot$ll <- tot$ll + w * o$ll; tot$lls[j] <- w * o$ll
     if (need >= 1) { tot$grad <- tot$grad + w * o$grad; tot$scores[j, ] <- w * o$grad }
     if (need >= 2) tot$hess <- tot$hess + w * o$hess
     tot$mean[j, ] <- o$mean; tot$cov[j, , ] <- o$cov; tot$mode[j, ] <- o$mode
   }
+  if (!is.finite(tot$ll)) stop("the log-likelihood is not finite")
   tot
 }
 
@@ -236,7 +228,7 @@
   solve(A, g)
 }
 
-# numerical derivatives of the log-likelihood in theta (fixed, vech Phi) at the free parameters
+# numerical derivatives of the log-likelihood in theta (fixed, vech L) at the free parameters
 # (chan.rs's num_grad() and num_hess())
 .chan_num_step <- function(x) 1e-4 * pmax(abs(x), 1)
 .chan_num_grad_r <- function(D, th, free, gh, start) {
@@ -270,30 +262,16 @@
   L0 <- t(chol(phi0)); par <- c(fixed0, ifelse(diag_only & pr[, 1] != pr[, 2], 0, L0[pr]))
   free <- c(rep(TRUE, nf), !diag_only | pr[, 1] == pr[, 2])
   start <- matrix(0, J, q)
-  theta_of <- function(p) c(p[seq_len(nf)], .chan_phi_l(p[nf + seq_len(np)], q)$phi)
+  # value, gradient and Hessian in (fixed, L)
   eval <- function(p, start, need) {
-    th <- theta_of(p)
-    if (need == 0) return(list(t = .chan_total_r(D, th, gh, start, 0)))
-    t <- .chan_total_r(D, th, hgh, start, need)
+    if (need == 0) return(list(t = .chan_total_r(D, p, gh, start, 0)))
+    t <- .chan_total_r(D, p, hgh, start, need)
     if (lap) {
-      ng <- .chan_num_grad_r(D, th, free, gh, start)
+      ng <- .chan_num_grad_r(D, p, free, gh, start)
       for (k in c("ll", "lls", "mode", "mean", "cov")) t[[k]] <- ng$t[[k]]
       t$grad <- ng$grad; t$scores <- ng$scores
     }
-    jac <- .chan_phi_l(p[nf + seq_len(np)], q)$jac
-    g <- c(t$grad[seq_len(nf)], drop(crossprod(jac, t$grad[nf + seq_len(np)])))
-    H <- matrix(0, nt, nt); fi <- seq_len(nf); pi_ <- nf + seq_len(np)
-    H[fi, fi] <- t$hess[fi, fi]; H[fi, pi_] <- t$hess[fi, pi_] %*% jac; H[pi_, fi] <- t(H[fi, pi_])
-    H2 <- t(jac) %*% t$hess[pi_, pi_] %*% jac
-    for (b in seq_len(np)) for (c in seq_len(np)) {
-      if (pr[b, 2] != pr[c, 2]) next
-      for (a in seq_len(np)) {
-        v <- (pr[a, 1] == pr[b, 1] && pr[a, 2] == pr[c, 1]) + (pr[a, 2] == pr[b, 1] && pr[a, 1] == pr[c, 1])
-        if (v) H2[b, c] <- H2[b, c] + t$grad[nf + a] * v
-      }
-    }
-    H[pi_, pi_] <- H2
-    list(t = t, g = g, H = H)
+    list(t = t, g = t$grad, H = t$hess)
   }
   cur <- eval(par, start, 2); start <- cur$t$mode; it <- 0; converged <- FALSE
   while (it < maxit) {
@@ -319,12 +297,24 @@
       if (!accepted || (step < 1e-6 && abs(cur$t$ll - old) < 1e-9 * (1 + abs(cur$t$ll))) || mg < 1e-6) { converged <- mg < 1e-3 || (step < 1e-6 && accepted); break }
     } else if (!accepted || (step < tol && abs(cur$t$ll - old) < tol) || mg < tol * 1e-2) { converged <- mg < 1e-3 || (step < tol && accepted); break }
   }
-  th <- theta_of(par); idx <- which(free)
-  hfin <- if (lap) .chan_num_hess_r(D, th, free, gh, cur$t$mode, cur$t$ll) else cur$t$hess
+  # the sampling variances in (fixed, L), then by the delta method in (fixed, vech Phi); the
+  # sandwich for the fixed parameters in (fixed, L)
+  idx <- which(free)
+  hfin <- if (lap) .chan_num_hess_r(D, par, free, gh, cur$t$mode, cur$t$ll) else cur$t$hess
   A <- -hfin[idx, idx, drop = FALSE]
-  vc <- tryCatch({ V <- matrix(0, nt, nt); V[idx, idx] <- solve(A); V }, error = function(e) NULL)
-  list(fixed = th[seq_len(nf)], phi = .chan_unvech(th[nf + seq_len(np)], q), ll = cur$t$ll, vcov = vc, scores = cur$t$scores,
-       mean = cur$t$mean, cov = cur$t$cov, mode = cur$t$mode, iterations = it, converged = converged, max_grad = max(abs(cur$t$grad[idx])))
+  VL <- tryCatch({ V <- matrix(0, nt, nt); V[idx, idx] <- solve(A); V }, error = function(e) NULL)
+  pl <- .chan_phi_l(par[nf + seq_len(np)], q); Tm <- diag(nt); Tm[nf + seq_len(np), nf + seq_len(np)] <- pl$jac
+  vc <- if (!is.null(VL)) Tm %*% VL %*% t(Tm)
+  rob <- if (!is.null(VL)) (VL %*% crossprod(cur$t$scores) %*% VL)[seq_len(nf), seq_len(nf), drop = FALSE]
+  Phi <- .chan_unvech(pl$phi, q); mxd <- max(0, diag(Phi))
+  boundary <- q > 0 && (mxd == 0 || min(eigen(Phi, symmetric = TRUE, only.values = TRUE)$values) < 1e-6 * mxd)
+  sc <- cur$t$scores
+  if (np) sc[, nf + seq_len(np)] <- if (boundary) 0 else t(tryCatch(solve(t(pl$jac), t(sc[, nf + seq_len(np), drop = FALSE])), error = function(e) matrix(0, np, J)))
+  Lm <- matrix(0, q, q); Lm[pr] <- par[nf + seq_len(np)]
+  cv <- cur$t$cov; for (j in seq_len(J)) cv[j, , ] <- Lm %*% cur$t$cov[j, , ] %*% t(Lm)
+  list(fixed = par[seq_len(nf)], phi = Phi, ll = cur$t$ll, vcov = vc, scores = sc, robust = rob, boundary = boundary,
+       mean = cur$t$mean %*% t(Lm), cov = cv, mode = cur$t$mode %*% t(Lm), iterations = it, converged = converged,
+       max_grad = max(abs(cur$t$grad[idx])))
 }
 
 # Newton on the model without random effects (starting values)
@@ -363,7 +353,8 @@
     if (!is.null(r$error)) stop(r$error, call. = FALSE)
     q <- D$q; J <- length(D$w2); nt <- D$nf + q * (q + 1) / 2
     return(list(fixed = r$fixed, phi = matrix(r$phi, q, q), ll = r$ll, vcov = if (length(r$vcov)) matrix(r$vcov, nt, nt),
-                scores = matrix(r$scores, J, nt, byrow = TRUE), mean = matrix(r$mean, J, q, byrow = TRUE),
+                scores = matrix(r$scores, J, nt, byrow = TRUE), robust = if (length(r$robust)) matrix(r$robust, D$nf, D$nf),
+                boundary = r$boundary, mean = matrix(r$mean, J, q, byrow = TRUE),
                 cov = aperm(array(r$cov, c(q, q, J)), c(3, 1, 2)), mode = matrix(r$mode, J, q, byrow = TRUE),
                 iterations = r$iterations, converged = r$converged, max_grad = r$max_grad))
   }
@@ -447,12 +438,17 @@
 # the number of quadrature points: HLM's defaults (15, 9, 5 or 3 per random effect), 1 for Laplace
 .chan_points <- function(spec, q) if (identical(spec$settings$method, "Laplace")) 1L else .or(spec$settings$agq_points, c(15, 9, 5, 3)[min(q, 4)])
 
+# the note for a dispersion estimated at its boundary
+.alpha_note <- function() paste0("    The dispersion went to its boundary (0): the counts show no over-dispersion beyond the\n",
+                                 "    Poisson model's, so the Poisson model fits as well. alpha's standard error is not\n",
+                                 "    meaningful at that boundary.\n")
+
+# the note for a covariance matrix estimated on its boundary (chan.rs's Fit::boundary)
+.boundary_note <- function() paste0("\nThe level-2 covariance matrix is singular at the estimates (a correlation of \u00b11 or a\n",
+                                    "variance of 0), so the standard errors of its elements are not given.\n")
+
 # robust (sandwich) covariance of the fixed parameters: V (sum of the units' score products) V
-.chan_robust <- function(f, nf) {
-  if (is.null(f$vcov)) return(NULL)
-  meat <- crossprod(f$scores); V <- f$vcov
-  (V %*% meat %*% V)[seq_len(nf), seq_len(nf), drop = FALSE]
-}
+.chan_robust <- function(f, nf) f$robust[seq_len(nf), seq_len(nf), drop = FALSE]
 
 .run_chan_cat <- function(spec) {
   de <- .chan_cat_design(spec); D <- de$D
@@ -465,13 +461,13 @@
   V <- f$vcov[seq_len(nf), seq_len(nf), drop = FALSE]; Vr <- .chan_robust(f, nf)
   g <- stats::setNames(f$fixed, de$xlab); dimnames(V) <- dimnames(Vr) <- list(de$xlab, de$xlab)
   Tm <- f$phi; dimnames(Tm) <- list(de$zlab, de$zlab)
-  np <- q * (q + 1) / 2; Vt <- f$vcov[nf + seq_len(np), nf + seq_len(np), drop = FALSE]
+  np <- q * (q + 1) / 2; Vt <- if (!isTRUE(f$boundary)) f$vcov[nf + seq_len(np), nf + seq_len(np), drop = FALSE]
   spec$settings$agq_points <- pts
   fit <- list(spec = spec, build = de$b, family = de$fam, categories = de$M, levels_y = de$lev,
               gamma = g, vcov = V, vcov_robust = Vr, df = de$df, tau2 = Tm, tau3 = matrix(0, 0, 0), info = de$info,
               n = de$n, J = de$J, K = NA, method = spec$settings$method, iterations = f$iterations, converged = isTRUE(f$converged),
               unit_ols = NULL, deviance = -2 * f$ll, npar = nf + (if (diag_only) q else np), tau_se = Vt, points = pts,
-              eb = list(mean = f$mean, cov = f$cov, mode = f$mode),
+              eb = list(mean = f$mean, cov = f$cov, mode = f$mode), boundary = isTRUE(f$boundary),
               iter_info = .iter_em(f$iterations, "Newton-Raphson iterations"))
   class(fit) <- "hlm_cat_fit"
   fit
@@ -545,15 +541,16 @@ zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
   np <- q * (q + 1) / 2; pr <- .vech_pairs(q)
   Vt <- f$vcov[nf + seq_len(np), nf + seq_len(np), drop = FALSE]
   St <- matrix(0, q, q); St[pr] <- sqrt(pmax(0, diag(Vt))); St[pr[, 2:1, drop = FALSE]] <- St[pr]; dimnames(St) <- dimnames(Tm)
+  if (isTRUE(f$boundary)) St[] <- NA
   # the count model's tau is the part over its own random effects; the zero model's random intercept is reported with it
   T2 <- Tm[seq_len(q0), seq_len(q0), drop = FALSE]
   spec$settings$agq_points <- pts
   fit <- list(spec = spec, build = b, gamma = g, vcov = V, vcov_robust = Vr, sigma2 = NA, tau2 = T2, tau3 = matrix(0, 0, 0),
               deviance = -2 * f$ll, n = n, J = J, K = NA, method = st$method, converged = isTRUE(f$converged), settings = spec$settings,
               family = fam, npar = nf + (if (diag_only) q else np), quad_points = pts,
-              se_tau = list(sigma2 = NA, tau2 = St[seq_len(q0), seq_len(q0), drop = FALSE]),
+              se_tau = list(sigma2 = NA, tau2 = if (!isTRUE(f$boundary)) St[seq_len(q0), seq_len(q0), drop = FALSE]),
               count = list(fixed_all = f$fixed, vcov_all = f$vcov, p = p, pz = pz, na = na, zlab = colnames(W), zr = zr,
-                           tau_all = Tm, se_tau_all = St, robust_all = .chan_robust(f, nf)),
+                           tau_all = Tm, se_tau_all = St, robust_all = .chan_robust(f, nf), boundary = isTRUE(f$boundary)),
               eb = list(mean = f$mean, cov = f$cov, mode = f$mode),
               iter_info = .iter_em(f$iterations, "Newton-Raphson iterations"), unit_ols = NULL)
   fit$df <- .fixed_df(fit)
@@ -581,6 +578,7 @@ zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
   if (!is.null(pa$alpha)) {
     a <- pa$alpha
     cat(sprintf("\nDispersion (negative binomial: variance mu + alpha mu^2)\n    alpha = %.6f   SE %.6f   (log alpha = %.6f, SE %.6f)\n", a$alpha, a$se_alpha, a$log_alpha, a$se_log_alpha))
+    if (a$log_alpha < -10) cat(.alpha_note())
   }
   if (!is.null(pa$zero)) {
     z <- pa$zero
@@ -598,11 +596,12 @@ zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
           "   and the zero model's standard error are not meaningful at that boundary.\n", sep = "")
     if (isTRUE(k$zr)) {
       Ta <- k$tau_all; qa <- nrow(Ta)
-      cat(sprintf("    random intercept of the zero model: variance %.5f (SE %.5f)", Ta[qa, qa], k$se_tau_all[qa, qa]))
+      cat(sprintf("    random intercept of the zero model: variance %.5f%s", Ta[qa, qa], if (is.na(k$se_tau_all[qa, qa])) "" else sprintf(" (SE %.5f)", k$se_tau_all[qa, qa])))
       if (qa > 1) cat(sprintf("; correlation with the count model's INTRCPT1 %.3f", Ta[1, qa] / sqrt(Ta[1, 1] * Ta[qa, qa])))
       cat("\n")
     }
   }
+  if (isTRUE(k$boundary)) cat(.boundary_note())
   cat(sprintf("\n(%s, %d quadrature point%s per random effect)\n", if (fit$quad_points == 1) "Laplace approximation at each unit's posterior mode" else "adaptive Gauss-Hermite quadrature at each unit's posterior mode",
               as.integer(fit$quad_points), if (fit$quad_points == 1) "" else "s"))
 }
@@ -612,6 +611,7 @@ zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
   list(alpha = pa$alpha, zero = if (!is.null(pa$zero)) lapply(seq_len(nrow(pa$zero)), function(i) lapply(as.list(pa$zero[i, ]), unname)),
        zero_random = isTRUE(k$zr), tau_all = list(names = as.list(colnames(k$tau_all)), values = lapply(seq_len(nrow(k$tau_all)), function(i) as.list(unname(k$tau_all[i, ])))),
        se_tau = list(names = as.list(colnames(k$se_tau_all)), values = lapply(seq_len(nrow(k$se_tau_all)), function(i) as.list(unname(k$se_tau_all[i, ])))),
+       boundary = isTRUE(k$boundary),
        points = fit$quad_points)
 }
 

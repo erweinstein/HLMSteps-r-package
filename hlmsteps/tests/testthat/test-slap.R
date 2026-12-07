@@ -133,5 +133,4 @@ test_that("three-level count and ordinal models by the sparse Laplace approximat
   o <- run_model(hlm_model(eg, "mo") |> outcome_distribution("ordinal") |> level1("year") |> estimation(method = "Laplace"))
   expect_true(o$converged)
   expect_true("THOLD2" %in% names(o$gamma))
-  expect_error(run_model(hlm_model(eg, "mo") |> outcome_distribution("ordinal") |> level1("year") |> estimation(method = "AGQ")), "Laplace")
 })
