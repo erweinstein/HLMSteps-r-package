@@ -40,6 +40,30 @@ test_that("a crossed ordinal model by Laplace gives ordinal::clmm()'s fit", {
   expect_equal(c(f$tau_row[1, 1], f$tau_col[1, 1]), c(0.5078577, 0.0807883), tolerance = 1e-5)
 })
 
+test_that("crossed count models by Laplace give glmmTMB's fits", {
+  skip_if_not(hlmsteps:::.rust_available())
+  h <- hcm2()
+  zx <- list(zero_inflation = list(predictors = list("x")))
+  # glmmTMB 1.1.15.2 (TMB 1.9.25, R 4.5.2): yc ~ x + deprive + quality + (1 | nb) + (1 | sch), ziformula ~ x for the
+  # zero-inflated models; -2 log L, (Intercept), deprive, quality, x, the variances, and log alpha or the zero model
+  ref <- list(
+    poisson = list(7593.956303, c(0.5054909, -0.3829919, 0.2607615, 0.1946766), c(0.2249992, 0.0316677), NULL),
+    negbin = list(7046.933668, c(0.5082604, -0.3867995, 0.2653932, 0.2120478), c(0.2113616, 0.0267131), -log(2.7135210)),
+    zip = list(7492.387317, c(0.6073706, -0.3714047, 0.2408113, 0.1727264), c(0.2151019, 0.0294656), c(-2.3455502, -0.3730396)),
+    zinb = list(7046.933669, c(0.5082606, -0.3868027, 0.2653985, 0.2120500), c(0.2113522, 0.0267129), NULL))
+  for (fam in names(ref)) {
+    r <- ref[[fam]]
+    f <- run_crossed(xspec(h$d, "yc", fam, extra = if (fam %in% c("zip", "zinb")) zx else list()), method = "Laplace")
+    expect_equal(f$deviance, r[[1]], tolerance = 1e-9)
+    # glmmTMB's negative binomial fit stops about 1e-5 short on its flat likelihood (its ZINB fit, with the
+    # zero inflation at 0, gives this model's estimates as hlmsteps does)
+    expect_equal(unname(f$gamma), r[[2]], tolerance = if (fam == "negbin") 5e-5 else 5e-6)
+    expect_equal(c(f$tau_row[1, 1], f$tau_col[1, 1]), r[[3]], tolerance = if (fam == "negbin") 1e-4 else 5e-6)
+    if (fam == "negbin") expect_equal(f$count$fixed_all[5], r[[4]], tolerance = 5e-5)
+    if (fam == "zip") expect_equal(f$count$fixed_all[5:6], r[[4]], tolerance = 1e-6)
+  }
+})
+
 test_that("with one classification the sparse Laplace fit is the two-level Laplace fit", {
   skip_if_not(hlmsteps:::.rust_available())
   h <- hcm2()
