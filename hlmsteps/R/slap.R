@@ -488,7 +488,7 @@ print.hlm_nested_lap_fit <- function(x, ...) {
   if (!isTRUE(x$boundary)) { pr(x$se_tau2, paste0("Standard errors of ", G$t, " (level 2)")); pr(x$se_tau3, paste0("Standard errors of ", G$t, " (level 3)")) }
   else cat(sub("level-2 covariance matrix is", "level-2 or level-3 covariance matrix is", .boundary_note(), fixed = TRUE))
   cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters =", x$npar, "\n")
-  if (!is.null(x$laplace_deviance)) cat("(the Laplace approximation's deviance:", formatC(x$laplace_deviance, format = "f", digits = 6), ")\n")
+  if (!is.null(x$laplace_deviance)) cat("(the Laplace approximation's deviance: ", formatC(x$laplace_deviance, format = "f", digits = 6), ")\n", sep = "")
   cat("\n")
   se <- sqrt(diag(x$vcov)); z <- x$gamma / se
   cat(sprintf("%-28s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", "d.f.", "p-value"))

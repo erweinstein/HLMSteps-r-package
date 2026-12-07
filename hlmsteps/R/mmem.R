@@ -731,6 +731,13 @@ mm_spec_to_list <- function(spec) {
 #' @export
 mm_results <- function(fit) {
   D <- fit$spec$data; info <- fit$build$info
+  # ordinal: the thresholds after the fixed effects; multinomial: each category's fixed effects in
+  # turn (as crossed_results())
+  if (!is.null(fit$categories) && fit$family %in% c("ordinal", "multinomial")) {
+    Cc <- fit$categories - 1
+    info <- if (identical(fit$family, "multinomial")) unlist(lapply(seq_len(Cc) - 1, function(m) lapply(info, function(z) c(z, list(category = m)))), recursive = FALSE)
+            else c(info, lapply(seq_len(Cc - 1) + 1, function(m) list(coef = "THRESHOLD", term = paste0("THOLD", m), type = "threshold")))
+  }
   se <- sqrt(diag(fit$vcov)); z <- fit$gamma / se
   fixed <- lapply(seq_along(fit$gamma), function(i) c(info[[i]], list(effect = names(fit$gamma)[i], coefficient = unname(fit$gamma[i]),
     se = unname(se[i]), t = unname(z[i]), df = unname(fit$df[i]), p = unname(p_t(z[i], fit$df[i])))))

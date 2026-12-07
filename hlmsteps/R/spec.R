@@ -532,7 +532,7 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
                paste0("    phi*_m", sub1, " = Prob[", Y, " <= m | ", coefsym, "_", unit2, "],  m = 0, ..., ", M - 2),
                paste0("    log[phi*_m", sub1, "/(1 - phi*_m", sub1, ")] = eta_", sub1, th),
                paste0("    eta_", sub1, " = ", paste(terms, collapse = " + ")),
-               paste0("    ", G$d, "_0 = 0; thresholds ", G$d, "_1, ..., ", G$d, "_", M - 2, " are fixed effects"))
+               paste0("    ", G$d, "_0 = 0; ", if (M - 2 == 1) paste0("the threshold ", G$d, "_1 is a fixed effect") else paste0("thresholds ", G$d, "_1, ..., ", G$d, "_", M - 2, " are fixed effects")))
     }
   } else if (isTRUE(spec$settings$family %in% c("bernoulli", "binomial"))) {
     nn <- if (identical(spec$settings$family, "binomial")) paste0("    ", Y, " | ", coefsym, "_", unit2, " ~ Binomial(", toupper(spec$settings$trials), "_", sub1, ", phi_", sub1, ")") else NULL
