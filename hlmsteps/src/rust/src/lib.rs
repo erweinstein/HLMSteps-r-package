@@ -571,6 +571,27 @@ fn rs_slap_logpost(state: Robj, x: &[f64], sd_fixed: f64) -> Result<List> {
     Ok(list!(lp = lp, grad = g))
 }
 
+struct RSrng(rng::RngScope);
+impl slap::SRng for RSrng {
+    fn unif(&mut self) -> f64 {
+        rng::Rng::unif(&mut self.0)
+    }
+    fn norm(&mut self) -> f64 {
+        rng::Rng::norm(&mut self.0)
+    }
+}
+
+/// snuts(): the sampler (slap.rs's snuts()) with R's generator, so set.seed() fixes the chains
+#[extendr]
+fn rs_snuts(state: Robj, par: &[f64], v: &[f64], vcov_par: &[f64], chains: i32, iter: i32, warmup: i32, sd_fixed: f64, adapt_delta: f64, max_treedepth: i32) -> Result<List> {
+    let st: ExternalPtr<slap::State> = state.try_into()?;
+    let s = slap::SnutsSettings { chains: chains as usize, iter: iter as usize, warmup: warmup as usize, sd_fixed, adapt_delta, max_treedepth: max_treedepth as usize };
+    let mut r = RSrng(rng::RngScope::new());
+    let o = slap::snuts(&st.d, &st.sys, par, v, vcov_par, &s, &mut r).map_err(Error::Other)?;
+    let td: Vec<f64> = o.treedepth.iter().map(|&x| x as f64).collect();
+    Ok(list!(draws = o.draws, npar = o.npar as i32, keep = o.keep as i32, stepsize = o.stepsize, divergent = o.divergent as i32, treedepth = td, accept = o.accept, leapfrog = o.leapfrog as i32, dim = o.dim as i32, boundary = o.boundary))
+}
+
 extendr_module! {
     mod hlmsteps;
     fn rs_ok;
@@ -593,4 +614,5 @@ extendr_module! {
     fn rs_slap_fit;
     fn rs_slap_setup;
     fn rs_slap_logpost;
+    fn rs_snuts;
 }

@@ -60,10 +60,20 @@
 # H_v,theta + the Laplace approximation's own information (Monnahan et al., eq. 5)
 .snuts_precision <- function(D, sl, lpf, sd_fixed) {
   m <- ncol(D$Z); nf <- D$nf; par <- sl$par; np <- length(par)
-  s <- par; jd <- rep(1, np); o <- nf
-  for (cl in D$classes) { pr <- .vech_pairs(cl[1]); for (a in seq_len(nrow(pr))) if (pr[a, 1] == pr[a, 2]) {
-    if (par[o + a] <= 0) stop("a standard deviation is at zero at the Laplace estimates: the sampler can't start there; try fewer random effects")
-    s[o + a] <- log(par[o + a]); jd[o + a] <- par[o + a] }; o <- o + nrow(pr) }
+  # a standard deviation at zero (the estimates on the boundary) has no log: the sampler centers it
+  # at 0.1 / (the RMS of its effect's z) instead, with unit precision on the log scale, apart from
+  # the other parameters (as are that class's off-diagonal factors without a variance)
+  Zt <- methods::as(D$Z, "TsparseMatrix"); offs <- c(0, cumsum(vapply(D$classes, function(cl) cl[1] * cl[2], 1)))
+  s <- par; jd <- rep(1, np); loose <- rep(FALSE, np); o <- nf
+  for (k in seq_along(D$classes)) { q <- D$classes[[k]][1]; pr <- .vech_pairs(q); bnd <- FALSE
+    for (a in seq_len(nrow(pr))) if (pr[a, 1] == pr[a, 2]) {
+      if (par[o + a] <= 1e-8) {
+        sel <- Zt@j >= offs[k] & Zt@j < offs[k + 1] & Zt@x != 0 & (Zt@j - offs[k]) %% q == pr[a, 1] - 1
+        sd0 <- if (any(sel)) 0.1 / sqrt(mean(Zt@x[sel]^2)) else 0.1
+        s[o + a] <- log(sd0); par[o + a] <- sd0; loose[o + a] <- TRUE; bnd <- TRUE
+      } else { s[o + a] <- log(par[o + a]); jd[o + a] <- par[o + a] } }
+    if (bnd) for (a in seq_len(nrow(pr))) if (pr[a, 1] != pr[a, 2] && sl$vcov_par[o + a, o + a] <= 0) loose[o + a] <- TRUE
+    o <- nrow(pr) + o }
   x0 <- c(sl$v, s)
   Lam <- .slap_lambda(D, par); A <- methods::as(D$Z %*% Lam, "CsparseMatrix"); fe <- D$c0 + drop(D$jf %*% par[seq_len(nf)])
   Hvv <- .slap_joint(D, A, fe, sl$v, 2)$H
@@ -72,14 +82,16 @@
     h <- 1e-5 * max(1, abs(x0[m + k])); xp <- x0; xp[m + k] <- xp[m + k] + h; xm <- x0; xm[m + k] <- xm[m + k] - h
     Hvt[, k] <- -(lpf(xp, sd_fixed)$grad[seq_len(m)] - lpf(xm, sd_fixed)$grad[seq_len(m)]) / (2 * h)
   }
-  free <- which(diag(sl$vcov_par) > 0)
+  Hvt[, loose] <- 0
+  free <- which(!loose & diag(sl$vcov_par) > 0)
   ch0 <- Matrix::Cholesky(Hvv, perm = TRUE, LDL = FALSE)
   # (the Laplace information in the sampled parameters: J' H J with J = diag(d par / d s))
   Htt <- crossprod(Hvt, as.matrix(Matrix::solve(ch0, Hvt, system = "A"))) + diag(jd) %*% (if (length(free)) { M <- matrix(0, np, np); M[free, free] <- solve(sl$vcov_par[free, free, drop = FALSE]); M } else matrix(0, np, np)) %*% diag(jd)
   # parameters fixed at zero (a diagonal covariance matrix's off-diagonal factors) get unit precision
-  fixed0 <- setdiff(seq_len(np), free); if (length(fixed0)) Htt[cbind(fixed0, fixed0)] <- 1
+  nf0 <- setdiff(seq_len(np), free); if (length(nf0)) Htt[cbind(nf0, nf0)] <- 1
+  fixed0 <- setdiff(nf0, which(loose))
   Q <- rbind(cbind(Hvv, Matrix::Matrix(Hvt, sparse = TRUE)), cbind(Matrix::Matrix(t(Hvt), sparse = TRUE), Matrix::Matrix((Htt + t(Htt)) / 2, sparse = TRUE)))
-  list(Q = Matrix::forceSymmetric(methods::as(Q, "CsparseMatrix")), x0 = x0, fixed0 = m + fixed0)
+  list(Q = Matrix::forceSymmetric(methods::as(Q, "CsparseMatrix")), x0 = x0, fixed0 = m + fixed0, boundary = any(loose))
 }
 
 .logaddexp <- function(a, b) if (a > b) a + log1p(exp(b - a)) else b + log1p(exp(a - b))
@@ -117,14 +129,26 @@ snuts <- function(fit, chains = 4, iter = 1000, warmup = 250, seed = 1, sd_fixed
   if (is.null(sl)) stop("give a fit by the sparse Laplace approximation (run_crossed() or run_mm() with method = \"Laplace\")")
   D <- sl$D; m <- ncol(D$Z)
   st <- .snuts_state(D); lpf <- .snuts_lp(D, st)
+  set.seed(seed)
+  keep <- iter - warmup
+  pnames <- c(sl$labels$fixed, sl$labels$tau)
+  t0 <- proc.time()[["elapsed"]]
+  if (!is.null(st$ptr)) {
+    # the sampler in Rust (slap.rs), drawing from R's generator as below; its fill-reducing
+    # ordering of the precision differs from CHOLMOD's, so its chains differ from the R twin's
+    # draw by draw though not in distribution
+    r <- .Call("wrap__rs_snuts", st$ptr, as.double(sl$par), as.double(sl$v), as.double(sl$vcov_par), as.integer(chains), as.integer(iter),
+               as.integer(warmup), as.double(sd_fixed), as.double(adapt_delta), as.integer(max_treedepth), PACKAGE = "hlmsteps")
+    draws <- array(r$draws, c(keep, length(pnames), chains), dimnames = list(NULL, pnames, paste0("chain", seq_len(chains))))
+    diag_ <- list(divergent = r$divergent, treedepth = r$treedepth, stepsize = r$stepsize, accept = r$accept, leapfrog = r$leapfrog)
+    return(.snuts_finish(draws, diag_, proc.time()[["elapsed"]] - t0, fit, chains, iter, warmup, seed, sd_fixed, adapt_delta, max_treedepth, r$dim, r$boundary))
+  }
   pq <- .snuts_precision(D, sl, lpf, sd_fixed)
   ch <- Matrix::Cholesky(pq$Q, perm = TRUE, LDL = FALSE)
   x0 <- pq$x0; dim_ <- length(x0)
   to_q <- function(z) x0 + as.numeric(Matrix::solve(ch, Matrix::solve(ch, z, system = "Lt"), system = "Pt"))
   to_g <- function(g) as.numeric(Matrix::solve(ch, Matrix::solve(ch, g, system = "P"), system = "L"))
   fz <- function(z) { r <- lpf(to_q(z), sd_fixed); g <- r$grad; g[pq$fixed0] <- 0; list(lp = r$lp, g = to_g(g)) }
-  set.seed(seed)
-  keep <- iter - warmup
   # the parameters reported: the fixed parameters and each class's covariance matrix
   nf <- D$nf; o <- nf; tl <- character(0); lab <- c(sl$labels$fixed)
   out_par <- function(x) {
@@ -134,10 +158,8 @@ snuts <- function(fit, chains = 4, iter = 1000, warmup = 250, seed = 1, sd_fixed
       Tm <- tcrossprod(L); tv <- c(tv, Tm[pr]); o <- o + nrow(pr) }
     c(s[seq_len(nf)], tv)
   }
-  pnames <- c(sl$labels$fixed, sl$labels$tau)
   draws <- array(NA_real_, c(keep, length(pnames), chains), dimnames = list(NULL, pnames, paste0("chain", seq_len(chains))))
   diag_ <- list(divergent = 0L, treedepth = numeric(0), stepsize = numeric(chains), accept = numeric(0), leapfrog = 0L)
-  t0 <- proc.time()[["elapsed"]]
   for (c_ in seq_len(chains)) {
     z <- stats::rnorm(dim_); cur <- fz(z)
     tries <- 0; while (!is.finite(cur$lp) && tries < 100) { z <- stats::rnorm(dim_) * 0.5; cur <- fz(z); tries <- tries + 1 }
@@ -199,14 +221,18 @@ snuts <- function(fit, chains = 4, iter = 1000, warmup = 250, seed = 1, sd_fixed
     }
     diag_$stepsize[c_] <- eps
   }
-  secs <- proc.time()[["elapsed"]] - t0
+  .snuts_finish(draws, diag_, proc.time()[["elapsed"]] - t0, fit, chains, iter, warmup, seed, sd_fixed, adapt_delta, max_treedepth, dim_, pq$boundary)
+}
+
+.snuts_finish <- function(draws, diag_, secs, fit, chains, iter, warmup, seed, sd_fixed, adapt_delta, max_treedepth, dim_, boundary) {
+  pnames <- dimnames(draws)[[2]]
   summ <- do.call(rbind, lapply(seq_along(pnames), function(k) {
     x <- draws[, k, ]; chs <- lapply(seq_len(chains), function(c_) draws[, k, c_])
     data.frame(parameter = pnames[k], mean = mean(x), sd = stats::sd(x), q2.5 = unname(stats::quantile(x, 0.025)), q97.5 = unname(stats::quantile(x, 0.975)),
                rhat = .rhat(chs), ess_bulk = .ess(chs), ess_tail = .ess_tail(chs), stringsAsFactors = FALSE)
   }))
   structure(list(draws = draws, summary = summ, diagnostics = diag_, seconds = secs, fit = fit, chains = chains, iter = iter, warmup = warmup,
-                 seed = seed, sd_fixed = sd_fixed, adapt_delta = adapt_delta, max_treedepth = max_treedepth, dim = dim_),
+                 seed = seed, sd_fixed = sd_fixed, adapt_delta = adapt_delta, max_treedepth = max_treedepth, dim = dim_, boundary = isTRUE(boundary)),
             class = "hlm_snuts_fit")
 }
 
@@ -218,6 +244,7 @@ print.hlm_snuts_fit <- function(x, ...) {
       "outcome, Bayesian estimation by NUTS preconditioned with the sparse Laplace approximation (SparseNUTS)\n")
   cat(sprintf("%d chains of %d iterations (%d warmup, no metric adaptation); %d parameters sampled, the random effects included\n", x$chains, x$iter, x$warmup, x$dim))
   cat(sprintf("Priors: fixed effects N(0, %g^2); uniform on each standard deviation (the covariance matrices' Cholesky factors flat)\n", x$sd_fixed))
+  if (isTRUE(x$boundary)) cat("A standard deviation was at zero at the Laplace estimates: the chains start it near zero, preconditioned on the log scale apart from the rest\n")
   cat("\nPosterior summaries\n")
   s <- x$summary
   cat(sprintf("%-28s %12s %10s %12s %12s %7s %8s %8s\n", "Parameter", "Mean", "SD", "2.5%", "97.5%", "R-hat", "ESS", "Tail ESS"))
@@ -243,6 +270,6 @@ print.hlm_snuts_fit <- function(x, ...) {
   rows <- lapply(seq_len(nrow(s)), function(i) lapply(as.list(s[i, ]), unname))
   list(model = if (inherits(f, "hlm_mm_fit")) "MM" else "HCM2", method = "SNUTS", family = f$family, n = f$n,
        posterior = rows, divergent = x$diagnostics$divergent, stepsize = x$diagnostics$stepsize, seconds = x$seconds,
-       chains = x$chains, iter = x$iter, warmup = x$warmup, laplace_deviance = f$deviance,
+       chains = x$chains, iter = x$iter, warmup = x$warmup, laplace_deviance = f$deviance, boundary = isTRUE(x$boundary),
        text = utils::capture.output(print(x)))
 }
