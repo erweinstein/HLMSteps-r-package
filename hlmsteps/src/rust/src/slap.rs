@@ -729,3 +729,495 @@ pub struct State {
     pub d: SData,
     pub sys: Sys,
 }
+
+// ------------------------------------------------------------------ SparseNUTS
+
+/// A source of uniform and standard normal draws: R's own generator in hlmsteps (rng.rs's
+/// RngScope) and its port in the app's engine (hlmcore::rrand), so that a seed gives the same
+/// chains in both.
+pub trait SRng {
+    fn unif(&mut self) -> f64;
+    fn norm(&mut self) -> f64;
+}
+
+/// The sampler's settings (hlmsteps' `snuts()`)
+pub struct SnutsSettings {
+    pub chains: usize,
+    pub iter: usize,
+    pub warmup: usize,
+    pub sd_fixed: f64,
+    pub adapt_delta: f64,
+    pub max_treedepth: usize,
+}
+
+/// The draws (kept iterations x parameters x chains, the parameters being the fixed parameters
+/// and each class's vech T) and the sampler's diagnostics
+pub struct SnutsOut {
+    pub draws: Vec<f64>,
+    pub npar: usize,
+    pub keep: usize,
+    pub stepsize: Vec<f64>,
+    pub divergent: usize,
+    pub treedepth: Vec<usize>,
+    pub accept: Vec<f64>,
+    pub leapfrog: usize,
+    pub dim: usize,
+    /// a standard deviation was at zero at the Laplace estimates
+    pub boundary: bool,
+}
+
+/// A sparse symmetric positive definite matrix's simplicial Cholesky factor with a
+/// fill-reducing permutation: A = P' L L' P, (P x)_i = x[fwd[i]]
+struct SpChol {
+    n: usize,
+    fwd: Vec<usize>,
+    lp: Vec<usize>,
+    li: Vec<usize>,
+    lx: Vec<f64>,
+}
+
+impl SpChol {
+    /// from A's lower triangle by columns: (row, value) with row >= column
+    fn new(n: usize, cols: &[Vec<(usize, f64)>]) -> Result<SpChol, String> {
+        let mut col_ptr = vec![0usize; n + 1];
+        let mut row_idx = Vec::new();
+        let mut vals = Vec::new();
+        for (c, col) in cols.iter().enumerate() {
+            let mut e = col.clone();
+            e.sort_by_key(|x| x.0);
+            for (r, v) in e {
+                row_idx.push(r);
+                vals.push(v);
+            }
+            col_ptr[c + 1] = row_idx.len();
+        }
+        let sym = SymbolicSparseColMat::new_checked(n, n, col_ptr, None, row_idx);
+        let params = CholeskySymbolicParams { supernodal_flop_ratio_threshold: faer::sparse::linalg::SupernodalThreshold::FORCE_SIMPLICIAL, ..Default::default() };
+        let chol = factorize_symbolic_cholesky(sym.as_ref(), Side::Lower, SymmetricOrdering::Amd, params).map_err(|e| format!("{e:?}"))?;
+        let mut lval = vec![0.0; chol.len_val()];
+        let mut buf = MemBuffer::new(chol.factorize_numeric_llt_scratch::<f64>(Par::Seq, Default::default()));
+        chol.factorize_numeric_llt(&mut lval, SparseColMatRef::new(sym.as_ref(), &vals), Side::Lower, Default::default(), Par::Seq, MemStack::new(&mut buf), Default::default())
+            .map_err(|_| "the joint precision at the Laplace estimates is not positive definite".to_string())?;
+        let fwd = match chol.perm() {
+            Some(p) => p.arrays().0.to_vec(),
+            None => (0..n).collect(),
+        };
+        let SymbolicCholeskyRaw::Simplicial(sc) = chol.raw() else { return Err("the factor isn't simplicial".into()) };
+        let f = sc.factor();
+        if (0..n).any(|j| f.row_idx()[f.col_ptr()[j]] != j) {
+            return Err("unexpected sparse factor layout".into());
+        }
+        Ok(SpChol { n, fwd, lp: f.col_ptr().to_vec(), li: f.row_idx().to_vec(), lx: lval })
+    }
+
+    /// L' y = z, y returned
+    fn lt_solve(&self, z: &[f64]) -> Vec<f64> {
+        let mut x = z.to_vec();
+        for j in (0..self.n).rev() {
+            let (a, b) = (self.lp[j], self.lp[j + 1]);
+            let mut s = x[j];
+            for t in a + 1..b {
+                s -= self.lx[t] * x[self.li[t]];
+            }
+            x[j] = s / self.lx[a];
+        }
+        x
+    }
+
+    /// L y = z, y returned
+    fn l_solve(&self, z: &[f64]) -> Vec<f64> {
+        let mut x = z.to_vec();
+        for j in 0..self.n {
+            let (a, b) = (self.lp[j], self.lp[j + 1]);
+            x[j] /= self.lx[a];
+            let xj = x[j];
+            for t in a + 1..b {
+                x[self.li[t]] -= self.lx[t] * xj;
+            }
+        }
+        x
+    }
+
+    /// P' y
+    fn pt(&self, y: &[f64]) -> Vec<f64> {
+        let mut x = vec![0.0; self.n];
+        for i in 0..self.n {
+            x[self.fwd[i]] = y[i];
+        }
+        x
+    }
+
+    /// P g
+    fn p(&self, g: &[f64]) -> Vec<f64> {
+        (0..self.n).map(|i| g[self.fwd[i]]).collect()
+    }
+}
+
+fn logaddexp(a: f64, b: f64) -> f64 {
+    if a > b {
+        a + (b - a).exp().ln_1p()
+    } else {
+        b + (a - b).exp().ln_1p()
+    }
+}
+
+struct Tree {
+    zm: Vec<f64>,
+    pm: Vec<f64>,
+    gm: Vec<f64>,
+    zp: Vec<f64>,
+    pp: Vec<f64>,
+    gp: Vec<f64>,
+    zs: Vec<f64>,
+    lps: f64,
+    gs: Vec<f64>,
+    lsw: f64,
+    rho: Vec<f64>,
+    ok: bool,
+    div: bool,
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// Samples the posterior by NUTS on the parameters preconditioned with the joint precision Q
+/// of (v, the fixed parameters, the factors with log diagonal) at the sparse Laplace estimates
+/// `par`, `v` (`vcov_par` the Laplace approximation's inverse information in `par`), as
+/// SparseNUTS does (Monnahan, Kristensen, Thorson & Carpenter, 2026): q' = L'P(q - q_hat) with
+/// Q = P'LL'P, a unit metric, the step size by dual averaging, chains from N(q_hat, Q^-1).
+/// hlmsteps' `snuts()` is its R twin, drawing in the same order.
+pub fn snuts<R: SRng>(d: &SData, sys: &Sys, par: &[f64], v: &[f64], vcov_par: &[f64], s: &SnutsSettings, rng: &mut R) -> Result<SnutsOut, String> {
+    let m = sys.m;
+    let nf = d.nf;
+    let np = par.len();
+    let dim = m + np;
+    let sdf = s.sd_fixed;
+    // the sampled parameters at the estimates: the factors' diagonal on the log scale. A standard
+    // deviation at zero (the estimates on the boundary) has no log: the sampler centers it at
+    // 0.1 / (the RMS of its effect's z) instead, with unit precision on the log scale, apart from
+    // the other parameters (as are that class's off-diagonal factors without a variance)
+    let mut offs = vec![0usize];
+    for &(q, j) in &d.classes {
+        offs.push(offs.last().unwrap() + q * j);
+    }
+    let mut zss: Vec<Vec<(f64, f64)>> = d.classes.iter().map(|&(q, _)| vec![(0.0, 0.0); q]).collect();
+    for t in 0..d.zi.len() {
+        if d.zx[t] != 0.0 {
+            let (k, _, a) = class_of(&d.classes, &offs, d.zi[t]);
+            zss[k][a].0 += d.zx[t] * d.zx[t];
+            zss[k][a].1 += 1.0;
+        }
+    }
+    let mut sx = par.to_vec();
+    let mut pr0 = par.to_vec();
+    let mut jd = vec![1.0; np];
+    let mut loose = vec![false; np];
+    let mut o = nf;
+    for (k, &(q, _)) in d.classes.iter().enumerate() {
+        let pr = chan::vech_pairs(q);
+        let mut bnd = false;
+        for (a, &(r, c)) in pr.iter().enumerate() {
+            if r == c {
+                if par[o + a] <= 1e-8 {
+                    let (ss, n) = zss[k][r];
+                    let sd0 = if n > 0.0 { 0.1 / (ss / n).sqrt() } else { 0.1 };
+                    sx[o + a] = sd0.ln();
+                    pr0[o + a] = sd0;
+                    loose[o + a] = true;
+                    bnd = true;
+                } else {
+                    sx[o + a] = par[o + a].ln();
+                    jd[o + a] = par[o + a];
+                }
+            }
+        }
+        if bnd {
+            for (a, &(r, c)) in pr.iter().enumerate() {
+                if r != c && vcov_par[(o + a) * (np + 1)] <= 0.0 {
+                    loose[o + a] = true;
+                }
+            }
+        }
+        o += pr.len();
+    }
+    let par = &pr0[..];
+    let mut x0 = v.to_vec();
+    x0.extend_from_slice(&sx);
+    // H_vv at the estimates
+    let (aval, fe) = setup(d, sys, par);
+    let mut gtmp = vec![0.0; m];
+    let mut hval = vec![0.0; sys.sym.row_idx().len()];
+    joint(d, sys, &aval, &fe, v, 2, &mut gtmp, &mut hval);
+    // H_v,theta by central differences of the analytic gradient
+    let lpf = |x: &[f64], g: &mut [f64]| logpost(d, sys, x, sdf, g);
+    let mut hvt = vec![0.0; m * np];
+    let (mut gp_, mut gm_) = (vec![0.0; dim], vec![0.0; dim]);
+    for k in 0..np {
+        let h = 1e-5 * x0[m + k].abs().max(1.0);
+        let mut xp = x0.clone();
+        xp[m + k] += h;
+        let mut xm = x0.clone();
+        xm[m + k] -= h;
+        lpf(&xp, &mut gp_);
+        lpf(&xm, &mut gm_);
+        for r in 0..m {
+            hvt[r + k * m] = -(gp_[r] - gm_[r]) / (2.0 * h);
+        }
+    }
+    for k in 0..np {
+        if loose[k] {
+            hvt[k * m..(k + 1) * m].iter_mut().for_each(|x| *x = 0.0);
+        }
+    }
+    // H_vv^-1 H_v,theta with H_vv's sparse factor
+    let mut lval = vec![0.0; sys.chol.len_val()];
+    let mut buf = MemBuffer::new(sys.scratch);
+    sys.chol
+        .factorize_numeric_llt(&mut lval, SparseColMatRef::new(sys.sym.as_ref(), &hval), Side::Lower, Default::default(), Par::Seq, MemStack::new(&mut buf), Default::default())
+        .map_err(|_| "the random effects' posterior is not concave at the Laplace estimates".to_string())?;
+    let mut sol = hvt.clone();
+    for k in 0..np {
+        LltRef::new(&sys.chol, &lval).solve_in_place_with_conj(Conj::No, MatMut::from_column_major_slice_mut(&mut sol[k * m..(k + 1) * m], m, 1), Par::Seq, MemStack::new(&mut buf));
+    }
+    // H_theta = H_theta,v H_vv^-1 H_v,theta + J' (the Laplace information) J
+    let free: Vec<usize> = (0..np).filter(|&k| !loose[k] && vcov_par[k + k * np] > 0.0).collect();
+    let nfr = free.len();
+    let mut vf = vec![0.0; nfr * nfr];
+    for (c, &kc) in free.iter().enumerate() {
+        for (r, &kr) in free.iter().enumerate() {
+            vf[r + c * nfr] = vcov_par[kr + kc * np];
+        }
+    }
+    let info = if nfr > 0 { chan::inv_sym(&vf, nfr).ok_or("the Laplace approximation's information is singular")? } else { vec![] };
+    let mut htt = vec![0.0; np * np];
+    for b in 0..np {
+        for a in 0..np {
+            htt[a + b * np] = (0..m).map(|r| hvt[r + a * m] * sol[r + b * m]).sum::<f64>();
+        }
+    }
+    for (c, &kc) in free.iter().enumerate() {
+        for (r, &kr) in free.iter().enumerate() {
+            htt[kr + kc * np] += jd[kr] * info[r + c * nfr] * jd[kc];
+        }
+    }
+    let fixed0: Vec<usize> = (0..np).filter(|k| !free.contains(k) && !loose[*k]).collect();
+    for k in 0..np {
+        if !free.contains(&k) {
+            htt[k + k * np] = 1.0;
+        }
+    }
+    // Q's lower triangle by columns
+    let mut cols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); dim];
+    let rows = sys.sym.row_idx();
+    let cp = sys.sym.col_ptr();
+    for c in 0..m {
+        for t in cp[c]..cp[c + 1] {
+            cols[c].push((rows[t], hval[t]));
+        }
+        for k in 0..np {
+            let x = hvt[c + k * m];
+            if x != 0.0 {
+                cols[c].push((m + k, x));
+            }
+        }
+    }
+    for b in 0..np {
+        for a in b..np {
+            cols[m + b].push((m + a, 0.5 * (htt[a + b * np] + htt[b + a * np])));
+        }
+    }
+    let ch = SpChol::new(dim, &cols)?;
+    let to_q = |z: &[f64]| -> Vec<f64> {
+        let y = ch.pt(&ch.lt_solve(z));
+        (0..dim).map(|i| x0[i] + y[i]).collect()
+    };
+    let fz = |z: &[f64]| -> (f64, Vec<f64>) {
+        let q = to_q(z);
+        let mut g = vec![0.0; dim];
+        let lp = lpf(&q, &mut g);
+        for &k in &fixed0 {
+            g[m + k] = 0.0;
+        }
+        (lp, ch.l_solve(&ch.p(&g)))
+    };
+    // the parameters reported: the fixed parameters and each class's vech T
+    let out_par = |x: &[f64]| -> Vec<f64> {
+        let sp = &x[m..];
+        let mut out = sp[..nf].to_vec();
+        let mut o = nf;
+        for &(q, _) in &d.classes {
+            let pr = chan::vech_pairs(q);
+            let mut l = vec![0.0; q * q];
+            for (a, &(r, c)) in pr.iter().enumerate() {
+                l[r + c * q] = if r == c { sp[o + a].exp() } else { sp[o + a] };
+            }
+            for &(r, c) in &pr {
+                out.push((0..q).map(|k| l[r + k * q] * l[c + k * q]).sum());
+            }
+            o += pr.len();
+        }
+        out
+    };
+    let npar = out_par(&x0).len();
+    let keep = s.iter - s.warmup;
+    let mut out = SnutsOut { draws: vec![f64::NAN; keep * npar * s.chains], npar, keep, stepsize: vec![0.0; s.chains], divergent: 0, treedepth: Vec::new(), accept: Vec::new(), leapfrog: 0, dim, boundary: loose.iter().any(|&b| b) };
+    let lf = |z: &[f64], p: &[f64], g: &[f64], e: f64| -> (Vec<f64>, Vec<f64>, Vec<f64>, f64) {
+        let ph: Vec<f64> = (0..dim).map(|i| p[i] + e / 2.0 * g[i]).collect();
+        let zn: Vec<f64> = (0..dim).map(|i| z[i] + e * ph[i]).collect();
+        let (lp, gn) = fz(&zn);
+        let pn: Vec<f64> = (0..dim).map(|i| ph[i] + e / 2.0 * gn[i]).collect();
+        (zn, pn, gn, lp)
+    };
+    let kin = |p: &[f64]| 0.5 * dot(p, p);
+    for c_ in 0..s.chains {
+        let mut z: Vec<f64> = (0..dim).map(|_| rng.norm()).collect();
+        let (mut cur_lp, mut cur_g) = fz(&z);
+        let mut tries = 0;
+        while !cur_lp.is_finite() && tries < 100 {
+            z = (0..dim).map(|_| rng.norm() * 0.5).collect();
+            (cur_lp, cur_g) = fz(&z);
+            tries += 1;
+        }
+        if !cur_lp.is_finite() {
+            return Err("no finite starting point found".into());
+        }
+        let mut eps = 1.0f64;
+        // step size: Stan's heuristic (double or halve until the acceptance of one step crosses 0.5)
+        let p0: Vec<f64> = (0..dim).map(|_| rng.norm()).collect();
+        let (_, sp1, _, slp) = lf(&z, &p0, &cur_g, eps);
+        let mut dh = slp - kin(&sp1) - (cur_lp - kin(&p0));
+        let good = |dh: f64| dh.is_finite() && dh > 0.8f64.ln();
+        let dirn: f64 = if good(dh) { 1.0 } else { -1.0 };
+        for _ in 0..50 {
+            eps *= 2f64.powf(dirn);
+            let (_, sp1, _, slp) = lf(&z, &p0, &cur_g, eps);
+            dh = slp - kin(&sp1) - (cur_lp - kin(&p0));
+            if dirn == 1.0 && !good(dh) {
+                break;
+            }
+            if dirn == -1.0 && good(dh) {
+                break;
+            }
+        }
+        let mu = (10.0 * eps).ln();
+        let (mut hbar, mut leps_bar) = (0.0, 0.0);
+        let (gamma, t0, kappa) = (0.05, 10.0, 0.75);
+        for it in 1..=s.iter {
+            let p0: Vec<f64> = (0..dim).map(|_| rng.norm()).collect();
+            let h0 = cur_lp - kin(&p0);
+            let (mut zm, mut zp) = (z.clone(), z.clone());
+            let (mut pm, mut pp) = (p0.clone(), p0.clone());
+            let (mut gm, mut gp) = (cur_g.clone(), cur_g.clone());
+            let (mut zs, mut lps, mut gs) = (z.clone(), cur_lp, cur_g.clone());
+            let mut lsw = 0.0;
+            let mut rho = p0.clone();
+            let mut depth = 0;
+            let mut div = false;
+            let mut acc_sum = 0.0;
+            let mut nleap = 0usize;
+            // the recursive tree (Hoffman & Gelman, 2014; Betancourt, 2017's multinomial sampling)
+            fn build<R: SRng>(z: &[f64], p: &[f64], g: &[f64], dir: f64, depth: usize, eps: f64, h0: f64, lf: &dyn Fn(&[f64], &[f64], &[f64], f64) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64), nleap: &mut usize, acc_sum: &mut f64, rng: &mut R) -> Tree {
+                if depth == 0 {
+                    let (zn, pn, gn, lp) = lf(z, p, g, dir * eps);
+                    let mut h = lp - 0.5 * dot(&pn, &pn);
+                    *nleap += 1;
+                    if !h.is_finite() {
+                        h = f64::NEG_INFINITY;
+                    }
+                    *acc_sum += if h.is_finite() { (h - h0).exp().min(1.0) } else { 0.0 };
+                    let ok = h.is_finite() && (h0 - h) < 1000.0;
+                    return Tree { zm: zn.clone(), pm: pn.clone(), gm: gn.clone(), zp: zn.clone(), pp: pn.clone(), gp: gn.clone(), zs: zn, lps: lp, gs: gn, lsw: h - h0, rho: pn, ok, div: !ok };
+                }
+                let a = build(z, p, g, dir, depth - 1, eps, h0, lf, nleap, acc_sum, rng);
+                if !a.ok {
+                    return a;
+                }
+                let b = if dir == 1.0 { build(&a.zp, &a.pp, &a.gp, dir, depth - 1, eps, h0, lf, nleap, acc_sum, rng) } else { build(&a.zm, &a.pm, &a.gm, dir, depth - 1, eps, h0, lf, nleap, acc_sum, rng) };
+                if !b.ok {
+                    return b;
+                }
+                let mut out = a;
+                if dir == 1.0 {
+                    out.zp = b.zp;
+                    out.pp = b.pp;
+                    out.gp = b.gp;
+                } else {
+                    out.zm = b.zm;
+                    out.pm = b.pm;
+                    out.gm = b.gm;
+                }
+                let lt = logaddexp(out.lsw, b.lsw);
+                if rng.unif().ln() < b.lsw - lt {
+                    out.zs = b.zs;
+                    out.lps = b.lps;
+                    out.gs = b.gs;
+                }
+                out.lsw = lt;
+                for i in 0..out.rho.len() {
+                    out.rho[i] += b.rho[i];
+                }
+                out.ok = dot(&out.pp, &out.rho) > 0.0 && dot(&out.pm, &out.rho) > 0.0;
+                out
+            }
+            while depth < s.max_treedepth {
+                let dir = if rng.unif() < 0.5 { -1.0 } else { 1.0 };
+                let t = if dir == 1.0 { build(&zp, &pp, &gp, 1.0, depth, eps, h0, &lf, &mut nleap, &mut acc_sum, rng) } else { build(&zm, &pm, &gm, -1.0, depth, eps, h0, &lf, &mut nleap, &mut acc_sum, rng) };
+                if dir == 1.0 {
+                    zp = t.zp.clone();
+                    pp = t.pp.clone();
+                    gp = t.gp.clone();
+                } else {
+                    zm = t.zm.clone();
+                    pm = t.pm.clone();
+                    gm = t.gm.clone();
+                }
+                if !t.ok {
+                    div = t.div;
+                    break;
+                }
+                if rng.unif().ln() < t.lsw - lsw {
+                    zs = t.zs.clone();
+                    lps = t.lps;
+                    gs = t.gs.clone();
+                }
+                lsw = logaddexp(lsw, t.lsw);
+                for i in 0..dim {
+                    rho[i] += t.rho[i];
+                }
+                depth += 1;
+                if !(dot(&pp, &rho) > 0.0 && dot(&pm, &rho) > 0.0) {
+                    break;
+                }
+            }
+            z = zs;
+            cur_lp = lps;
+            cur_g = gs;
+            let acc = acc_sum / (nleap.max(1) as f64);
+            if it <= s.warmup {
+                // dual averaging (Hoffman & Gelman, 2014, Algorithm 6)
+                let w = 1.0 / (it as f64 + t0);
+                hbar = (1.0 - w) * hbar + w * (s.adapt_delta - acc);
+                let leps = mu - (it as f64).sqrt() / gamma * hbar;
+                eps = leps.exp();
+                let wb = (it as f64).powf(-kappa);
+                leps_bar = wb * leps + (1.0 - wb) * leps_bar;
+                if it == s.warmup {
+                    eps = leps_bar.exp();
+                }
+            } else {
+                let row = it - s.warmup - 1;
+                let vals = out_par(&to_q(&z));
+                for (k, x) in vals.into_iter().enumerate() {
+                    out.draws[row + k * keep + c_ * keep * npar] = x;
+                }
+                out.divergent += div as usize;
+                out.treedepth.push(depth);
+                out.accept.push(acc);
+                out.leapfrog += nleap;
+            }
+        }
+        out.stepsize[c_] = eps;
+    }
+    Ok(out)
+}

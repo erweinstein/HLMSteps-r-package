@@ -102,6 +102,18 @@ test_that("SparseNUTS: gradients agree between R and Rust, and the sampler recov
   # the fixed effects' posterior means within a posterior SD or so of the ML estimates
   expect_true(all(abs(p$summary$mean[1:3] - fb$gamma) < 0.5 * p$summary$sd[1:3] + 0.02))
   expect_true(any(grepl("SparseNUTS", capture.output(print(p)), fixed = TRUE)))
+  # the same seed gives the same chains
+  expect_identical(snuts(fb, chains = 1, iter = 60, warmup = 30, seed = 3)$draws, snuts(fb, chains = 1, iter = 60, warmup = 30, seed = 3)$draws)
+  # a variance at zero at the Laplace estimates: the chains start it near zero (Rust and the R twin)
+  fn <- run_crossed(xspec(h$d, "yc", "negbin"), method = "Laplace")
+  pn <- snuts(fn, chains = 2, iter = 200, warmup = 100, seed = 1)
+  expect_true(pn$boundary)
+  expect_true(any(grepl("at zero at the Laplace estimates", capture.output(print(pn)), fixed = TRUE)))
+  expect_true(all(is.finite(pn$draws)))
+  old <- options(hlmsteps.backend = "r"); on.exit(options(old))
+  pr <- snuts(fn, chains = 1, iter = 40, warmup = 20, seed = 1)
+  expect_true(pr$boundary)
+  expect_true(all(is.finite(pr$draws)))
 })
 
 test_that("three-level count and ordinal models by the sparse Laplace approximation", {

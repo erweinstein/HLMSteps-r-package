@@ -46,6 +46,15 @@ the standardized random effects, the fixed parameters and each covariance matrix
 factor (its diagonal on the log scale); the priors are normal with SD \code{sd_fixed} on the
 fixed parameters, uniform on the factors' diagonal elements (uniform on the SD with one
 random effect; Gelman, 2006) and flat on their other elements.
+
+A standard deviation at zero at the Laplace estimates has no log to center the chains on: the
+sampler then centers its log at 0.1 / (the root mean square of its effect's z values), with
+unit precision, apart from the other parameters, and the printout says so.
+
+With the package's compiled code, the sampler runs in Rust (the app's built-in engine runs
+the same code), drawing from R's generator in the same order as the R version; their sparse
+factorizations order the precision matrix differently, so their chains differ draw by draw,
+though not in distribution.
 }
 \examples{
 \donttest{
