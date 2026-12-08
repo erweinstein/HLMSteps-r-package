@@ -38,7 +38,7 @@ test_that("the parametric bootstrap's statistics equal lme4's refits of the same
   expect_equal(v$boot, c(0.0251069410224, 0.0416316972623, 1.0091219945680), tolerance = 1e-6)
   expect_equal(v$mixture_df, c(1, 2))
   expect_null(v$p_exact)       # covariances are added too
-  expect_equal(v$p_boot, (1 + sum(v$statistic < v$boot[v$boot > 0])) / (1 + sum(v$boot > 0)))
+  expect_equal(v$p_boot, (1 + sum(v$statistic < v$boot[v$boot > 1e-6])) / (1 + sum(v$boot > 1e-6)))
   expect_error(test_variance(f1, run_model(m |> level2("intercept", random = TRUE) |> level2("ses", random = FALSE))), "different fixed effects")
 })
 
