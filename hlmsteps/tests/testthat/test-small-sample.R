@@ -121,3 +121,14 @@ test_that("CR2 robust standard errors, Satterthwaite d.f. and HTZ tests agree wi
   h1 <- test_fixed(f, "11")
   expect_equal(h1$htz$F, (rb$t[5])^2, tolerance = 1e-10); expect_equal(h1$htz$ddf, rb$df[5], tolerance = 1e-10)
 })
+
+test_that("balanced one-way model: Kenward-Roger and CR2 d.f. are J - 1, CR2's SE that of the unit means", {
+  set.seed(1); J <- 6; n <- 4
+  d1 <- data.frame(id = rep(1:J, each = n), y = rep(rnorm(J), each = n) + rnorm(J * n)); d2 <- data.frame(id = 1:J, w = rnorm(J))
+  f <- run_model(hlm_model(hlm_data(d1, d2, id2 = "id"), "y"))
+  expect_equal(small_sample(f, "Kenward-Roger")$df, J - 1, tolerance = 1e-8)
+  expect_equal(small_sample(f, "Satterthwaite")$df, J - 1, tolerance = 1e-5)
+  cr <- robust_cr2(f)
+  expect_equal(cr$df, J - 1, tolerance = 1e-8)
+  expect_equal(cr$se, stats::sd(tapply(d1$y, d1$id, mean)) / sqrt(J), tolerance = 1e-6)
+})
