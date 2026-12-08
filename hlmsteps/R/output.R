@@ -284,9 +284,15 @@ print.summary_hlm_fit <- function(x, ...) {
   }
   if (!is.null(fit$population_average)) {
     pa <- fit$population_average; tmp <- fit; tmp$gamma <- pa$gamma; tmp$vcov <- pa$vcov; tmp$vcov_robust <- pa$vcov_robust
-    if (!is.null(pa$sigma2)) cat("\nPopulation-average model: sigma^2 = ", formatC(pa$sigma2, format = "f", digits = 5), "\n", sep = "")
-    .print_fixed(fixed_effects(tmp), three, "Population-average model: final estimation of fixed effects", compat)
-    .print_fixed(fixed_effects(tmp, TRUE), three, "Population-average model (with robust standard errors)", compat)
+    if (isTRUE(pa$marginal)) {
+      .print_fixed(fixed_effects(tmp), three, "Population-average model, marginalized from the unit-specific estimates (Hedeker et al., 2018):", compat)
+      cat("Each case's mean over the random effects (", pa$points, "-point Gauss-Hermite quadrature per random effect), its ",
+          if (isTRUE(fit$family %in% c("bernoulli", "binomial"))) "logit" else "log", " regressed on the predictors;\ndelta-method standard errors.\n", sep = "")
+    } else {
+      if (!is.null(pa$sigma2)) cat("\nPopulation-average model: sigma^2 = ", formatC(pa$sigma2, format = "f", digits = 5), "\n", sep = "")
+      .print_fixed(fixed_effects(tmp), three, "Population-average model: final estimation of fixed effects", compat)
+      .print_fixed(fixed_effects(tmp, TRUE), three, "Population-average model (with robust standard errors)", compat)
+    }
   }
   if (isTRUE(fit$family %in% c("bernoulli", "binomial", "poisson", "negbin", "zip", "zinb"))) {
     cat(if (fit$family %in% c("poisson", "negbin", "zip", "zinb")) "\nEvent-rate ratios" else "\nOdds ratios", "(unit-specific model): exp(coefficient)\n")

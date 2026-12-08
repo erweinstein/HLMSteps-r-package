@@ -84,7 +84,24 @@ printed "population-average" estimates move toward the unit-specific ML estimate
 \description{
 Estimation settings (step 5)
 }
+\details{
+Two-level Bernoulli, binomial, Poisson, negative binomial and zero-inflated models fitted
+by full ML ("AGQ", "Laplace", "Laplace6") also print a population-average model,
+marginalized from the unit-specific estimates as Hedeker, du Toit, Demirtas and Gibbons
+(2018) describe: each case's mean over the random effects' distribution N(0, T) is
+computed by a Gauss-Hermite product rule (20 points for one random effect, 12 for two,
+8 for three), the logit (or log, less any offset) of those means is regressed on the
+predictors by least squares, and the standard errors come from the delta method with the
+fit's covariance matrix of its parameters (with "Laplace6", HLM's outer-product one).
+HLM gives a population-average model with PQL only. GLMMadaptive's
+\code{marginal_coefs()} makes the same calculation by Monte Carlo, with standard errors
+from parameter draws; at the same estimates the two agree to its Monte Carlo error.
+}
 \references{
+Hedeker, D., du Toit, S. H. C., Demirtas, H., & Gibbons, R. D. (2018). A note on
+marginalization of regression parameters from mixed models of binary outcomes.
+Biometrics, 74(1), 354-361.
+
 Hedeker, D. (2003). A mixed-effects multinomial logistic regression model.
 Statistics in Medicine, 22(9), 1433-1446.
 

@@ -381,7 +381,7 @@ hlm_results <- function(fit) {
   # population-average estimates (non-normal outcomes), as HLM prints them after the unit-specific ones
   pa <- function(robust) {
     p <- fit$population_average
-    if (is.null(p)) return(NULL)
+    if (is.null(p) || (robust && isTRUE(p$marginal))) return(NULL)
     tmp <- fit; tmp$gamma <- p$gamma; tmp$vcov <- p$vcov; tmp$vcov_robust <- p$vcov_robust
     tab(fixed_effects(tmp, robust))
   }
@@ -394,7 +394,7 @@ hlm_results <- function(fit) {
        iterations = iteration_info(fit),
        n = fit$n, J = fit$J, K = if (isTRUE(is.na(fit$K))) NULL else fit$K, L = fit$L,
        fixed = rat(tab(sm$fixed)), fixed_robust = if (!inherits(fit, "hlm4_fit")) rat(tab(sm$robust)),
-       fixed_pa = rat(pa(FALSE)), fixed_pa_robust = rat(pa(TRUE)), variance = tab(sm$vc),
+       fixed_pa = rat(pa(FALSE)), fixed_pa_robust = rat(pa(TRUE)), pa_marginal = if (isTRUE(fit$population_average$marginal)) TRUE, variance = tab(sm$vc),
        reliability = rel, sigma2 = if (length(fit$sigma2) == 1) fit$sigma2 else NULL,
        tau2 = mat(fit$tau2), tau3 = mat(fit$tau3), tau4 = mat(fit$tau4),
        deviance = if (isTRUE(is.finite(sm$deviance))) unname(sm$deviance) else NULL, npar = fit$npar,
@@ -762,10 +762,11 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         location_scale = {
           m <- location_scale(hlm_spec_from_list(req$model, .get_data(store, req$data)), between = unlist(req$between), within = unlist(req$within),
-                              random_scale = !identical(req$random_scale, FALSE), association = !identical(req$association, FALSE), points = .or(req$points, 11))
+                              random_scale = !identical(req$random_scale, FALSE), association = if (is.character(req$association)) req$association else !identical(req$association, FALSE),
+                              points = .or(req$points, 11), stages = isTRUE(req$stages))
           rows <- function(d) if (is.null(d)) NULL else lapply(seq_len(nrow(d)), function(i) lapply(as.list(d[i, , drop = FALSE]), function(v) unname(v)))
           list(mean = rows(m$mean), between = rows(m$between), within = rows(m$within), scale = rows(m$scale), deviance = m$deviance, npar = m$npar,
-               aic = m$aic, bic = m$bic, standard = m$standard, units = rows(m$units), points = m$points, n = m$n, J = m$J, outcome = m$outcome,
+               aic = m$aic, bic = m$bic, standard = m$standard, stages = rows(m$stages), units = rows(m$units), points = m$points, n = m$n, J = m$J, outcome = m$outcome,
                random_scale = m$random_scale, association = m$association, text = as.list(.ls_lines(m)))
         },
         simulate = {

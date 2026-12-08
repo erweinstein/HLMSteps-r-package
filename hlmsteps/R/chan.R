@@ -572,6 +572,14 @@ zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
               eb = list(mean = f$mean, cov = f$cov, mode = f$mode),
               iter_info = .iter_em(f$iterations, "Newton-Raphson iterations"), unit_ols = NULL)
   fit$df <- .fixed_df(fit)
+  # the population-average (marginalized) model
+  if (!is.null(f$vcov) && is.null(st$weights)) {
+    d <- .marg_design(spec, b, fam, q); d$Z <- b$Z2
+    if (zi) { d$W <- W; d$iz <- p + seq_len(pz); d$zr <- zr }
+    vp <- .vech_pairs(q)
+    unpack <- function(a) { Tt <- matrix(0, q, q); Tt[vp] <- a[nf + seq_len(np)]; Tt[vp[, 2:1, drop = FALSE]] <- Tt[vp]; list(fixed = a[seq_len(nf)], T = Tt) }
+    fit$population_average <- tryCatch(.marginalize(d, c(f$fixed, f$phi[vp]), f$vcov, unpack), error = function(e) NULL)
+  }
   class(fit) <- c("hlm_count_fit", "hlm_fit")
   fit
 }

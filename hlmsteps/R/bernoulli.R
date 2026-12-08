@@ -252,7 +252,9 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
     Jt <- vapply(seq_along(par), function(k) { e <- replace(numeric(length(par)), k, h[k]); (vech(par + e) - vech(par - e)) / (2 * h[k]) }, numeric(length(vech(par))))
     Jt <- matrix(Jt, ncol = length(par))
     Jf <- rbind(cbind(diag(p), matrix(0, p, length(par) - p)), Jt)
-    Vall <- Jf %*% solve(crossprod(S)) %*% t(Jf)
+    Vth <- tryCatch(solve(crossprod(S)), error = function(e)
+      stop("HLM's Laplace-6 standard errors can't be computed: the outer product of the units' scores is singular (try AGQ or an unstructured tau)", call. = FALSE))
+    Vall <- Jf %*% Vth %*% t(Jf)
     vt <- diag(Vall)[-seq_len(p)]; St <- matrix(0, q, q)
     if (diag_only) diag(St) <- sqrt(vt) else { St[lower.tri(St, TRUE)] <- sqrt(vt); St[upper.tri(St)] <- t(St)[upper.tri(St)] }
     se_tau <- list(sigma2 = NA, tau2 = St)
@@ -266,6 +268,15 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
   fit$df <- .fixed_df(fit)
   fit$unit_ols <- NULL
   fit$se_tau <- se_tau
+  # the population-average (marginalized) model (not with sampling weights)
+  if (is.null(spec$settings$weights)) {
+    d <- .marg_design(spec, b, spec$settings$family, q)
+    th <- par[-seq_len(p)]
+    # (Laplace-6: HLM's BHHH covariance matrix, in the fit's parameters)
+    Vp <- if (lap6) Vth else Vall
+    fit$population_average <- tryCatch(.marginalize(d, par, Vp, function(a) list(fixed = a[seq_len(p)], T = tcrossprod(.theta_to_L(a[-seq_len(p)], q, diag_only)))),
+                                       error = function(e) NULL)
+  }
   class(fit) <- "hlm_fit"
   fit
 }
