@@ -86,6 +86,23 @@ test_that("multiple-membership Bernoulli and Poisson models by Laplace give lme4
   expect_lt(p$tau_clusters[1, 1], 1e-8)
 })
 
+test_that("SparseNUTS agrees with Stan on the crossed Bernoulli model", {
+  skip_if_not(hlmsteps:::.rust_available())
+  skip_if(Sys.getenv("HLMSTEPS_SLOW") == "", "set HLMSTEPS_SLOW=1 to run (about 1 minute)")
+  h <- hcm2()
+  s <- crossed_spec_from_list(list(outcome = "yb", distribution = list(family = "bernoulli"), level1 = list(list(var = "x")),
+       equations = list(list(coef = "intercept", row = list(), col = list("quality"), row_random = TRUE, col_random = TRUE))), h$d)
+  p <- snuts(run_crossed(s, method = "Laplace"), chains = 4, iter = 3000, warmup = 1000, seed = 2026)
+  # Stan (CmdStan 2.40.0 through brms 2.24.0, R 4.5.2; run by Eliot, Dec 7, 2026): yb ~ 0 + Intercept + x + quality +
+  # (1 | nb) + (1 | sch), N(0, 1000^2) on the fixed effects, flat priors on the SDs, 4 x 3000 (1000 warmup),
+  # adapt_delta 0.99, no divergences. Posterior means (intercept, quality, x, the nb and sch variances) and their
+  # Monte Carlo SEs; this run's MCSEs (posterior::mcse_mean) were 0.0016449, 0.0010199, 0.0005391, 0.0023713, 0.0008880
+  stan <- c(-0.108407, 0.294626, 0.231162, 0.447223, 0.044529)
+  se <- sqrt(c(0.002073, 0.000883, 0.000441, 0.002330, 0.000764)^2 + c(0.0016449, 0.0010199, 0.0005391, 0.0023713, 0.0008880)^2)
+  expect_true(all(abs(p$summary$mean - stan) < 3 * se))
+  expect_equal(p$summary$sd, c(0.114346, 0.069613, 0.049141, 0.121966, 0.041071), tolerance = 0.05)
+})
+
 test_that("with one classification the sparse Laplace fit is the two-level Laplace fit", {
   skip_if_not(hlmsteps:::.rust_available())
   h <- hcm2()
