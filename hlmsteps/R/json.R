@@ -395,7 +395,7 @@ hlm_results <- function(fit) {
        n = fit$n, J = fit$J, K = if (isTRUE(is.na(fit$K))) NULL else fit$K, L = fit$L,
        fixed = rat(tab(sm$fixed)), fixed_robust = if (!inherits(fit, "hlm4_fit")) rat(tab(sm$robust)),
        fixed_pa = rat(pa(FALSE)), fixed_pa_robust = rat(pa(TRUE)), pa_marginal = if (isTRUE(fit$population_average$marginal)) TRUE,
-       df_method = fit$small_sample$method, df_boundary = if (isTRUE(fit$small_sample$boundary)) TRUE, robust_method = if (!is.null(fit$cr2)) "CR2",
+       df_method = fit$small_sample$method, df_boundary = if (isTRUE(fit$small_sample$boundary)) TRUE, robust_method = if (!is.null(fit$cr2)) "CR2", r2 = .r2_json(fit),
        variance = tab(sm$vc),
        reliability = rel, sigma2 = if (length(fit$sigma2) == 1) fit$sigma2 else NULL,
        tau2 = mat(fit$tau2), tau3 = mat(fit$tau3), tau4 = mat(fit$tau4),
