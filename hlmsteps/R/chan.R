@@ -35,7 +35,7 @@
 
 # (log1p(x) - x/(1+x))/x and (x^2/(1+x)^2 - 2 (log1p(x) - x/(1+x)))/x, by their series for small x
 .chan_nb_fg <- function(x) {
-  f <- g <- numeric(length(x)); sm <- x < 1e-2
+  f <- g <- numeric(length(x)); sm <- !is.na(x) & x < 1e-2
   if (any(sm)) { xs <- x[sm]; fs <- gs <- 0; xp <- 1
     for (n in 2:13) { xp <- xp * xs; sg <- if (n %% 2 == 0) 1 else -1
       fs <- fs + sg * (n - 1) * xp / n; if (n >= 3) gs <- gs + sg * (n - 1) * (n - 2) * xp / n }
@@ -341,13 +341,17 @@
   f <- function(b) {
     CH <- matrix(D$c0 + drop(D$jf %*% b), n, nch, byrow = TRUE)
     o <- .chan_obs(D$fam, D$link, D$y, D$nt, D$kind, CH)
+    # (a trial point where the likelihood isn't finite is rejected by the line search, as in
+    # the Rust twin; until Dec 8, 2026 its NaN derivatives stopped the R twin)
+    l <- sum(w * o$l)
+    if (!is.finite(l)) return(list(l = l))
     G <- o$d * w; g <- drop(crossprod(D$jf, as.vector(t(G))))
     H <- matrix(0, nf, nf)
     for (k in seq_len(nch)) for (k2 in seq_len(nch)) {
-      wk <- w * o$dd[, k, k2]; if (all(wk == 0)) next
+      wk <- w * o$dd[, k, k2]; if (isTRUE(all(wk == 0))) next
       H <- H + crossprod(D$jf[seq(k, by = nch, length.out = n), , drop = FALSE] * wk, D$jf[seq(k2, by = nch, length.out = n), , drop = FALSE])
     }
-    list(l = sum(w * o$l), g = g, H = H)
+    list(l = l, g = g, H = H)
   }
   cur <- f(b0); b <- b0
   for (it in seq_len(maxit)) {
