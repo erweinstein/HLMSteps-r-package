@@ -623,7 +623,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
     key <- paste("crossed", .or(req$data, "data"), jsonlite::toJSON(req$model, auto_unbox = TRUE, null = "null"))
     if (identical(store$.fit_key, key)) return(store$.fit)
     f <- run_crossed(crossed_spec_from_list(req$model, .get_data(store, req$data)), method = .or(req$model$estimation$method, "ML"),
-                     cumulative = isTRUE(req$model$estimation$cumulative))
+                     cumulative = isTRUE(req$model$estimation$cumulative), df = req$model$estimation$df)
     store$.fit <- f; store$.fit_key <- key
     f
   }
@@ -778,6 +778,18 @@ serve <- function(input = file("stdin"), output = stdout()) {
           list(fixed = rows(sm$fixed), variance = rows(sm$variance), nsim = sm$nsim, failed = sm$failed, not_converged = sm$not_converged,
                J = sm$J, n = sm$n, family = sm$family, text = as.list(utils::capture.output(print(sm))))
         },
+        # Dec 8, 2026: tests of variance components, profile-likelihood intervals, influence
+        # diagnostics, variance measures for binary and count outcomes, the cluster bootstrap
+        vartest = {
+          f1 <- fit_for(req)
+          f0 <- if (!is.null(req$model0)) run_model(hlm_spec_from_list(req$model0, .get_data(store, req$data)))
+          .vt_json(test_variance(f1, f0, bootstrap = .or(req$bootstrap, 0), nsim = .or(req$nsim, 10000), seed = .or(req$seed, 1)))
+        },
+        profile_ci = .pci_json(profile_ci(fit_for(req), level = .or(req$level, 0.95), likelihood = .or(req$likelihood, "ML"))),
+        influence = .inf_json(unit_influence(fit_for(req), level = req$level)),
+        variance_measures = .vm_json(variance_measures(fit_for(req))),
+        bootstrap = .boot_json(cluster_bootstrap(fit_for(req), B = .or(req$B, 1000), type = .or(req$type, "cluster"), level = .or(req$level, 0.95),
+                                                 seed = .or(req$seed, 1), keep = .or(req$keep, 20))),
         propensity = {
           nm <- .or(req$data, "data"); d <- .get_data(store, nm)
           d <- propensity_weights(d, req$treatment, unlist(req$covariates), random = isTRUE(req$random), k = .or(req$k, 5),
@@ -1245,3 +1257,38 @@ serve <- function(input = file("stdin"), output = stdout()) {
   if (length(x$level3)) x$level3 <- fix(.as_records(x$level3), c("coef", "l2coef"), l3)
   x
 }
+
+# JSON shapes of the Dec 8, 2026 additions (the built-in engine returns the same)
+.json_rows <- function(d) lapply(seq_len(nrow(d)), function(i) lapply(as.list(d[i, , drop = FALSE]), function(v) unname(v)))
+
+.vt_json <- function(v) {
+  smp <- v$exact_sample
+  list(statistic = v$statistic, df = v$df, deviance = as.list(v$deviance), npar = as.list(v$npar), method = v$method, against_ols = v$against_ols,
+       level = v$level, effect = as.list(v$effect), p_chisq = v$p_chisq, p_mixture = v$p_mixture, mixture_df = if (!is.null(v$mixture_df)) as.list(v$mixture_df),
+       p_exact = v$p_exact, nsim = v$nsim, exact_zero = if (length(smp)) mean(smp == 0),
+       exact_sample = if (length(smp)) as.list(smp[seq_len(min(length(smp), 2000))]),
+       p_boot = v$p_boot, bootstrap = v$bootstrap, boot = if (length(v$boot)) as.list(v$boot), boot_extreme = v$boot_extreme,
+       boot_positive = v$boot_positive, boot_failed = v$boot_failed, seed = v$seed, notes = as.list(v$notes), text = as.list(.vt_lines(v)))
+}
+
+.pci_json <- function(x) list(rows = .json_rows(x$table), likelihood = x$likelihood, level = x$level, method = x$method, text = as.list(.pci_lines(x)))
+
+.inf_json <- function(x) {
+  u <- x$units
+  list(units = .json_rows(u[, c("id", "n", "cooksd", "mdffits", "covtrace", "covratio", "leverage", "leverage_fixef", "leverage_ranef", "flagged")]),
+       rvc_names = as.list(sub("^rvc\\.", "", grep("^rvc\\.", names(u), value = TRUE))),
+       rvc = lapply(seq_len(nrow(u)), function(i) as.list(unname(unlist(u[i, grep("^rvc\\.", names(u))])))),
+       fixed = as.list(unname(x$fixed)), fixed_labels = as.list(x$labels),
+       fixed_deleted = lapply(seq_len(nrow(x$fixed_deleted)), function(i) as.list(unname(x$fixed_deleted[i, ]))),
+       cutoff = x$cutoff, level = x$level, method = x$method, failed = x$failed, text = as.list(.inf_lines(x)))
+}
+
+.vm_json <- function(x) list(components = as.list(x$components), r2_marginal = x$r2_marginal, r2_conditional = x$r2_conditional,
+                             icc_adjusted = x$icc_adjusted, icc_unadjusted = x$icc_unadjusted, levels = .json_rows(x$levels),
+                             family = x$family, method = x$method, null = x$null, text = as.list(.vm_lines(x)))
+
+.boot_json <- function(x) list(table = .json_rows(x$table), names = as.list(colnames(x$replicates)),
+                               replicates = lapply(seq_len(ncol(x$replicates)), function(j) as.list(unname(x$replicates[, j]))),
+                               draws = lapply(x$draws, function(d) as.list(as.integer(d))), units = .json_rows(x$units),
+                               B = x$B, type = x$type, level = x$level, seed = x$seed, failed = x$failed, K = x$K, n = x$n,
+                               method = x$method, text = as.list(.boot_lines(x)))

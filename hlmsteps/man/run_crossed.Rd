@@ -11,7 +11,8 @@ run_crossed(
   time = NULL,
   diagonal = character(0),
   compat = FALSE,
-  lrt = TRUE
+  lrt = TRUE,
+  df = NULL
 )
 }
 \arguments{
@@ -47,6 +48,10 @@ columns and, with \code{\link{interaction_crossed}()}, cells) by likelihood rati
 the model without them (restricted likelihoods for REML fits). The printout then adds 95\%
 coverage intervals, the shares of the variance, and Hedeker's intraclass correlations for two
 level-1 units in the same row unit, the same column unit, or both.}
+
+\item{df}{two-way linear models fitted by ML or REML: \code{"Satterthwaite"} or
+\code{"Kenward-Roger"} (REML) for the fixed effects' d.f. (and Kenward and Roger's SEs) in
+place of HCM2's, as for nested models (see \code{\link{small_sample}()}).}
 }
 \description{
 Run a cross-classified model

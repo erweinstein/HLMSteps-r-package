@@ -171,8 +171,9 @@ print.hlm_spec_crossed <- function(x, ...) {
 #'   (eta = y + X theta + Z u, a slip in HLMHCM 8.2); `FALSE` (default) computes them as
 #'   intended.
 #' @export
-run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$cumulative), time = NULL, diagonal = character(0), compat = FALSE, lrt = TRUE) {
-  if (inherits(spec, "hlm_spec_mm")) return(run_mm(spec, method))
+run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$cumulative), time = NULL, diagonal = character(0), compat = FALSE, lrt = TRUE, df = NULL) {
+  if (inherits(spec, "hlm_spec_mm")) return(run_mm(spec, method, df = df))
+  dfm <- .ssx_df_check(df, method, spec)
   spec <- .apply_unit_center(spec)
   if (!is.null(spec$settings$bayes)) {
     if (isTRUE(spec$settings$cells)) stop("the random interaction classification is not available in Bayesian estimation")
@@ -202,6 +203,7 @@ run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$c
   fin <- .cc_fit(b, method)
   fit <- .cc_result(spec, b, fin, method)
   if (lrt) fit$lrt <- .cc_lrt(fit)
+  if (!is.null(dfm)) fit$small_sample <- .ss_attach(fit, dfm)
   fit
 }
 
@@ -461,8 +463,12 @@ print.hlm_crossed_fit <- function(x, ...) {
   if (!is.na(x$deviance)) cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters =", x$npar, "\n")
   cat("\n")
   se <- sqrt(diag(x$vcov)); z <- x$gamma / se
-  cat(sprintf("%-14s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", "d.f.", "p-value"))
-  for (i in seq_along(x$gamma)) cat(sprintf("%s %12s %12s %9.3f %8d %8s\n", format(names(x$gamma)[i], width = 14), .fmt(x$gamma[i]), .fmt(se[i]), z[i], as.integer(x$df[i]), .fmt_p(p_t(z[i], x$df[i]))))
+  ss <- x$small_sample
+  if (!is.null(ss)) { se <- ss$se; z <- x$gamma / se }
+  cat(sprintf("%-14s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", if (is.null(ss)) "d.f." else .ssx_head(ss), "p-value"))
+  for (i in seq_along(x$gamma)) cat(sprintf("%s %12s %12s %9.3f %8s %8s\n", format(names(x$gamma)[i], width = 14), .fmt(x$gamma[i]), .fmt(se[i]), z[i],
+                                            if (is.null(ss)) as.character(as.integer(x$df[i])) else sprintf("%.2f", ss$df[i]), .fmt_p(p_t(z[i], if (is.null(ss)) x$df[i] else ss$df[i]))))
+  if (!is.null(ss)) cat(.ssx_notes(ss), sep = "\n")
   if (x$method %in% c("ML", "REML") && is.finite(x$sigma2) && !inherits(x, c("hlm_hcm3_fit", "hlm_hlmhcm_fit"))) { cat("\n"); cat(.cc_interp_lines(x), sep = "\n") }
   if (identical(x$method, "PQL")) {
     lab <- if (x$family == "poisson") "Event rate ratio" else "Odds ratio"

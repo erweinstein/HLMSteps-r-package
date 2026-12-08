@@ -110,6 +110,92 @@
   list(Phi = Phi, M = M, Q = Q, info_exp = e_reml, info_obs = obs, m = m, p = p, names = names_par)
 }
 
+# The same pieces for a linear cross-classified (HCM2) or multiple-membership model (Dec 8,
+# 2026), whose V = sigma^2 I + sum_k Z_k (T_k x I_Uk) Z_k' isn't block diagonal: each
+# classification k has U_k units and q_k random effects, Z_k's columns ordered by effect,
+# then unit. With G = blockdiag(T_k x I_Uk) and K = G (sigma^2 I + Z'Z G)^-1,
+# V^-1 M = (M - Z K Z'M) / sigma^2 (Woodbury), so nothing n x n is formed:
+#   dV/dT_k[a,b] = Z_k^(a) Z_k^(b)' + Z_k^(b) Z_k^(a)' (a != b), Z_k^(a) Z_k^(a)' (a = b),
+#   t_ij = tr(V^-1 D_i V^-1 D_j) from the blocks of W = Z'V^-1 Z, and
+#   tr(V^-2) = (n - 2 tr(K Z'Z) + tr((K Z'Z)^2)) / sigma^4.
+.ssx_classes <- function(fit) {
+  b <- fit$build
+  if (inherits(fit, "hlm_mm_fit")) {
+    Ts <- c(list(members = fit$tau_members, clusters = fit$tau_clusters), if (length(fit$tau_more)) fit$tau_more)
+    return(lapply(names(b$facs), function(k) list(Z = as.matrix(b$facs[[k]]$Z), T = as.matrix(.or(Ts[[k]], matrix(0, 0, 0))),
+                                                  q = b$facs[[k]]$q, U = b$facs[[k]]$U, label = k)))
+  }
+  out <- list(); o <- 0
+  add <- function(q, U, T, label) { if (q) out[[length(out) + 1]] <<- list(Z = b$Z[, o + seq_len(q * U), drop = FALSE], T = as.matrix(T), q = q, U = U, label = label); o <<- o + q * U }
+  add(b$qr, b$R, fit$tau_row, "row"); add(b$qc, b$C, fit$tau_col, "column"); add(.or(b$qk, 0L), .or(b$K, 0L), fit$tau_cell, "cell")
+  out
+}
+
+.ssx_pieces <- function(fit) {
+  b <- fit$build; y <- b$y; X <- unname(b$X); p <- ncol(X); n <- length(y); s2 <- fit$sigma2
+  cls <- Filter(function(k) k$q > 0, .ssx_classes(fit))
+  Z <- do.call(cbind, lapply(cls, `[[`, "Z")); qt <- ncol(Z)
+  G <- matrix(0, qt, qt); o <- 0
+  for (k in cls) { ix <- o + seq_len(k$q * k$U); G[ix, ix] <- kronecker(k$T, diag(k$U)); o <- o + k$q * k$U }
+  ZZ <- crossprod(Z)
+  K <- G %*% solve(diag(s2, qt) + ZZ %*% G)
+  Vi <- function(M) (M - Z %*% (K %*% crossprod(Z, M))) / s2
+  # the parameters: sigma^2, then each classification's T on and below the diagonal (by columns)
+  par <- list(list(kind = "s2")); names_par <- "sigma2"; o <- 0
+  for (k in cls) {
+    m <- which(lower.tri(diag(k$q), diag = TRUE), arr.ind = TRUE); m <- m[order(m[, 2], m[, 1]), , drop = FALSE]
+    for (r in seq_len(nrow(m))) {
+      a <- m[r, 1]; c <- m[r, 2]
+      par[[length(par) + 1]] <- list(kind = "T", A = o + (a - 1) * k$U + seq_len(k$U), C = o + (c - 1) * k$U + seq_len(k$U))
+      names_par <- c(names_par, sprintf("tau_%s[%d,%d]", k$label, a, c))
+    }
+    o <- o + k$q * k$U
+  }
+  mpar <- length(par)
+  Dm <- function(i, M) {
+    pp <- par[[i]]; if (pp$kind == "s2") return(M)
+    ZA <- Z[, pp$A, drop = FALSE]; ZC <- Z[, pp$C, drop = FALSE]
+    if (identical(pp$A, pp$C)) ZA %*% crossprod(ZA, M) else ZA %*% crossprod(ZC, M) + ZC %*% crossprod(ZA, M)
+  }
+  PX <- Vi(X); XVX <- crossprod(X, PX); Phi <- chol2inv(chol(XVX))
+  r <- drop(y - X %*% unname(fit$gamma)); rs <- drop(Vi(r))
+  B <- lapply(seq_len(mpar), function(i) Dm(i, PX)); VB <- lapply(B, Vi)
+  av <- lapply(seq_len(mpar), function(i) drop(Dm(i, rs))); Va <- lapply(av, function(a) drop(Vi(a)))
+  M <- array(0, c(p, p, mpar)); Q <- array(0, c(p, p, mpar, mpar)); w <- matrix(0, p, mpar); uu <- tt <- matrix(0, mpar, mpar)
+  VZ <- Vi(Z); W <- crossprod(Z, VZ)
+  KZZ <- K %*% ZZ; trV2 <- (n - 2 * sum(diag(KZZ)) + sum(KZZ * t(KZZ))) / s2^2
+  # tr(V^-1 D_j V^-1) for the T parameters, and tr(V^-1 D_i V^-1 D_j) between them
+  tr1 <- function(pp) if (identical(pp$A, pp$C)) sum(VZ[, pp$A] * VZ[, pp$A]) else 2 * sum(VZ[, pp$A] * VZ[, pp$C])
+  terms <- function(pp) if (identical(pp$A, pp$C)) list(c(1, 1)) else list(c(1, 2), c(2, 1))   # (x, y): Z^(x) Z^(y)'
+  tr2 <- function(pi, pj) {
+    ci <- list(pi$A, pi$C); cj <- list(pj$A, pj$C); s <- 0
+    for (ti in terms(pi)) for (tj in terms(pj))
+      # tr(V^-1 Z_a Z_b' V^-1 Z_c Z_d') = tr(W[b, c] W[d, a])
+      s <- s + sum(W[ci[[ti[2]]], cj[[tj[1]]]] * t(W[cj[[tj[2]]], ci[[ti[1]]]]))
+    s
+  }
+  for (i in seq_len(mpar)) {
+    M[, , i] <- crossprod(PX, B[[i]]); w[, i] <- drop(crossprod(PX, av[[i]]))
+    for (j in seq_len(mpar)) {
+      Q[, , i, j] <- crossprod(B[[i]], VB[[j]])
+      if (j >= i) {
+        uu[i, j] <- sum(av[[i]] * Va[[j]])
+        tt[i, j] <- if (i == 1 && j == 1) trV2 else if (i == 1) tr1(par[[j]]) else tr2(par[[i]], par[[j]])
+      }
+    }
+  }
+  tt[lower.tri(tt)] <- t(tt)[lower.tri(tt)]; uu[lower.tri(uu)] <- t(uu)[lower.tri(uu)]
+  trq <- matrix(0, mpar, mpar); trm <- matrix(0, mpar, mpar)
+  for (i in seq_len(mpar)) for (j in seq_len(mpar)) {
+    trm[i, j] <- sum((Phi %*% M[, , i]) * t(Phi %*% M[, , j])); trq[i, j] <- sum(Phi * Q[, , i, j])
+  }
+  e_reml <- (tt - 2 * trq + trm) / 2
+  wPw <- crossprod(w, Phi %*% w)
+  obs <- if (identical(fit$method, "REML")) -e_reml + uu - wPw else -tt / 2 + uu - wPw
+  dimnames(e_reml) <- dimnames(obs) <- list(names_par, names_par)
+  list(Phi = Phi, M = M, Q = Q, info_exp = e_reml, info_obs = obs, m = mpar, p = p, names = names_par)
+}
+
 # a symmetric matrix's inverse, or (nearly singular) its pseudo-inverse, as pbkrtest
 .ss_inv <- function(A, tol = 1e-10) {
   e <- eigen((A + t(A)) / 2, symmetric = TRUE)
@@ -118,8 +204,7 @@
   e$vectors[, keep, drop = FALSE] %*% (t(e$vectors[, keep, drop = FALSE]) / e$values[keep])
 }
 
-.ss_compute <- function(fit, method) {
-  pc <- .ss_pieces(fit)
+.ss_compute <- function(fit, method, pc = if (inherits(fit, "hlm_crossed_fit")) .ssx_pieces(fit) else .ss_pieces(fit)) {
   Phi <- pc$Phi; m <- pc$m
   out <- list(method = method, pieces = pc)
   if (method == "Satterthwaite") {
@@ -206,7 +291,9 @@
 #' do), lmerTest in lme4's Cholesky parameters, and the two can then differ; the printout
 #' says so.
 #'
-#' @param fit a fit from [run_model()] of a linear two- or three-level model.
+#' @param fit a fit from [run_model()] of a linear two- or three-level model, or (Dec 8,
+#'   2026) from [run_crossed()] or [run_mm()] of a linear two-way cross-classified or
+#'   multiple-membership model fitted by ML or REML.
 #' @param method "Satterthwaite" or "Kenward-Roger".
 #' @return A data frame: each fixed effect's coefficient, standard error (Kenward-Roger's
 #'   adjusted SE, or the model-based SE), t-ratio, d.f. and p-value; the attribute
@@ -235,12 +322,14 @@
 small_sample <- function(fit, method = c("Satterthwaite", "Kenward-Roger")) {
   method <- .ss_method(method[1])
   if (method == "HLM") stop("method is \"Satterthwaite\" or \"Kenward-Roger\"", call. = FALSE)
-  if (!inherits(fit, "hlm_fit") || !.ss_supported(fit$spec)) stop(.ss_refuse, call. = FALSE)
+  xc <- inherits(fit, "hlm_crossed_fit")
+  if (xc) { if (!.ssx_supported(fit)) stop(.ssx_refuse, call. = FALSE) }
+  else if (!inherits(fit, "hlm_fit") || !.ss_supported(fit$spec)) stop(.ss_refuse, call. = FALSE)
   if (method == "Kenward-Roger" && !identical(fit$method, "REML"))
     stop("Kenward and Roger's method is for REML fits: use estimation(method = \"REML\")", call. = FALSE)
   ss <- .ss_compute(fit, method)
   tb <- .ss_table(fit, ss)
-  fe <- fixed_effects(fit)
+  fe <- if (xc) data.frame(effect = names(fit$gamma), coefficient = unname(fit$gamma)) else fixed_effects(fit)
   out <- data.frame(effect = fe$effect, coefficient = fe$coefficient, se = tb$se, t = fe$coefficient / tb$se,
                     df = tb$df, p = p_t(fe$coefficient / tb$se, tb$df), stringsAsFactors = FALSE)
   attr(out, "vcov") <- ss$vcov; attr(out, "method") <- method; attr(out, "boundary") <- .ss_boundary(fit)
@@ -265,7 +354,35 @@ small_sample <- function(fit, method = c("Satterthwaite", "Kenward-Roger")) {
     ev <- eigen(Tm, symmetric = TRUE, only.values = TRUE)$values
     max(ev) <= 0 || min(ev) / max(ev) < 1e-6
   }
+  if (inherits(fit, "hlm_crossed_fit")) return(any(vapply(.ssx_classes(fit), function(k) k$q > 0 && sing(k$T), TRUE)))
   sing(fit$tau2) || (fit$spec$levels == 3 && sing(fit$tau3))
+}
+
+# run_crossed(df = ) and run_mm(df = ): the method, checked before the fit
+.ssx_df_check <- function(df, method, spec) {
+  m <- .ss_method(df)
+  if (is.null(m) || m == "HLM") return(NULL)
+  fam <- .or(spec$settings$family, "normal")
+  if (!identical(fam, "normal") || !method %in% c("ML", "REML") || isTRUE(spec$data$levels %in% c("hcm3", "hlmhcm")) || !is.null(spec$settings$bayes))
+    stop(.ssx_refuse, call. = FALSE)
+  if (m == "Kenward-Roger" && method != "REML") stop(if (inherits(spec, "hlm_spec_mm")) "Kenward and Roger's method is for REML fits; multiple-membership models are fitted by full ML: use Satterthwaite's d.f." else "Kenward and Roger's method is for REML fits: use method = \"REML\"", call. = FALSE)
+  m
+}
+
+.ssx_head <- function(ss) if (ss$method == "Satterthwaite") "Satt.df" else "K-R df"
+
+.ssx_notes <- function(ss) c("",
+  if (ss$method == "Satterthwaite") "d.f.: Satterthwaite's approximation (lmerTest's), from the variance components' observed information."
+  else "SE and d.f.: Kenward and Roger's (pbkrtest's): SEs inflated for the estimated variance components.",
+  if (isTRUE(ss$boundary)) "A covariance matrix of the random effects is singular (on the boundary); these d.f. depend there on how it is parameterized.")
+
+# linear two-way cross-classified (HCM2) and multiple-membership fits by ML or REML
+.ssx_refuse <- paste("small-sample degrees of freedom for cross-classified and multiple-membership models are computed for linear",
+                     "two-way cross-classified (HCM2) and multiple-membership models fitted by ML or REML, as yet")
+.ssx_supported <- function(fit) {
+  sp <- fit$spec; fam <- .or(sp$settings$family, "normal")
+  inherits(fit, "hlm_crossed_fit") && identical(fam, "normal") && fit$method %in% c("ML", "REML") && is.null(sp$settings$bayes) &&
+    (inherits(fit, "hlm_mm_fit") || (!isTRUE(sp$data$levels %in% c("hcm3", "hlmhcm")) && !is.null(fit$build$Z)))
 }
 
 # F test of the rows of C with small-sample d.f. (lmerTest's contestMD, pbkrtest's KRmodcomp)
@@ -400,7 +517,9 @@ small_sample <- function(fit, method = c("Satterthwaite", "Kenward-Roger")) {
 #' model the fitted one. Set `estimation(robust = "CR2")` to have the fit's robust table and
 #' [test_fixed()] use them.
 #'
-#' @param fit a fit from [run_model()] of a linear two- or three-level model.
+#' @param fit a fit from [run_model()] of a linear two- or three-level model, or (Dec 8,
+#'   2026) from [run_crossed()] or [run_mm()] of a linear two-way cross-classified or
+#'   multiple-membership model fitted by ML or REML.
 #' @return A data frame: each fixed effect's coefficient, CR2 standard error, t-ratio,
 #'   d.f. and p-value; the attribute "vcov" holds the CR2 covariance matrix.
 #' @references
