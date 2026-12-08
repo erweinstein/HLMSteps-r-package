@@ -257,21 +257,64 @@ pub const ORD_LOW: u8 = 0;
 pub const ORD_MID: u8 = 1;
 pub const ORD_TOP: u8 = 2;
 
+/// (log1p(x) - x / (1 + x)) / x and (x^2 / (1 + x)^2 - 2 (log1p(x) - x / (1 + x))) / x, by their
+/// series for small x, where the direct forms cancel
+fn nb_fg(x: f64) -> (f64, f64) {
+    if x < 1e-2 {
+        let (mut f, mut g, mut xp) = (0.0, 0.0, 1.0);
+        for n in 2..14 {
+            xp *= x; // x^(n-1)
+            let sg = if n % 2 == 0 { 1.0 } else { -1.0 };
+            let nf = n as f64;
+            f += sg * (nf - 1.0) * xp / nf;
+            if n >= 3 {
+                g += sg * (nf - 1.0) * (nf - 2.0) * xp / nf;
+            }
+        }
+        (f, g)
+    } else {
+        let f0 = x.ln_1p() - x / (1.0 + x);
+        (f0 / x, (x * x / ((1.0 + x) * (1.0 + x)) - 2.0 * f0) / x)
+    }
+}
+
 /// the negative binomial log-likelihood at (eta = log mu, s = log alpha) and its derivatives:
-/// (l, l_e, l_s, l_ee, l_es, l_ss)
+/// (l, l_e, l_s, l_ee, l_es, l_ss). Written so that it stays exact as alpha goes to 0 (the
+/// Poisson limit): lgamma(y + 1/alpha) - lgamma(1/alpha) + y log alpha = sum_{k<y} log1p(alpha k),
+/// and (1/alpha) log1p(alpha mu) and its derivatives in alpha by their series where they cancel.
+/// R/chan.R's .chan_nb() is its twin.
 pub fn nb_ll(y: f64, eta: f64, s: f64) -> [f64; 6] {
     let (mu, a) = (eta.exp(), s.exp());
-    let r = 1.0 / a;
-    let am = a * mu;
-    let lp = am.ln_1p();
-    let (d0, d1) = (digamma(y + r) - digamma(r), trigamma(y + r) - trigamma(r));
-    let l = ln_gamma(y + r) - ln_gamma(r) - ln_gamma(y + 1.0) + y * (s + eta) - (y + r) * lp;
-    let le = (y - mu) / (1.0 + am);
-    let lee = -mu * (1.0 + a * y) / ((1.0 + am) * (1.0 + am));
-    let la = -d0 / (a * a) + y / a + lp / (a * a) - (y + r) * mu / (1.0 + am);
-    let laa = d1 / a.powi(4) + 2.0 * d0 / a.powi(3) - y / (a * a) - 2.0 * lp / a.powi(3) + 2.0 * mu / (a * a * (1.0 + am)) + (y + r) * mu * mu / ((1.0 + am) * (1.0 + am));
-    let les = -a * mu * (y - mu) / ((1.0 + am) * (1.0 + am));
-    [l, le, a * la, lee, les, a * a * laa + a * la]
+    let x = a * mu;
+    let lp = x.ln_1p();
+    let (f, g) = nb_fg(x);
+    // sum_{k<y} log1p(a k), a k / (1 + a k), (a k / (1 + a k))^2: exactly for counts up to 10^6,
+    // else (huge counts) from lgamma, digamma and trigamma
+    let (s0, s1, s2) = if y <= 1e6 && y == y.floor() {
+        let (mut s0, mut s1, mut s2) = (0.0, 0.0, 0.0);
+        for k in 0..(y as usize) {
+            let ak = a * k as f64;
+            let t = ak / (1.0 + ak);
+            s0 += ak.ln_1p();
+            s1 += t;
+            s2 += t * t;
+        }
+        (s0, s1, s2)
+    } else {
+        let r = 1.0 / a;
+        let d0 = digamma(y + r) - digamma(r);
+        let d1 = trigamma(y + r) - trigamma(r);
+        (ln_gamma(y + r) - ln_gamma(r) + y * s, y - d0 / a, y - 2.0 * d0 / a - d1 / (a * a))
+    };
+    // (1/alpha) log1p(alpha mu), mu in the Poisson limit
+    let tail = if x > 0.0 { mu * lp / x } else { mu };
+    let l = s0 - ln_gamma(y + 1.0) + y * eta - y * lp - tail;
+    let le = (y - mu) / (1.0 + x);
+    let lee = -mu * (1.0 + a * y) / ((1.0 + x) * (1.0 + x));
+    let ls = s1 - y * x / (1.0 + x) + mu * f;
+    let lss = ls - s2 + y * x * x / ((1.0 + x) * (1.0 + x)) + mu * g;
+    let les = -x * (y - mu) / ((1.0 + x) * (1.0 + x));
+    [l, le, ls, lee, les, lss]
 }
 
 fn logaddexp(a: f64, b: f64) -> f64 {
@@ -1664,5 +1707,33 @@ mod tests {
         assert!((s - std::f64::consts::PI.sqrt()).abs() < 1e-13);
         let m2: f64 = x.iter().zip(&w).map(|(a, b)| a * a * b).sum();
         assert!((m2 - std::f64::consts::PI.sqrt() / 2.0).abs() < 1e-13);
+    }
+}
+
+#[cfg(test)]
+mod nb_tests {
+    use super::*;
+    // the stable kernel against the lgamma form where that is accurate, and its derivatives
+    // against differences
+    #[test]
+    fn nb_kernel() {
+        for &(y, eta, s) in &[(0.0, 0.3, -0.5), (3.0, 0.3, -0.5), (7.0, 1.2, 0.4), (2.0, -0.4, -6.0), (25.0, 2.0, -2.0)] {
+            let v = nb_ll(y, eta, s);
+            let (mu, a) = (f64::exp(eta), f64::exp(s));
+            let r = 1.0 / a;
+            let l0 = ln_gamma(y + r) - ln_gamma(r) - ln_gamma(y + 1.0) + y * (s + eta) - (y + r) * (a * mu).ln_1p();
+            assert!((v[0] - l0).abs() < 1e-9 * (1.0 + l0.abs()), "{y} {eta} {s}: {} {}", v[0], l0);
+            let h = 1e-5;
+            let ds = (nb_ll(y, eta, s + h)[0] - nb_ll(y, eta, s - h)[0]) / (2.0 * h);
+            let dss = (nb_ll(y, eta, s + h)[2] - nb_ll(y, eta, s - h)[2]) / (2.0 * h);
+            assert!((v[2] - ds).abs() < 1e-6 * (1.0 + ds.abs()));
+            assert!((v[5] - dss).abs() < 1e-5 * (1.0 + dss.abs()));
+        }
+        // the Poisson limit
+        let v = nb_ll(4.0, 0.7, -35.0);
+        let mu = f64::exp(0.7);
+        let lp = 4.0 * 0.7 - mu - ln_gamma(5.0);
+        assert!((v[0] - lp).abs() < 1e-12, "{} {}", v[0], lp);
+        assert!(v[2].abs() < 1e-12 && v[5].abs() < 1e-12);
     }
 }

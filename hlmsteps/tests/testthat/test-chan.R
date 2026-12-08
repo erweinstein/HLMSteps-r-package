@@ -56,6 +56,39 @@ test_that("zero-inflated Poisson: the model for the excess zeros", {
   expect_false(any(grepl("*  ", out0[grepl("logit(pi)", out0, fixed = TRUE)], fixed = TRUE)))
 })
 
+test_that("count models by AGQ give GLMMadaptive's fits", {
+  # sim_counts() without its rbinom() draw (w alternates 0, 1 across units), as given to GLMMadaptive
+  set.seed(7); J <- 30; n <- 6
+  id <- rep(seq_len(J), each = n); x <- rnorm(J * n); w <- rep(rep(c(0, 1), length.out = J), each = n)
+  mu <- exp(0.3 + 0.4 * x - 0.2 * w + rnorm(J, 0, 0.6)[id])
+  ynb <- rnbinom(J * n, size = 1.5, mu = mu); yzip <- ifelse(runif(J * n) < plogis(-0.8 + 0.6 * x), 0, rpois(J * n, mu))
+  d <- hlm_data(data.frame(id = id, x = x, ynb = ynb, yzip = yzip), data.frame(id = seq_len(J), w = rep(c(0, 1), length.out = J)), id2 = "id")
+  q <- function(s) estimation(s, method = "AGQ", points = 15)
+  dev <- function(s) run_model(s)$deviance
+  # GLMMadaptive 0.9.9, mixed_model(..., nAGQ = 15) on the same data (the level-2 file's w repeated on the cases):
+  # ynb ~ x + w, random = ~ 1 | id, negative.binomial(): -2 log L = 631.164647; random = ~ x | id: 628.444735;
+  # yzip ~ x, zi_fixed = ~ x, zi.poisson(): 492.965524; with zi_random = ~ 1 | id its fits range from 492.958254 to
+  # 492.963965 with the optimizer and nAGQ (11 or 21); its ZINB fit stops at 492.990063, short of the ZIP fit that the
+  # negative binomial reaches as alpha goes to 0
+  nb <- q(outcome_distribution(level2(level1(hlm_model(d, "ynb"), "x"), "intercept", "w"), "negbin"))
+  expect_equal(dev(nb), 631.164647, tolerance = 1e-9)
+  expect_equal(dev(level2(nb, "x", random = TRUE)), 628.444735, tolerance = 1e-9)
+  zip <- q(zero_inflation(outcome_distribution(level1(hlm_model(d, "yzip"), "x"), "zip"), "x"))
+  expect_equal(dev(zip), 492.965524, tolerance = 1e-8)
+  zinb <- q(zero_inflation(outcome_distribution(level1(hlm_model(d, "yzip"), "x"), "zinb"), "x"))
+  expect_equal(dev(zinb), dev(zip), tolerance = 1e-8)
+  zr <- q(zero_inflation(outcome_distribution(level1(hlm_model(d, "yzip"), "x"), "zip"), "x", random = TRUE))
+  expect_lt(dev(zr), 492.958254 + 1e-6)
+  expect_gt(dev(zr), 492.958254 - 1e-3)
+})
+
+test_that("the negative binomial kernel is exact in the Poisson limit", {
+  v <- hlmsteps:::.chan_nb(c(0, 4, 4), c(0.7, 0.7, 0.7), c(-35, -35, -0.5))
+  expect_equal(v$l[1:2], dpois(c(0, 4), exp(0.7), log = TRUE), tolerance = 1e-14)
+  expect_equal(v$l[3], dnbinom(4, size = exp(0.5), mu = exp(0.7), log = TRUE), tolerance = 1e-12)
+  expect_lt(max(abs(c(v$s[1:2], v$ss[1:2]))), 1e-12)
+})
+
 test_that("ordinal and multinomial outcomes by AGQ: the R and Rust versions agree", {
   d <- sim_ordinal()
   s <- level1(hlm_model(d, "y"), "x"); s <- outcome_distribution(s, "ordinal"); s <- level2(s, "intercept", "w")
