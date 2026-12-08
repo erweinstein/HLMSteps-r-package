@@ -81,8 +81,8 @@
 #' Field, C. A., & Welsh, A. H. (2007). Bootstrapping clustered data. *Journal of the Royal
 #' Statistical Society: Series B, 69*(3), 369-390.
 #'
-#' Loy, A., Korobova, J., & Steele, S. (2023). lmeresampler: Bootstrap methods for nested
-#' linear mixed-effects models. *The R Journal, 15*(1), 1-21.
+#' Loy, A., & Korobova, J. (2022). Bootstrapping clustered data in R using lmeresampler.
+#' *The R Journal, 14*(4), 103-120. https://doi.org/10.32614/RJ-2023-015
 #'
 #' Van der Leeden, R., Meijer, E., & Busing, F. M. T. A. (2008). Resampling multilevel
 #' models. In J. de Leeuw & E. Meijer (Eds.), *Handbook of multilevel analysis* (pp.

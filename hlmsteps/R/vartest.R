@@ -22,7 +22,7 @@
 # - a parametric bootstrap (pbkrtest's PBmodcomp(); Halekoh & Hojsgaard, 2014): data sets
 #   simulated from the smaller model's estimates, both models refitted to each, and
 #   p = (1 + #{simulated statistics above the observed}) / (1 + #{positive simulated
-#   statistics}). The refits use the fits' own likelihood (REML or ML); pbkrtest refits
+#   statistics}), a statistic within 1e-6 of 0 counting as 0. The refits use the fits' own likelihood (REML or ML); pbkrtest refits
 #   by ML. Each data set draws, after set.seed(seed), the level-3 effects school by
 #   school, the level-2 effects unit by unit (u = L z, z standard normal), and the level-1
 #   residuals record by record, the records in unit order; HLMSteps' built-in engine draws
@@ -264,7 +264,9 @@ test_variance <- function(fit1, fit0 = NULL, bootstrap = 0, nsim = 10000, seed =
       ref[r] <- d0 - d1
     }
     ref <- ref[!is.na(ref)]
-    pos <- ref[ref > 0]
+    # (a statistic within 1e-6 of 0 is a refit on the boundary, its sign rounding noise: it
+    # counts as 0, not as positive)
+    pos <- ref[ref > 1e-6]
     out$boot <- ref; out$bootstrap <- bootstrap; out$boot_failed <- failed
     out$boot_extreme <- sum(stat < pos); out$boot_positive <- length(pos)
     out$p_boot <- (1 + out$boot_extreme) / (1 + length(pos))
