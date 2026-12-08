@@ -234,7 +234,7 @@ location_scale <- function(spec, between = NULL, within = NULL, random_scale = T
   if (anyNA(U) || anyNA(W)) stop("the variance models' variables have missing values", call. = FALSE)
   gq <- if (points == 1) list(x = 0, w = sqrt(pi)) else .gh(points)
   # starting values: the ordinary model by ML
-  f0 <- run_model(estimation(spec, "ML"))
+  f0 <- run_model(estimation(spec, "ML", df = "HLM", robust = "HLM"))
   one <- function(W, random_scale, association) {
     dat <- list(y = b$y, X = b$X, U = U, W = W, idx = split(seq_along(b$y), unit_of))
     opt <- list(random_scale = random_scale, association = association, gh = gq)

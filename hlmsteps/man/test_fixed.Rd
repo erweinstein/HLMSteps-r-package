@@ -16,5 +16,10 @@ c("02", "12", "22") to test that those gammas are all 0.}
 \description{
 Tests H0: C g = 0 with the Wald statistic g'C'(C Var(g) C')^-1 C g, which is
 compared to a chi-square distribution with (number of rows of C) degrees of
-freedom. Done with the model-based and the robust variance, as HLM does.
+freedom. Done with the model-based and the robust variance, as HLM does. When the fit
+was run with \code{estimation(df = "Satterthwaite")} or \code{"Kenward-Roger"}, an F test
+with that method's denominator d.f. is added (lmerTest's and pbkrtest's F tests; for
+Kenward-Roger, its adjusted covariance matrix and scaled F). With
+\code{estimation(robust = "CR2")} the robust line uses the CR2 covariance matrix and the
+HTZ F test (Tipton & Pustejovsky, 2015) is added.
 }

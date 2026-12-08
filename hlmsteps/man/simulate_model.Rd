@@ -48,7 +48,10 @@ the coverage of the confidence intervals, and the power (the share of replicates
 test of each fixed effect is significant). With the fit's own estimates it checks that
 the model recovers what it claims to; with a smaller effect it gives the power to detect
 that effect with these units, for models Optimal Design's formulas don't cover
-(Bernoulli outcomes, random slopes, unbalanced data).
+(Bernoulli outcomes, random slopes, unbalanced data). A linear model fitted with
+\code{estimation(df = "Satterthwaite")} or \code{"Kenward-Roger"} uses those d.f. (and
+Kenward and Roger's SEs) in each replicate's tests and intervals, so their coverage with
+few units can be checked against HLM's d.f.
 }
 \details{
 Each replicate draws, after \code{set.seed(seed)}, the random effects unit by unit

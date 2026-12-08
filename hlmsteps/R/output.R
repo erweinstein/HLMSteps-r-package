@@ -42,8 +42,10 @@ logLik.hlm_fit <- function(object, ...) {
 #' @export
 fixed_effects <- function(fit, robust = FALSE) {
   V <- if (robust) fit$vcov_robust else fit$vcov
+  ss <- if (!robust) fit$small_sample else fit$cr2
+  if (!is.null(ss)) V <- ss$vcov
   se <- sqrt(diag(V)); t <- fit$gamma / se
-  df <- if (robust && !is.null(fit$df_robust)) fit$df_robust else fit$df
+  df <- if (robust && !is.null(fit$df_robust)) fit$df_robust else if (!is.null(ss)) ss$df else fit$df
   st <- fit$build$st; G <- .greek()
   h4 <- inherits(fit, "hlm4_fit")
   out <- data.frame(l1 = st$l1, l2 = st$l2, l3 = st$l3,
@@ -51,6 +53,7 @@ fixed_effects <- function(fit, robust = FALSE) {
              coefficient = unname(fit$gamma), se = unname(se), t = unname(t), df = unname(df),
              p = p_t(unname(t), unname(df)), stringsAsFactors = FALSE)
   if (h4) out <- cbind(out[, 1:3], l4 = st$l4, out[, -(1:3)])
+  if (!is.null(ss)) { attr(out, "df_method") <- if (robust) "CR2" else ss$method; attr(out, "boundary") <- isTRUE(ss$boundary) }
   if (!is.null(fit$constraint)) {
     # as in HLM: each set of equal effects once, under its first member, marked "*"
     C <- fit$constraint; inset <- rowSums(C[, colSums(C) > 1, drop = FALSE]) > 0
@@ -138,7 +141,8 @@ print.hlm_fit <- function(x, full = FALSE, ...) { print(summary(x, full = full),
 .print_fixed <- function(tab, three, title, compat) {
   G <- .greek()
   cat("\n", title, "\n\n", sep = "")
-  hdr <- sprintf("%-34s %12s %12s %9s %8s %8s", "Fixed Effect", "Coefficient", "Standard", "t-ratio", "Approx.", "p-value")
+  dfm <- attr(tab, "df_method")
+  hdr <- sprintf("%-34s %12s %12s %9s %8s %8s", "Fixed Effect", "Coefficient", "Standard", "t-ratio", switch(.or(dfm, ""), Satterthwaite = , CR2 = "Satt.", "Kenward-Roger" = "K-R", "Approx."), "p-value")
   cat(hdr, "\n", sprintf("%-34s %12s %12s %9s %8s %8s", "", "", "error", "", "d.f.", ""), "\n", sep = "")
   prev1 <- ""; prev2 <- ""
   for (i in seq_len(nrow(tab))) {
@@ -153,9 +157,15 @@ print.hlm_fit <- function(x, full = FALSE, ...) { print(summary(x, full = full),
     }
     name <- if (three) .lvl3name(tab$l3[i]) else .lvl2name(tab$l2[i])
     left <- sprintf("%s%s, %s%s", if (three) "        " else "    ", name, G$g, lab)
-    cat(sprintf("%s %12s %12s %9s %8d %8s\n", format(left, width = 34), .fmt(tab$coefficient[i]), .fmt(tab$se[i]),
-                formatC(tab$t[i], format = "f", digits = 3), as.integer(tab$df[i]), .fmt_p(tab$p[i])))
+    cat(sprintf("%s %12s %12s %9s %8s %8s\n", format(left, width = 34), .fmt(tab$coefficient[i]), .fmt(tab$se[i]),
+                formatC(tab$t[i], format = "f", digits = 3), if (is.null(dfm)) as.character(as.integer(tab$df[i])) else formatC(tab$df[i], format = "f", digits = 2),
+                .fmt_p(tab$p[i])))
   }
+  if (identical(dfm, "Satterthwaite")) cat("Satterthwaite's d.f. (Satterthwaite, 1946; as lmerTest computes them), in place of HLM's approximate d.f.\n")
+  if (identical(dfm, "Kenward-Roger")) cat("Kenward and Roger's (1997) adjusted standard errors and d.f. (as pbkrtest computes them), in place of HLM's approximate d.f.\n")
+  if (identical(dfm, "CR2")) cat("Bias-reduced (CR2) robust standard errors with Satterthwaite d.f. (Bell & McCaffrey, 2002; as clubSandwich computes them),\nin place of HLM's robust standard errors and approximate d.f.\n")
+  if (isTRUE(attr(tab, "boundary")))
+    cat("Tau is singular (a variance at zero or a correlation at +-1), so these d.f. are rough: on the boundary they depend on\nhow the variance components are parameterized (here, their variances and covariances, as Kenward and Roger's).\n")
   if (any(endsWith(tab$effect, " *"))) cat('The "*" gammas have been constrained (each set is shown under its first member).\n')
 }
 
@@ -271,7 +281,7 @@ print.summary_hlm_fit <- function(x, ...) {
   if (!is.null(x$robust)) {
     .print_fixed(x$robust, three, "Final estimation of fixed effects (with robust standard errors):", compat)
     # HLM 8.2 adds this when any d.f. is below 20 (checked Nov 29: 19 gives it, 20 doesn't)
-    if (any(x$robust$df < 20, na.rm = TRUE))
+    if (is.null(fit$cr2) && any(x$robust$df < 20, na.rm = TRUE))
       cat("\nThe robust standard errors are appropriate for datasets having a moderate to large number\nof level-2 units. These data do not meet this criterion.\n")
   }
   if (!is.null(fit$fmi)) {

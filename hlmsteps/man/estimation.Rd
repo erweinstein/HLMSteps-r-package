@@ -13,7 +13,9 @@ estimation(
   gridsearch = NULL,
   bayes_modal = NULL,
   em_control = NULL,
-  taylor = NULL
+  taylor = NULL,
+  df = NULL,
+  robust = NULL
 )
 }
 \arguments{
@@ -58,6 +60,16 @@ by default 15, 9, 5 or 3 for one, two, three or four or more random effects).}
 \item{gridsearch}{TRUE to print the grid-search ("Q-profile") confidence interval
 of the level-2 variance as well, as HLM2 does with `CI_GRIDSEARCH:y` (two-level
 linear models with one random coefficient; see [tau_gridsearch()]).}
+
+\item{df}{the degrees of freedom of the fixed effects' t-tests: \code{"HLM"} (HLM's
+approximate d.f., the default), \code{"Satterthwaite"} or \code{"Kenward-Roger"} (with
+Kenward and Roger's adjusted standard errors; REML only), for linear two- and three-level
+models; see \code{\link{small_sample}}. The robust standard errors keep HLM's d.f.}
+
+\item{robust}{the robust standard errors: \code{"HLM"} (HLM's sandwich estimator, CR0,
+with HLM's approximate d.f.; the default) or \code{"CR2"} (the bias-reduced estimator with
+Satterthwaite d.f., for few units), for linear two- and three-level models; see
+\code{\link{robust_cr2}}.}
 
 \item{bayes_modal}{TRUE for Bayes modal (maximum penalized likelihood)
 estimates of a linear model: the full ML log-likelihood plus 1/2 log|T| for

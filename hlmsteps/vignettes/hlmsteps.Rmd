@@ -94,6 +94,30 @@ f0 <- run_model(hlm_model(hsb, "mathach") |> level1("ses", center = "group") |>
 compare_models(f1, f0)
 ```
 
+## Few units: small-sample degrees of freedom
+
+HLM's approximate d.f. count units, and its robust standard errors (the
+sandwich estimator) are for many units, as HLM's output warns. With a dozen or
+two schools, as in many cluster-randomized trials, `estimation(df = )` gives
+Satterthwaite's or Kenward and Roger's d.f. (the latter with adjusted standard
+errors), and `estimation(robust = "CR2")` the bias-reduced robust standard
+errors with Satterthwaite d.f. Here are twelve of the 160 schools:
+
+```{r}
+set.seed(12)
+ids <- sample(hsb$l2$id, 12)
+h12 <- hlm_data(read.csv(x("hsb1.csv")) |> subset(id %in% ids),
+                read.csv(x("hsb2.csv")) |> subset(id %in% ids), id2 = "id")
+f12 <- run_model(hlm_model(h12, "mathach") |> level1("ses", center = "group") |>
+                   level2("intercept", "sector", random = TRUE) |>
+                   estimation(df = "Kenward-Roger", robust = "CR2"))
+fixed_effects(f12)[, c("effect", "coefficient", "se", "df", "p")]
+fixed_effects(f12, robust = TRUE)[, c("effect", "coefficient", "se", "df", "p")]
+```
+
+`small_sample()` and `robust_cr2()` give the same tables for any linear fit, and
+`test_fixed()` adds the matching F tests.
+
 ## Residual files and graphs
 
 `residuals()` gives the columns of HLM's level-2 residual file: empirical Bayes

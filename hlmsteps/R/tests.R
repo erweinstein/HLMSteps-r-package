@@ -5,7 +5,12 @@
 #'
 #' Tests H0: C g = 0 with the Wald statistic g'C'(C Var(g) C')^-1 C g, which is
 #' compared to a chi-square distribution with (number of rows of C) degrees of
-#' freedom. Done with the model-based and the robust variance, as HLM does.
+#' freedom. Done with the model-based and the robust variance, as HLM does. When the fit
+#' was run with `estimation(df = "Satterthwaite")` or `"Kenward-Roger"`, an F test with
+#' that method's denominator d.f. is added (lmerTest's and pbkrtest's F tests; for
+#' Kenward-Roger, its adjusted covariance matrix and scaled F). With
+#' `estimation(robust = "CR2")` the robust line uses the CR2 covariance matrix and the
+#' HTZ F test (Tipton & Pustejovsky, 2015) is added.
 #' @param fit fitted model.
 #' @param contrasts a contrast matrix with one column per fixed effect (in the
 #'   order printed), or a character vector of fixed-effect labels, e.g.
@@ -13,6 +18,8 @@
 #' @export
 test_fixed <- function(fit, contrasts) {
   g <- fit$gamma
+  # (CR2: the robust line uses its covariance matrix)
+  if (!is.null(fit$cr2)) fit$vcov_robust <- fit$cr2$vcov
   if (is.character(contrasts)) {
     lab <- sub("^\\D+", "", contrasts)
     C <- matrix(0, length(lab), length(g)); colnames(C) <- names(g)
@@ -31,7 +38,9 @@ test_fixed <- function(fit, contrasts) {
   rob <- !is.null(fit$vcov_robust)
   stat <- c(model = w(fit$vcov), robust = if (rob) w(fit$vcov_robust) else NA_real_)
   df <- nrow(C)
-  structure(list(C = C, estimate = drop(C %*% g),
+  ft <- if (!is.null(fit$small_sample)) c(.ss_ftest(fit$small_sample, C, g), method = fit$small_sample$method)
+  htz <- if (!is.null(fit$cr2)) c(.cr2_htz(fit$cr2, C, g), method = "CR2 (HTZ)")
+  structure(list(C = C, estimate = drop(C %*% g), ftest = ft, htz = htz,
                  se = sqrt(diag(C %*% fit$vcov %*% t(C))),
                  se_robust = if (rob) sqrt(diag(C %*% fit$vcov_robust %*% t(C))) else rep(NA_real_, nrow(C)),
                  chisq = stat, df = df, p = p_chisq(stat, df, compat), compat = compat),
@@ -47,6 +56,11 @@ print.hlm_hypothesis <- function(x, ...) {
   print(tab, row.names = FALSE, digits = 6)
   cat(sprintf("\nModel-based:  chi-square = %.6f, d.f. = %d, p-value = %s\n", x$chisq[1], x$df, .fmt_p(x$p[1], x$chisq[1], x$df, x$compat)))
   cat(sprintf("Robust:       chi-square = %.6f, d.f. = %d, p-value = %s\n", x$chisq[2], x$df, .fmt_p(x$p[2], x$chisq[2], x$df, x$compat)))
+  if (!is.null(f <- x$htz))
+    cat(sprintf("%-13s F = %.6f, d.f. = %d and %.2f, p-value = %s\n", "CR2 (HTZ):", f$F, as.integer(f$ndf), f$ddf, .fmt_p(f$p)))
+  if (!is.null(f <- x$ftest))
+    cat(sprintf("%-13s F = %.6f, d.f. = %d and %.2f, p-value = %s\n", paste0(if (f$method == "Satterthwaite") "Satterthwaite" else "Kenward-Roger", ":"),
+                f$F, as.integer(f$ndf), f$ddf, .fmt_p(f$p)))
   invisible(x)
 }
 

@@ -301,6 +301,13 @@ run_model <- function(spec, tol = 1e-12) {
                                length(st$constraints) || !is.null(st$autoimpute)))
     stop(.spatial_settings_msg)
   if (!is.null(spec$settings$autoimpute)) .no_combine_ml(spec)
+  # small-sample d.f. (Satterthwaite, Kenward-Roger; Dec 8, 2026)
+  if (!is.null(spec$settings$robust) && !.ss_supported(spec)) stop(.cr2_refuse, call. = FALSE)
+  if (!is.null(spec$settings$df_method)) {
+    if (!.ss_supported(spec)) stop(.ss_refuse, call. = FALSE)
+    if (spec$settings$df_method == "Kenward-Roger" && !identical(spec$settings$method, "REML"))
+      stop("Kenward and Roger's method is for REML fits: use estimation(method = \"REML\")", call. = FALSE)
+  }
   if (!is.null(spec$settings$autoimpute)) {
     # HLM's automatic imputation (autoimpute:): impute, fit each data set, average
     # (until Dec 4, 2026 Bayesian and four-level models ignored it without a word)
@@ -481,6 +488,8 @@ run_model <- function(spec, tol = 1e-12) {
     fit$weights <- spec$settings$weights
   }
   class(fit) <- "hlm_fit"
+  if (!is.null(spec$settings$df_method)) fit$small_sample <- .ss_attach(fit, spec$settings$df_method)
+  if (identical(spec$settings$robust, "CR2")) fit$cr2 <- .cr2_attach(fit)
   fit
 }
 
