@@ -14,7 +14,7 @@
 #' and `explore`, candidates for HLM's exploratory analysis);
 #' `level3` (a list of `coef`, `l2coef`, `predictors`, `center`, `random`,
 #' `intercept`); `estimation` (`method`, `tau`, `compat`, `points`, `gridsearch`,
-#' `bayes_modal`, `taylor`; see [estimation()]); `weights`
+#' `bayes_modal`, `taylor`, `df`, `robust`; see [estimation()]); `weights`
 #' (`level1`, `level2`, `level3`, `normalize`; see [sampling_weights()]);
 #' `level1_variance` (predictors of log sigma^2; see [level1_variance()]);
 #' `level1_covariance` (`structure`, `occasion`, `variance_predictors`, `compare`;
@@ -80,7 +80,7 @@ hlm_spec_from_list <- function(x, data) {
   if (.or(ds$family, "normal") %in% c("zip", "zinb") && !is.null(zi))
     spec <- zero_inflation(spec, predictors = as.character(unlist(zi$predictors)), random = isTRUE(zi$random))
   if (!is.null(es)) spec <- estimation(spec, method = es$method, tau = es$tau, compat = es$compat, points = es$points,
-                                       gridsearch = es$gridsearch, bayes_modal = es$bayes_modal, taylor = es$taylor)
+                                       gridsearch = es$gridsearch, bayes_modal = es$bayes_modal, taylor = es$taylor, df = es$df, robust = es$robust)
   w <- x$weights
   if (!is.null(w) && length(Filter(Negate(is.null), w[c("level1", "level2", "level3")])))
     spec <- sampling_weights(spec, level1 = w$level1, level2 = w$level2, level3 = w$level3,
@@ -157,7 +157,7 @@ hlm_spec_to_list <- function(spec) {
                                                             variance_predictors = as.list(h$vpred), compare = isTRUE(h$compare)),
        estimation = Filter(Negate(is.null), list(method = st$method, tau = st$tau, compat = isTRUE(st$compat), points = st$agq_points,
                                                  gridsearch = if (isTRUE(st$ci_gridsearch)) TRUE, bayes_modal = if (isTRUE(st$modal)) TRUE,
-                                                 taylor = st$taylor)))
+                                                 taylor = st$taylor, df = st$df_method, robust = st$robust)))
 }
 
 # ------------------------------------------------------------------ equations
@@ -394,7 +394,9 @@ hlm_results <- function(fit) {
        iterations = iteration_info(fit),
        n = fit$n, J = fit$J, K = if (isTRUE(is.na(fit$K))) NULL else fit$K, L = fit$L,
        fixed = rat(tab(sm$fixed)), fixed_robust = if (!inherits(fit, "hlm4_fit")) rat(tab(sm$robust)),
-       fixed_pa = rat(pa(FALSE)), fixed_pa_robust = rat(pa(TRUE)), pa_marginal = if (isTRUE(fit$population_average$marginal)) TRUE, variance = tab(sm$vc),
+       fixed_pa = rat(pa(FALSE)), fixed_pa_robust = rat(pa(TRUE)), pa_marginal = if (isTRUE(fit$population_average$marginal)) TRUE,
+       df_method = fit$small_sample$method, df_boundary = if (isTRUE(fit$small_sample$boundary)) TRUE, robust_method = if (!is.null(fit$cr2)) "CR2",
+       variance = tab(sm$vc),
        reliability = rel, sigma2 = if (length(fit$sigma2) == 1) fit$sigma2 else NULL,
        tau2 = mat(fit$tau2), tau3 = mat(fit$tau3), tau4 = mat(fit$tau4),
        deviance = if (isTRUE(is.finite(sm$deviance))) unname(sm$deviance) else NULL, npar = fit$npar,
@@ -899,7 +901,9 @@ serve <- function(input = file("stdin"), output = stdout()) {
           C <- do.call(rbind, lapply(req$contrasts, function(r) as.numeric(unlist(r))))
           h <- test_fixed(f, C)
           list(estimate = unname(h$estimate), se = unname(h$se), se_robust = unname(h$se_robust),
-               chisq = as.list(h$chisq), df = h$df, p = as.list(stats::setNames(h$p, names(h$chisq))))
+               chisq = as.list(h$chisq), df = h$df, p = as.list(stats::setNames(h$p, names(h$chisq))),
+               ftest = if (!is.null(h$ftest)) h$ftest[c("method", "F", "ndf", "ddf", "p")],
+               htz = if (!is.null(h$htz)) h$htz[c("method", "F", "ndf", "ddf", "p")])
         },
         read_command = {
           d <- .get_data(store, req$data)

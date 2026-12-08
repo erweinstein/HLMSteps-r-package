@@ -49,7 +49,10 @@
 #' replicates whose test of each fixed effect is significant). With the fit's own
 #' estimates it checks that the model recovers what it claims to; with a smaller effect
 #' it gives the power to detect that effect with these units, for models Optimal Design's
-#' formulas don't cover (Bernoulli outcomes, random slopes, unbalanced data).
+#' formulas don't cover (Bernoulli outcomes, random slopes, unbalanced data). A linear model
+#' fitted with `estimation(df = "Satterthwaite")` or `"Kenward-Roger"` uses those d.f. (and
+#' Kenward and Roger's SEs) in each replicate's tests and intervals, so their coverage with
+#' few units can be checked against HLM's d.f.
 #'
 #' @param fit a two-level linear model, or a Bernoulli model fitted by PQL, from
 #'   [run_model()].
@@ -135,8 +138,10 @@ simulate_model <- function(fit, nsim = 100, gamma = NULL, tau = NULL, sigma2 = N
     f <- tryCatch(suppressWarnings(run_model(s)), error = function(err) NULL)
     if (is.null(f)) { failed <- failed + 1L; next }
     if (!isTRUE(f$converged)) nc <- nc + 1L
-    se <- sqrt(diag(f$vcov)); tt <- f$gamma / se
-    res[[r]] <- list(gamma = unname(f$gamma), se = unname(se), df = unname(f$df), p = p_t(unname(tt), unname(f$df)),
+    # (with estimation(df = ), each refit's small-sample SEs and d.f.)
+    ss <- f$small_sample
+    se <- if (!is.null(ss)) ss$se else sqrt(diag(f$vcov)); dfr <- if (!is.null(ss)) ss$df else f$df; tt <- f$gamma / se
+    res[[r]] <- list(gamma = unname(f$gamma), se = unname(se), df = unname(dfr), p = p_t(unname(tt), unname(dfr)),
                      tau = diag(as.matrix(f$tau2)), sigma2 = if (bern) NA_real_ else f$sigma2)
   }
   ok <- !vapply(res, is.null, TRUE)

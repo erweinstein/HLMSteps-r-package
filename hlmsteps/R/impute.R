@@ -118,6 +118,8 @@ impute_data <- function(data, vars1 = NULL, vars2 = NULL, m = 5, burnin = 500, b
 #' @export
 hlm_impute <- function(spec, m = 5, aux = character(0), method = c("jm", "ml", "smc"), ...) {
   method <- match.arg(method)
+  if (!is.null(spec$settings$df_method)) stop(.ss_refuse, call. = FALSE)
+  if (!is.null(spec$settings$robust)) stop(.cr2_refuse, call. = FALSE)
   # (a model read from a command file with autoimpute: is imputed here, once)
   spec$settings$autoimpute <- NULL
   D <- spec$data; if (!identical(D$levels, 2)) stop("automatic imputation is for two-level models, as in HLM2")

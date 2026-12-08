@@ -389,6 +389,14 @@ firc <- function(spec, on = TRUE, compat = FALSE) {
 #'   iteration limit (default 100).
 #' @param tau "unstructured" (all variances and covariances of the random
 #'   effects estimated) or "diagonal" (covariances fixed at 0).
+#' @param df the degrees of freedom of the fixed effects' t-tests: "HLM" (HLM's
+#'   approximate d.f., the default), "Satterthwaite" or "Kenward-Roger" (with Kenward and
+#'   Roger's adjusted standard errors; REML only), for linear two- and three-level models;
+#'   see [small_sample()]. The robust standard errors keep HLM's d.f.
+#' @param robust the robust standard errors: "HLM" (HLM's sandwich estimator, CR0, with
+#'   HLM's approximate d.f.; the default) or "CR2" (the bias-reduced estimator with
+#'   Satterthwaite d.f., for few units), for linear two- and three-level models; see
+#'   [robust_cr2()].
 #' @param bayes_modal TRUE for Bayes modal (maximum penalized likelihood)
 #'   estimates of a linear model: the full ML log-likelihood plus 1/2 log|T| for
 #'   each level's covariance matrix T, the limit of the Wishart(q + 2) prior of
@@ -421,7 +429,16 @@ firc <- function(spec, on = TRUE, compat = FALSE) {
 #'   the nonlinear mixed-effects model. Journal of Computational and Graphical Statistics,
 #'   4(1), 12-35.
 #' @export
-estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = NULL, gridsearch = NULL, bayes_modal = NULL, em_control = NULL, taylor = NULL) {
+estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = NULL, gridsearch = NULL, bayes_modal = NULL, em_control = NULL, taylor = NULL, df = NULL, robust = NULL) {
+  if (!is.null(robust)) {
+    k <- if (length(robust) == 1 && is.character(robust)) match(toupper(robust), c("HLM", "CR0", "CR2")) else NA
+    if (is.na(k)) stop("robust must be \"HLM\" or \"CR2\"", call. = FALSE)
+    spec$settings$robust <- if (k == 3) "CR2" else NULL
+  }
+  if (!is.null(df)) {
+    m <- .ss_method(df)
+    spec$settings$df_method <- if (m == "HLM") NULL else m
+  }
   if (!is.null(taylor)) {
     if (!taylor %in% c(2, 4)) stop("taylor must be set to 2 or 4")   # HLM's own message
     if (!identical(spec$settings$family, "bernoulli") || !identical(spec$levels, 2)) stop("taylor is for two-level Bernoulli models (HLM2)")
