@@ -64,6 +64,28 @@ test_that("crossed count models by Laplace give glmmTMB's fits", {
   }
 })
 
+test_that("multiple-membership Bernoulli and Poisson models by Laplace give lme4's fits", {
+  skip_if_not(hlmsteps:::.rust_available())
+  mmx <- function(k) utils::read.csv(system.file("extdata", paste0("mm_", k, ".csv"), package = "hlmsteps"))
+  pp <- mmx("patients"); pp$agec <- pp$age - mean(pp$age)
+  d <- hlm_data_mm(pp, paste0("nurse", 1:4), paste0("w", 1:4), member_data = mmx("nurses"), member_id = "nurse",
+                   level2 = mmx("clinics"), id2 = "clinic")
+  # lme4 1.1-35 with the nurses' term of Zt replaced by the weight matrix (glFormula, mkGlmerDevfun, bobyqa with
+  # rhoend = 1e-10, tolPwrss = 1e-12): readmit ~ severity gives -2 log L = 1535.264156, gammas -2.25450924 and
+  # 0.17427903, variances 0.3698073 (nurses) and 0.2791120 (clinics)
+  b <- run_mm(level1_mm(hlm_model_mm(d, "readmit", family = "bernoulli"), "severity"), method = "Laplace", lrt = FALSE)
+  expect_equal(b$deviance, 1535.264156, tolerance = 1e-9)
+  expect_equal(unname(b$gamma), c(-2.25450924, 0.17427903), tolerance = 1e-6)
+  expect_equal(c(b$tau_members[1, 1], b$tau_clusters[1, 1]), c(0.3698073, 0.2791120), tolerance = 1e-5)
+  # severity ~ agec, Poisson: lme4's deviance function gives 8215.975881 at these estimates with tolPwrss = 1e-13
+  # (8215.975907 at 1e-12), gammas 1.6189219 and -0.00075380, variances 0.0278434 and 0
+  p <- run_mm(level1_mm(hlm_model_mm(d, "severity", family = "poisson"), "agec"), method = "Laplace", lrt = FALSE)
+  expect_equal(p$deviance, 8215.975881, tolerance = 1e-9)
+  expect_equal(unname(p$gamma), c(1.6189219, -0.00075380), tolerance = 1e-5)
+  expect_equal(p$tau_members[1, 1], 0.0278434, tolerance = 1e-5)
+  expect_lt(p$tau_clusters[1, 1], 1e-8)
+})
+
 test_that("with one classification the sparse Laplace fit is the two-level Laplace fit", {
   skip_if_not(hlmsteps:::.rust_available())
   h <- hcm2()
@@ -161,24 +183,30 @@ test_that("three-level count and ordinal models by the sparse Laplace approximat
   s <- hlm_model(eg, "cnt") |> outcome_distribution("poisson") |> level1("year") |> level3("intercept", "intercept", "lowinc", "grand") |>
     estimation(method = "Laplace")
   a <- hlmsteps:::.run_nested3_lap(s)
-  # lme4: glmer(cnt ~ year + lowinc_c + (1 | schoolid/childid), family = poisson): -2 log L = 22521.406911,
+  # lme4: glmer(cnt ~ year + lowinc_c + (1 | schoolid/childid), family = poisson): -2 log L = 22521.406911 at its
+  # default tolerances, 22521.406072 with glmerControl(tolPwrss = 1e-12, optimizer = "bobyqa", rhoend = 1e-10),
   # year 0.307136732, variances 0.027407 (children) and 0.012887 (schools)
   expect_equal(a$deviance, 22521.406072, tolerance = 1e-9)
-  expect_lt(a$deviance, 22521.406911)
   expect_equal(unname(a$gamma[3]), 0.307136732, tolerance = 1e-5)
   expect_equal(c(a$tau2[1, 1], a$tau3[1, 1]), c(0.027407, 0.012887), tolerance = 1e-3)
   b <- run_model(hlm_model(eg, "cnt") |> outcome_distribution("negbin") |> level1("year") |> level3("intercept", "intercept", "lowinc", "grand"))
   expect_s3_class(b, "hlm_nested_lap_fit")
   expect_true(any(grepl("Three-level model, negative binomial outcome", capture.output(print(b)), fixed = TRUE)))
   # three-level Bernoulli by the sparse Laplace approximation: lme4's glmer(pos ~ year + (1 | schoolid/childid),
-  # family = binomial) gives -2 log L = 5665.259, gammas -1.292331, 2.556743
+  # family = binomial) gives -2 log L = 5665.259, gammas -1.292331, 2.556743 at its default tolerances, and
+  # 5665.231275, -1.2931283, 2.5578655 with the tight ones above
   l1$pos <- as.integer(l1$cnt > 2)
   egb <- hlm_data(l1, utils::read.csv(x("eg2.csv.gz")), utils::read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
   lb <- run_model(hlm_model(egb, "pos") |> outcome_distribution("bernoulli") |> level1("year") |> estimation(method = "Laplace"))
   expect_s3_class(lb, "hlm_nested_lap_fit")
-  expect_lt(lb$deviance, 5665.259); expect_gt(lb$deviance, 5665.2)
-  expect_equal(unname(lb$gamma), c(-1.292331, 2.556743), tolerance = 1e-3)
+  expect_equal(lb$deviance, 5665.231275, tolerance = 1e-9)
+  expect_equal(unname(lb$gamma), c(-1.2931283, 2.5578655), tolerance = 1e-6)
   o <- run_model(hlm_model(eg, "mo") |> outcome_distribution("ordinal") |> level1("year") |> estimation(method = "Laplace"))
   expect_true(o$converged)
   expect_true("THOLD2" %in% names(o$gamma))
+  # ordinal 2026.7-26: clmm(factor(mo, ordered = TRUE) ~ year + (1 | school) + (1 | child)) gives -2 log L = 9682.509920,
+  # thresholds -1.3765947 and 2.9642955, year 2.2710307 (sign reversed), variances 6.260115 and 1.483072
+  expect_equal(o$deviance, 9682.509920, tolerance = 1e-9)
+  expect_equal(unname(o$gamma), c(-1.3765947, -2.2710307, 2.9642955 + 1.3765947), tolerance = 1e-6)
+  expect_equal(c(o$tau2[1, 1], o$tau3[1, 1]), c(6.260115, 1.483072), tolerance = 1e-6)
 })

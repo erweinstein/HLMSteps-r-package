@@ -33,15 +33,33 @@
   probit = list(l = stats::dnorm(x, log = TRUE), g = -x),
   cloglog = list(l = x - exp(x), g = 1 - exp(x)))
 
+# (log1p(x) - x/(1+x))/x and (x^2/(1+x)^2 - 2 (log1p(x) - x/(1+x)))/x, by their series for small x
+.chan_nb_fg <- function(x) {
+  f <- g <- numeric(length(x)); sm <- x < 1e-2
+  if (any(sm)) { xs <- x[sm]; fs <- gs <- 0; xp <- 1
+    for (n in 2:13) { xp <- xp * xs; sg <- if (n %% 2 == 0) 1 else -1
+      fs <- fs + sg * (n - 1) * xp / n; if (n >= 3) gs <- gs + sg * (n - 1) * (n - 2) * xp / n }
+    f[sm] <- fs; g[sm] <- gs }
+  if (any(!sm)) { xl <- x[!sm]; f0 <- log1p(xl) - xl / (1 + xl); f[!sm] <- f0 / xl; g[!sm] <- (xl^2 / (1 + xl)^2 - 2 * f0) / xl }
+  list(f = f, g = g)
+}
+
+# the negative binomial log-likelihood and its derivatives (chan.rs's nb_ll), exact as alpha goes
+# to 0: lgamma(y + 1/alpha) - lgamma(1/alpha) + y log alpha = sum_{k<y} log1p(alpha k)
 .chan_nb <- function(y, eta, s) {
-  mu <- exp(eta); a <- exp(s); r <- 1 / a; am <- a * mu; lp <- log1p(am)
-  d0 <- digamma(y + r) - digamma(r); d1 <- trigamma(y + r) - trigamma(r)
-  l <- lgamma(y + r) - lgamma(r) - lgamma(y + 1) + y * (s + eta) - (y + r) * lp
-  le <- (y - mu) / (1 + am); lee <- -mu * (1 + a * y) / (1 + am)^2
-  la <- -d0 / a^2 + y / a + lp / a^2 - (y + r) * mu / (1 + am)
-  laa <- d1 / a^4 + 2 * d0 / a^3 - y / a^2 - 2 * lp / a^3 + 2 * mu / (a^2 * (1 + am)) + (y + r) * mu^2 / (1 + am)^2
-  les <- -a * mu * (y - mu) / (1 + am)^2
-  list(l = l, e = le, s = a * la, ee = lee, es = les, ss = a^2 * laa + a * la)
+  n <- length(y); mu <- exp(eta); a <- rep_len(exp(s), n); x <- a * mu; lp <- log1p(x); fg <- .chan_nb_fg(x)
+  s0 <- s1 <- s2 <- numeric(n); ex <- y <= 1e6 & y == floor(y)
+  for (i in which(ex & y > 0)) { ak <- a[i] * (seq_len(y[i]) - 1); t <- ak / (1 + ak)
+    s0[i] <- sum(log1p(ak)); s1[i] <- sum(t); s2[i] <- sum(t * t) }
+  if (any(!ex)) { i <- !ex; r <- 1 / a[i]; d0 <- digamma(y[i] + r) - digamma(r); d1 <- trigamma(y[i] + r) - trigamma(r)
+    s0[i] <- lgamma(y[i] + r) - lgamma(r) + y[i] * log(a[i]); s1[i] <- y[i] - d0 / a[i]; s2[i] <- y[i] - 2 * d0 / a[i] - d1 / a[i]^2 }
+  tail <- ifelse(x > 0, mu * lp / x, mu)
+  l <- s0 - lgamma(y + 1) + y * eta - y * lp - tail
+  le <- (y - mu) / (1 + x); lee <- -mu * (1 + a * y) / (1 + x)^2
+  ls <- s1 - y * x / (1 + x) + mu * fg$f
+  lss <- ls - s2 + y * x^2 / (1 + x)^2 + mu * fg$g
+  les <- -x * (y - mu) / (1 + x)^2
+  list(l = l, e = le, s = ls, ee = lee, es = les, ss = lss)
 }
 
 # each observation's log-likelihood and its derivatives in the channels: CH is n x nch; returns
