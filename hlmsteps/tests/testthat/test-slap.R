@@ -103,6 +103,58 @@ test_that("SparseNUTS agrees with Stan on the crossed Bernoulli model", {
   expect_equal(p$summary$sd, c(0.114346, 0.069613, 0.049141, 0.121966, 0.041071), tolerance = 0.05)
 })
 
+test_that("three-level count models by Laplace give glmmTMB's fits", {
+  skip_if_not(hlmsteps:::.rust_available())
+  # students in classes in schools, simulated (the data given to glmmTMB and SuperMix)
+  set.seed(2026); K <- 40; J <- 6; n <- 8
+  s <- rep(1:K, each = J * n); c <- rep(1:(K * J), each = n); x <- round(rnorm(K * J * n), 3); w <- rep(round(rnorm(K), 3), each = J * n)
+  eta <- 0.4 + 0.3 * x - 0.25 * w + rep(rnorm(K, 0, 0.35), each = J * n) + rep(rnorm(K * J, 0, 0.5), each = n)
+  t <- data.frame(school = s, class = 1000 * s + c, y = rnbinom(length(eta), size = 1.8, mu = exp(eta)), x = x, w = w)
+  d <- hlm_data(t[c("school", "class", "y", "x")], unique(t[c("class", "school")]), unique(t[c("school", "w")]), id2 = "class", id3 = "school")
+  sp <- function(fam) hlm_model(d, "y") |> outcome_distribution(fam) |> level1("x") |> level3("intercept", "intercept", "w", "none") |>
+    estimation(method = "Laplace")
+  # glmmTMB 1.1.15.2 (R 4.5.2): y ~ x + w + (1 | school) + (1 | class), ziformula ~ x; -2 log L, (Intercept), w, x,
+  # the class and school variances, and the zero model or alpha = 1/theta
+  ref <- list(poisson = list(7383.145186, c(0.337497, -0.295950, 0.304905), c(0.310708, 0.171274)),
+              negbin = list(6817.337680, c(0.372629, -0.298382, 0.311721), c(0.235860, 0.173720), 0.550914),
+              zip = list(7101.668960, c(0.562963, -0.288570, 0.242528), c(0.270859, 0.151946), c(-1.512675, -0.349956)),
+              zinb = list(6812.032504, c(0.432497, -0.298340, 0.280951), c(0.238041, 0.172188), c(-2.878738, -0.528703), 0.439891))
+  for (fam in names(ref)) {
+    r <- ref[[fam]]; m <- sp(fam); if (fam %in% c("zip", "zinb")) m <- zero_inflation(m, "x")
+    f <- run_model(m)
+    expect_equal(f$deviance, r[[1]], tolerance = 1e-9)
+    expect_equal(unname(f$gamma), r[[2]], tolerance = 1e-4)
+    expect_equal(c(f$tau2[1, 1], f$tau3[1, 1]), r[[3]], tolerance = 1e-4)
+    if (fam == "negbin") expect_equal(exp(f$count$fixed_all[4]), r[[4]], tolerance = 1e-5)
+    if (fam %in% c("zip", "zinb")) expect_equal(f$count$fixed_all[4:5], r[[4]], tolerance = 1e-4)
+    if (fam == "zinb") expect_equal(exp(f$count$fixed_all[6]), r[[5]], tolerance = 1e-5)
+  }
+})
+
+test_that("Bayesian multiple-membership models agree with Stan's", {
+  mmx <- function(k) utils::read.csv(system.file("extdata", paste0("mm_", k, ".csv"), package = "hlmsteps"))
+  d <- hlm_data_mm(mmx("patients"), paste0("nurse", 1:4), paste0("w", 1:4), member_data = mmx("nurses"), member_id = "nurse",
+                   level2 = mmx("clinics"), id2 = "clinic")
+  # Stan (CmdStan 2.40.0 through brms 2.24.0; run by Eliot, Dec 7, 2026), (1 | mm(nurse1, ..., nurse4, weights =
+  # cbind(w1, ..., w4), scale = FALSE)) + (1 | clinic), N(0, 1000^2) fixed effects, flat priors on sigma and the SDs,
+  # 4 x 3000 (1000 warmup): posterior means and their Monte Carlo SEs. Linear: intercept, severity, sigma^2, nurse and
+  # clinic variances
+  b <- run_mm(bayesian(level1_mm(hlm_model_mm(d, "satisfy"), "severity"), chains = 4, iter = 6000, warmup = 1000, seed = 2026,
+                       priors = bayes_priors(tau = "uniform")))
+  stan <- c(73.62876, -1.16753, 66.38996, 8.71543, 4.08661)
+  # Stan's MCSEs (about) and the Gibbs run's (posterior::mcse_mean)
+  se <- sqrt(c(0.008, 0.0008, 0.025, 0.04, 0.04)^2 + c(0.0043651, 0.0004443, 0.0175274, 0.0386735, 0.0349929)^2)
+  expect_true(all(abs(b$summary$mean - stan) < 3.5 * se))
+  skip_if_not(hlmsteps:::.rust_available())
+  skip_if(Sys.getenv("HLMSTEPS_SLOW") == "", "set HLMSTEPS_SLOW=1 to run (about 1 minute)")
+  # Bernoulli by SparseNUTS: intercept, severity, nurse and clinic variances
+  f <- run_mm(level1_mm(hlm_model_mm(d, "readmit", family = "bernoulli"), "severity"), method = "Laplace", lrt = FALSE)
+  p <- snuts(f, chains = 4, iter = 3000, warmup = 1000, seed = 2026)
+  stan2 <- c(-2.27024, 0.17584, 0.44072, 0.38918)
+  se2 <- sqrt(c(0.003, 0.0003, 0.006, 0.006)^2 + c(0.0021970, 0.0001954, 0.0062799, 0.0066625)^2)
+  expect_true(all(abs(p$summary$mean - stan2) < 3.5 * se2))
+})
+
 test_that("with one classification the sparse Laplace fit is the two-level Laplace fit", {
   skip_if_not(hlmsteps:::.rust_available())
   h <- hcm2()
