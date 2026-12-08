@@ -118,9 +118,11 @@ crossed_results <- function(fit) {
     info <- if (identical(fit$family, "multinomial")) unlist(lapply(seq_len(Cc) - 1, function(m) lapply(info, function(z) c(z, list(category = m)))), recursive = FALSE)
             else c(info, lapply(seq_len(Cc - 1) + 1, function(m) list(coef = "THRESHOLD", term = paste0("THOLD", m), type = "threshold")))
   }
-  se <- sqrt(diag(fit$vcov)); z <- fit$gamma / se
+  se <- sqrt(diag(fit$vcov)); dfx <- fit$df; ss <- fit$small_sample
+  if (!is.null(ss)) { se <- ss$se; dfx <- ss$df }
+  z <- fit$gamma / se
   fixed <- lapply(seq_along(fit$gamma), function(i) c(info[[i]], list(effect = names(fit$gamma)[i], coefficient = unname(fit$gamma[i]),
-    se = unname(se[i]), t = unname(z[i]), df = unname(fit$df[i]), p = unname(p_t(z[i], fit$df[i])))))
+    se = unname(se[i]), t = unname(z[i]), df = unname(dfx[i]), p = unname(p_t(z[i], dfx[i])))))
   mat <- function(m) if (length(m)) list(names = as.list(rownames(m)), values = lapply(seq_len(nrow(m)), function(i) as.list(unname(m[i, ]))))
   vc <- list()
   add <- function(Tm, chi, dfs, side) if (length(Tm)) for (k in seq_len(nrow(Tm)))
@@ -132,7 +134,7 @@ crossed_results <- function(fit) {
        iterations = iteration_info(fit),
        equations = .cc_equations(sp), fixed = fixed, sigma2 = if (isTRUE(is.finite(fit$sigma2))) fit$sigma2,
        tau_row = mat(fit$tau_row), tau_col = mat(fit$tau_col), tau_cell = mat(fit$tau_cell), cells = fit$cells, variance = vc,
-       lrt = if (length(fit$lrt)) unname(fit$lrt),
+       lrt = if (length(fit$lrt)) unname(fit$lrt), df_method = if (!is.null(ss)) ss$method, df_boundary = if (!is.null(ss)) isTRUE(ss$boundary),
        interpretation = if (fit$method %in% c("ML", "REML") && isTRUE(is.finite(fit$sigma2))) .cc_interpret(fit),
        deviance = if (isTRUE(is.finite(fit$deviance))) fit$deviance, npar = fit$npar,
        laplace = if (inherits(fit, "hlm_crossed_lap_fit")) .slap_results(fit),

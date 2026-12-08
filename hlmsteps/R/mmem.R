@@ -506,8 +506,9 @@ print.hlm_spec_mm <- function(x, ...) {
 #' @return `run_mm()`: a fitted model; `residuals()` gives the empirical Bayes estimates of each
 #'   member unit's (`level = "members"`) or cluster's (`"clusters"`) random effects.
 #' @export
-run_mm <- function(spec, method = "ML", lrt = TRUE) {
+run_mm <- function(spec, method = "ML", lrt = TRUE, df = NULL) {
   if (!inherits(spec, "hlm_spec_mm")) stop("give a model from hlm_model_mm()")
+  dfm <- .ssx_df_check(df, method, spec)
   if (!is.null(spec$settings$bayes)) return(.run_bayes_xc(spec))
   # full ML by the sparse Laplace approximation (R/slap.R): ordinal, multinomial and count
   # outcomes always, Bernoulli, binomial and Poisson outcomes when asked
@@ -531,6 +532,7 @@ run_mm <- function(spec, method = "ML", lrt = TRUE) {
                    class = c("hlm_mm_fit", "hlm_crossed_fit"))
   fit$iter_info <- f$iter
   if (nn) fit <- .nn_finish(fit, spec, f) else if (lrt) fit$lrt <- .mm_lrt(fit)
+  if (!is.null(dfm)) fit$small_sample <- .ss_attach(fit, dfm)
   fit
 }
 
@@ -645,9 +647,12 @@ print.hlm_mm_fit <- function(x, ...) {
   if (!is.na(x$deviance)) cat("\nDeviance =", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters =", x$npar,
                               sprintf("\nAIC = %.3f, BIC = %.3f", x$deviance + 2 * x$npar, x$deviance + log(x$n) * x$npar), "\n\n") else cat("\n")
   se <- sqrt(diag(x$vcov)); z <- x$gamma / se
-  cat(sprintf("%-32s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", "d.f.", "p-value"))
-  for (i in seq_along(x$gamma)) cat(sprintf("%s %12s %12s %9.3f %8d %8s\n", format(names(x$gamma)[i], width = 32), .fmt(x$gamma[i]), .fmt(se[i]), z[i],
-                                            as.integer(x$df[i]), .fmt_p(p_t(z[i], x$df[i]))))
+  ss <- x$small_sample
+  if (!is.null(ss)) { se <- ss$se; z <- x$gamma / se }
+  cat(sprintf("%-32s %12s %12s %9s %8s %8s\n", "Fixed effect", "Coefficient", "SE", "t-ratio", if (is.null(ss)) "d.f." else .ssx_head(ss), "p-value"))
+  for (i in seq_along(x$gamma)) cat(sprintf("%s %12s %12s %9.3f %8s %8s\n", format(names(x$gamma)[i], width = 32), .fmt(x$gamma[i]), .fmt(se[i]), z[i],
+                                            if (is.null(ss)) as.character(as.integer(x$df[i])) else sprintf("%.2f", ss$df[i]), .fmt_p(p_t(z[i], if (is.null(ss)) x$df[i] else ss$df[i]))))
+  if (!is.null(ss)) cat(.ssx_notes(ss), sep = "\n")
   cat("\n"); cat(.mm_interp_lines(x), sep = "\n")
   invisible(x)
 }
@@ -738,9 +743,11 @@ mm_results <- function(fit) {
     info <- if (identical(fit$family, "multinomial")) unlist(lapply(seq_len(Cc) - 1, function(m) lapply(info, function(z) c(z, list(category = m)))), recursive = FALSE)
             else c(info, lapply(seq_len(Cc - 1) + 1, function(m) list(coef = "THRESHOLD", term = paste0("THOLD", m), type = "threshold")))
   }
-  se <- sqrt(diag(fit$vcov)); z <- fit$gamma / se
+  se <- sqrt(diag(fit$vcov)); dfx <- fit$df; ss <- fit$small_sample
+  if (!is.null(ss)) { se <- ss$se; dfx <- ss$df }
+  z <- fit$gamma / se
   fixed <- lapply(seq_along(fit$gamma), function(i) c(info[[i]], list(effect = names(fit$gamma)[i], coefficient = unname(fit$gamma[i]),
-    se = unname(se[i]), t = unname(z[i]), df = unname(fit$df[i]), p = unname(p_t(z[i], fit$df[i])))))
+    se = unname(se[i]), t = unname(z[i]), df = unname(dfx[i]), p = unname(p_t(z[i], dfx[i])))))
   mat <- function(m) if (length(m)) list(names = as.list(rownames(m)), values = lapply(seq_len(nrow(m)), function(i) as.list(unname(m[i, ]))))
   vc <- list()
   add <- function(Tm, side) if (length(Tm)) for (k in seq_len(nrow(Tm)))
@@ -753,6 +760,7 @@ mm_results <- function(fit) {
        more = if (length(fit$more_units)) lapply(names(fit$more_units), function(lb) list(label = lb, units = unname(fit$more_units[lb]), tau = mat(fit$tau_more[[lb]]),
                                                                                   sum_w2 = mean(rowSums(fit$build$more[[lb]]$W^2, na.rm = TRUE)))),
        deviance = if (isTRUE(is.finite(fit$deviance))) fit$deviance, npar = if (isTRUE(is.finite(fit$npar))) fit$npar,
+       df_method = if (!is.null(ss)) ss$method, df_boundary = if (!is.null(ss)) isTRUE(ss$boundary),
        lrt = if (length(fit$lrt)) unname(fit$lrt), interpretation = tryCatch(.mm_interpret(fit), error = function(e) NULL),
        laplace = if (inherits(fit, "hlm_mm_lap_fit")) .slap_results(fit),
        text = utils::capture.output(print(fit)))

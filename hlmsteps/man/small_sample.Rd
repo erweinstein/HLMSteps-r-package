@@ -7,7 +7,9 @@
 small_sample(fit, method = c("Satterthwaite", "Kenward-Roger"))
 }
 \arguments{
-\item{fit}{a fit from \code{\link{run_model}} of a linear two- or three-level model.}
+\item{fit}{a fit from \code{\link{run_model}()} of a linear two- or three-level model, or (Dec 8,
+2026) from \code{\link{run_crossed}()} or \code{\link{run_mm}()} of a linear two-way cross-classified or
+multiple-membership model fitted by ML or REML.}
 
 \item{method}{"Satterthwaite" or "Kenward-Roger".}
 }

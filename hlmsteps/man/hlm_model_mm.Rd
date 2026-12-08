@@ -20,7 +20,7 @@ level2_mm(
   more = NULL
 )
 
-run_mm(spec, method = "ML", lrt = TRUE)
+run_mm(spec, method = "ML", lrt = TRUE, df = NULL)
 }
 \arguments{
 \item{data}{data from \code{\link{hlm_data_mm}()}.}
@@ -63,6 +63,10 @@ one variance is dropped, otherwise a conservative chi-square). The printout then
 coverage intervals, variance partition coefficients for level-1 units with 1 to 4 equally
 weighted member units, and intraclass correlations for pairs of level-1 units that share all
 or part of their member units (Leckie, 2013).}
+
+\item{df}{linear models: \code{"Satterthwaite"} for the fixed effects' d.f. in place of the
+approximate ones (see \code{\link{small_sample}()}; Kenward and Roger's method needs REML,
+and these models are fitted by full ML).}
 }
 \value{
 \code{run_mm()}: a fitted model; \code{residuals()} gives the empirical Bayes estimates of each
