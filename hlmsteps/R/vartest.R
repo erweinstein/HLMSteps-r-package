@@ -226,7 +226,10 @@ test_variance <- function(fit1, fit0 = NULL, bootstrap = 0, nsim = 10000, seed =
   stat <- cm$dev0 - fit1$deviance
   st0 <- max(stat, 0)
   notes <- character(0)
-  out <- list(statistic = stat, df = cm$df, deviance = c(cm$dev0, fit1$deviance), npar = c(cm$npar0, fit1$npar),
+  # the deviances as the runs print them (deviance(): HLM's constant when compat is on, the same
+  # on both models, whose fixed effects are the same)
+  shift <- fit1$deviance - deviance(fit1)
+  out <- list(statistic = stat, df = cm$df, deviance = c(cm$dev0 - shift, deviance(fit1)), npar = c(cm$npar0, fit1$npar),
               method = fit1$method, level = cm$level, effect = cm$effect, against_ols = is.null(fit0),
               p_chisq = stats::pchisq(st0, cm$df, lower.tail = FALSE))
   if (!is.na(cm$level)) {

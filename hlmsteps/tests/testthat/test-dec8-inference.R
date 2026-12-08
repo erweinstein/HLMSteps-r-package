@@ -25,6 +25,9 @@ test_that("the exact restricted LRT reproduces RLRsim's exactRLRT, draw for draw
   expect_equal(v$p_exact, 0.0871)
   expect_equal(v$p_mixture, 0.5 * stats::pchisq(v$statistic, 1, lower.tail = FALSE))
   expect_equal(v$mixture_df, c(0, 1))
+  # the deviances as the runs print them (HLM's constant), their difference the statistic
+  expect_equal(v$deviance, c(deviance(f0), deviance(f1)), tolerance = 1e-9)
+  expect_equal(-diff(v$deviance), v$statistic, tolerance = 1e-9)
   expect_output(print(v), "exact restricted LRT")
 })
 
