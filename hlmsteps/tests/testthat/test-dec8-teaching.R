@@ -51,3 +51,45 @@ test_that("the cluster bootstrap and influence for a Bernoulli model refit what 
   expect_true(all(is.na(inf$units$leverage)))
   expect_output(print(inf), "Leverage isn't given")
 })
+
+test_that("centering_slopes(): the group-mean-centered and grand-mean-centered (with mean) models agree with the OLS slopes", {
+  d <- hsb()
+  f <- run_model(hlm_model(d, "mathach") |> level1("ses", center = "group") |> level2("intercept", random = TRUE))
+  cs <- centering_slopes(f, "ses"); v <- stats::setNames(cs$slopes$value, cs$slopes$slope)
+  h1 <- read.csv(x("hsb1.csv"))
+  expect_equal(v[["total"]], unname(coef(lm(mathach ~ ses, h1))[2]), tolerance = 1e-12)
+  wx <- h1$ses - ave(h1$ses, h1$id); wy <- h1$mathach - ave(h1$mathach, h1$id)
+  expect_equal(v[["within"]], sum(wx * wy) / sum(wx^2), tolerance = 1e-12)
+  # with x group-mean centered, its coefficient is exactly the within-unit OLS slope
+  expect_equal(v[["group_within"]], v[["within"]], tolerance = 1e-8)
+  expect_equal(v[["grand_within"]], v[["within"]], tolerance = 1e-6)
+  # the two parameterizations with the unit mean are the same model
+  expect_equal(v[["grand_contextual"]], v[["group_between"]] - v[["group_within"]], tolerance = 1e-6)
+  expect_true(v[["grand_blend"]] > v[["within"]] && v[["grand_blend"]] < v[["between"]])
+  expect_equal(nrow(cs$units), 160)
+  expect_output(print(cs), "contextual")
+})
+
+test_that("pa_curves(): the average over units is the integral of the units' curves", {
+  h1 <- read.csv(x("hsb1.csv")); h1$high <- as.numeric(h1$mathach > 15)
+  d <- hlm_data(h1, read.csv(x("hsb2.csv")), id2 = "id")
+  f <- run_model(hlm_model(d, "high") |> outcome_distribution("bernoulli") |> level1("ses", center = "group") |>
+                   level2("intercept", "sector", random = TRUE))
+  p <- pa_curves(f, "ses")
+  # one random effect: the average is a one-dimensional integral
+  k <- 10; tau <- f$tau2[1, 1]
+  ref <- integrate(function(u) plogis(p$gamma_0 + p$gamma_x * p$x[k] + u) * dnorm(u, 0, sqrt(tau)), -Inf, Inf, rel.tol = 1e-12)$value
+  expect_equal(p$average[k], ref, tolerance = 1e-9)
+  expect_true(abs(p$pa_slope) < abs(p$gamma_x))
+  expect_equal(dim(p$units), c(25L, 41L))
+  set.seed(1); u <- rnorm(25) * sqrt(tau)
+  expect_equal(p$units[, k], plogis(p$gamma_0 + p$gamma_x * p$x[k] + u), tolerance = 1e-12)
+  # a count with no random slope: the same slope on the log scale, the rates raised by exp(tau / 2)
+  fp <- run_model(hlm_model(d, "high") |> outcome_distribution("poisson") |> level1("ses", center = "group") |>
+                    level2("intercept", random = TRUE))
+  pp <- pa_curves(fp, "ses")
+  expect_equal(pp$pa_slope, pp$gamma_x, tolerance = 1e-8)
+  expect_equal(pp$average / pp$typical, rep(exp(fp$tau2[1, 1] / 2), 41), tolerance = 1e-8)
+  expect_error(pa_curves(fp, "female"), "not a predictor")
+  expect_output(print(p), "Population-average slope")
+})
