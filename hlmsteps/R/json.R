@@ -789,6 +789,8 @@ serve <- function(input = file("stdin"), output = stdout()) {
         influence = .inf_json(unit_influence(fit_for(req), level = req$level)),
         variance_measures = .vm_json(variance_measures(fit_for(req))),
         shrinkage = .shr_json(shrinkage(fit_for(req), tau_scale = .or(req$tau_scale, 1))),
+        centering = .cs_json(centering_slopes(fit_for(req), req$x)),
+        pa_curves = .pa_json(pa_curves(fit_for(req), req$x, n_units = .or(req$n_units, 25), points = .or(req$points, 41), seed = .or(req$seed, 1))),
         bootstrap = .boot_json(cluster_bootstrap(fit_for(req), B = .or(req$B, 1000), type = .or(req$type, "cluster"), level = .or(req$level, 0.95),
                                                  seed = .or(req$seed, 1), keep = .or(req$keep, 20))),
         propensity = {
@@ -1306,3 +1308,12 @@ serve <- function(input = file("stdin"), output = stdout()) {
   list(coefs = as.list(co), tau = lapply(seq_len(nrow(x$tau)), function(k) as.list(unname(x$tau[k, ]))), sigma2 = x$sigma2,
        tau_scale = x$tau_scale, units = rows, text = as.list(.shr_lines(x)))
 }
+
+.cs_json <- function(x) list(slopes = .json_rows(x$slopes), units = .json_rows(x$units), grand = as.list(x$grand),
+                             total_intercept = x$total_intercept, between_intercept = x$between_intercept, x = x$x, outcome = x$outcome,
+                             method = x$method, text = as.list(.cs_lines(x)))
+
+.pa_json <- function(x) list(x = as.list(x$x), typical = as.list(x$typical), average = as.list(x$average),
+                             units = lapply(seq_len(nrow(x$units)), function(j) as.list(x$units[j, ])), var = x$var, level = x$level,
+                             center = x$center, family = x$family, gamma_x = x$gamma_x, gamma_0 = x$gamma_0, pa_slope = x$pa_slope,
+                             random_slope = x$random_slope, method = x$method, text = as.list(.pa_lines(x)))
