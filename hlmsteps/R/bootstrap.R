@@ -56,7 +56,10 @@
 #' A unit drawn twice enters the bootstrap data set as two units. lmeresampler's case
 #' bootstrap draws the same units for the same seed but keeps a duplicate's ID, so that
 #' lme4 treats the copies as one larger unit.
-#' @param fit a linear two- or three-level model from [run_model()].
+#' @param fit a two- or three-level linear, Bernoulli, binomial or Poisson model from
+#'   [run_model()]. For binary and count outcomes each data set is refitted by the fit's own
+#'   method (PQL, AGQ, Laplace or Laplace-6), with its predictors centred anew, and only the
+#'   cluster bootstrap is offered.
 #' @param B number of bootstrap data sets.
 #' @param type "cluster" (resample the top-level units) or "parametric" (simulate from the
 #'   fit).
@@ -89,10 +92,12 @@
 #' 401-433). Springer.
 #' @export
 cluster_bootstrap <- function(fit, B = 1000, type = c("cluster", "parametric"), level = 0.95, seed = 1, keep = 20) {
-  .vt_check(fit, .boot_refuse)
   type <- match.arg(type)
   if (!is.numeric(B) || length(B) != 1 || B < 2) stop("B must be at least 2")
   if (!is.numeric(level) || length(level) != 1 || !(level > 0 && level < 1)) stop("level must be between 0 and 1")
+  # Bernoulli, binomial and Poisson models: each data set refitted by run_model() (R/resample_glmm.R)
+  if (.glmm_is(fit)) return(.boot_glmm(fit, B, type, level, seed, keep))
+  .vt_check(fit, .boot_refuse)
   b <- fit$build; three <- !is.null(b$g3); top <- if (three) b$g3 else b$g2; K <- max(top)
   reml <- fit$method == "REML"; diag_only <- identical(fit$spec$settings$tau, "diagonal")
   z2 <- colnames(b$Z2); z3 <- if (three) colnames(b$Z3) else character(0); xn <- names(fit$gamma)
@@ -114,6 +119,12 @@ cluster_bootstrap <- function(fit, B = 1000, type = c("cluster", "parametric"), 
     if (is.null(o) || is.null(o$Rx)) { failed <- failed + 1L; next }
     rep[r, ] <- .boot_stats(o$gamma, o$s2, o$s2 * tcrossprod(o$L2), if (three) o$s2 * tcrossprod(o$L3), z2, z3, xn)
   }
+  .boot_finish(fit, t0, rep, draws, failed, B, type, level, seed)
+}
+
+# the summary of the replicates: the table, the draws kept, the units
+.boot_finish <- function(fit, t0, rep, draws, failed, B, type, level, seed) {
+  b <- fit$build; three <- !is.null(b$g3); top <- if (three) b$g3 else b$g2; K <- max(top); xn <- names(fit$gamma)
   ok <- stats::complete.cases(rep); R <- rep[ok, , drop = FALSE]
   if (nrow(R) < 2) stop("the model couldn't be refitted to the bootstrap data sets")
   a <- (1 + c(-level, level)) / 2
@@ -135,7 +146,7 @@ cluster_bootstrap <- function(fit, B = 1000, type = c("cluster", "parametric"), 
   ids <- .inf_ids(fit, if (three) 3 else 2)
   structure(list(table = tab, replicates = R, draws = draws[!vapply(draws, is.null, TRUE)], units = data.frame(id = ids, n = sizes, stringsAsFactors = FALSE),
                  B = B, type = type, level = level, seed = seed, failed = failed, method = fit$method, levels = fit$spec$levels,
-                 K = K, n = length(b$y)), class = "hlm_bootstrap")
+                 K = K, n = length(b$y), family = .or(fit$spec$settings$family, "normal")), class = "hlm_bootstrap")
 }
 
 .boot_lines <- function(x) {
@@ -146,8 +157,10 @@ cluster_bootstrap <- function(fit, B = 1000, type = c("cluster", "parametric"), 
   lev <- if (x$levels == 3) "level-3" else "level-2"
   head1 <- sprintf("%s %11s %11s %11s %11s %22s %22s", formatC("", width = -w), "Estimate", "Boot. SE", "Model SE", "Bias", paste0(L, "% percentile"), paste0(L, "% model-based"))
   fx <- t[t$group == "fixed", ]; vc <- t[t$group == "variance", ]
+  glmm <- !is.null(x$family) && x$family != "normal"
   c(if (x$type == "cluster") sprintf("Cluster bootstrap: %s data sets, each drawing %d %s units with replacement (their %s records kept together); seed %s",
-                                     format(x$B, big.mark = ","), x$K, lev, "level-1", format(x$seed))
+                                     format(x$B, big.mark = ","), x$K, lev, "level-1", format(x$seed)),
+    if (glmm) sprintf("Each data set refitted by %s, its predictors centred anew", x$method)
     else sprintf("Parametric bootstrap: %s data sets simulated from the fitted model (%s); seed %s", format(x$B, big.mark = ","), x$method, format(x$seed)),
     if (x$failed) sprintf("%d refit%s failed and %s left out", x$failed, if (x$failed > 1) "s" else "", if (x$failed > 1) "are" else "is"),
     "", "Fixed effects", head1,

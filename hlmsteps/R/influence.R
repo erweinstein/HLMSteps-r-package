@@ -74,7 +74,10 @@
 #' interquartile ranges) are flagged; they are worth a look (is the unit unusual, or its
 #' data wrong?), not automatically dropped.
 #'
-#' @param fit a linear two- or three-level model from [run_model()].
+#' @param fit a two- or three-level linear, Bernoulli, binomial or Poisson model from
+#'   [run_model()]. For binary and count outcomes the model is refitted by its own method
+#'   (PQL, AGQ, Laplace or Laplace-6), influence is for the top-level units, and leverage
+#'   isn't given.
 #' @param level the level whose units are deleted (2 or 3; default the top level).
 #' @return an object of class `hlm_influence`: a data frame `units` (the unit's ID, number
 #'   of records, Cook's distance, MDFFITS, COVTRACE, COVRATIO, leverage, the RVC columns
@@ -94,6 +97,8 @@
 #' models in R. *Journal of Statistical Software, 56*(5), 1-28.
 #' @export
 unit_influence <- function(fit, level = NULL) {
+  # Bernoulli, binomial and Poisson models: each refit by run_model() (R/resample_glmm.R)
+  if (.glmm_is(fit)) return(.inf_glmm(fit, level))
   .vt_check(fit, .inf_refuse)
   if (!is.null(fit$constraint)) stop(.inf_refuse, call. = FALSE)
   b <- fit$build; three <- !is.null(b$g3)
@@ -149,18 +154,23 @@ unit_influence <- function(fit, level = NULL) {
   o <- order(-u$cooksd, na.last = NA); o <- o[seq_len(min(top, length(o)))]
   lev <- if (x$level == 2) "level-2" else "level-3"
   w <- max(nchar(u$id[o]), 6)
+  glmm <- isTRUE(x$glmm)
   c(sprintf("Influence of each %s unit: the model refitted %d times, each time without one unit (%s)", lev, nrow(u), x$method),
     "",
     sprintf("The %d units with the largest Cook's distance", length(o)),
-    sprintf("%s %6s %10s %10s %10s %10s %10s", formatC("Unit", width = -w), "n", "Cook's D", "MDFFITS", "COVTRACE", "COVRATIO", "Leverage"),
-    sprintf("%s %6d %10.5f %10.5f %10.5f %10.5f %10.5f%s", formatC(u$id[o], width = -w), as.integer(u$n[o]), u$cooksd[o], u$mdffits[o], u$covtrace[o],
+    if (glmm) sprintf("%s %6s %10s %10s %10s %10s", formatC("Unit", width = -w), "n", "Cook's D", "MDFFITS", "COVTRACE", "COVRATIO")
+    else sprintf("%s %6s %10s %10s %10s %10s %10s", formatC("Unit", width = -w), "n", "Cook's D", "MDFFITS", "COVTRACE", "COVRATIO", "Leverage"),
+    if (glmm) sprintf("%s %6d %10.5f %10.5f %10.5f %10.5f%s", formatC(u$id[o], width = -w), as.integer(u$n[o]), u$cooksd[o], u$mdffits[o], u$covtrace[o],
+                      u$covratio[o], ifelse(u$flagged[o], "  *", ""))
+    else sprintf("%s %6d %10.5f %10.5f %10.5f %10.5f %10.5f%s", formatC(u$id[o], width = -w), as.integer(u$n[o]), u$cooksd[o], u$mdffits[o], u$covtrace[o],
             u$covratio[o], u$leverage[o], ifelse(u$flagged[o], "  *", "")),
     "",
     sprintf("* above the cutoff for Cook's distance, %.5f (its third quartile plus 3 interquartile ranges); %d unit%s above it.",
             x$cutoff, sum(u$flagged, na.rm = TRUE), if (sum(u$flagged, na.rm = TRUE) == 1) " is" else "s are"),
     "Cook's D and MDFFITS: how far the fixed effects move without the unit, in units of their (full-data or",
     "deleted-data) standard errors; COVTRACE and COVRATIO: how the unit changes the precision of the estimates",
-    "(COVRATIO below 1: the unit makes them more precise); leverage: its potential to pull the fit.",
+    if (glmm) "(COVRATIO above 1: the unit makes them more precise; below 1, less). Leverage isn't given for binary and count outcomes."
+    else "(COVRATIO above 1: the unit makes them more precise; below 1, less); leverage: its potential to pull the fit.",
     if (x$failed) sprintf("%d refit%s failed (the model can't be fitted without that unit).", x$failed, if (x$failed > 1) "s" else ""))
 }
 

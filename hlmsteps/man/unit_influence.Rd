@@ -7,7 +7,10 @@
 unit_influence(fit, level = NULL)
 }
 \arguments{
-\item{fit}{a linear two- or three-level model from \code{\link[=run_model]{run_model()}}.}
+\item{fit}{a two- or three-level linear, Bernoulli, binomial or Poisson model from
+  \code{\link[=run_model]{run_model()}}. For binary and count outcomes the model is refitted by its own method
+  (PQL, AGQ, Laplace or Laplace-6), influence is for the top-level units, and leverage
+  isn't given.}
 \item{level}{the level whose units are deleted (2 or 3; default the top level).}
 }
 \value{
