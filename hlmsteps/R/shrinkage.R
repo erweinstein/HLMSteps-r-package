@@ -52,7 +52,9 @@
 #' @export
 shrinkage <- function(fit, tau_scale = 1) {
   .vt_check(fit, .shr_refuse)
-  if (!identical(as.integer(fit$spec$levels), 2L) || is.null(fit$build$Z2) || !ncol(fit$build$Z2)) stop(.shr_refuse, call. = FALSE)
+  if (!identical(as.integer(fit$spec$levels), 2L)) stop(.shr_refuse, call. = FALSE)
+  if (is.null(fit$build$Z2) || !ncol(fit$build$Z2))
+    stop("the model has no random effects: the shrinkage picture needs at least one random coefficient", call. = FALSE)
   b <- fit$build
   Z <- b$Z2; q <- ncol(Z); co <- colnames(Z)
   res <- b$y - drop(b$X %*% fit$gamma)
