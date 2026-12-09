@@ -788,6 +788,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
         profile_ci = .pci_json(profile_ci(fit_for(req), level = .or(req$level, 0.95), likelihood = .or(req$likelihood, "ML"))),
         influence = .inf_json(unit_influence(fit_for(req), level = req$level)),
         variance_measures = .vm_json(variance_measures(fit_for(req))),
+        shrinkage = .shr_json(shrinkage(fit_for(req), tau_scale = .or(req$tau_scale, 1))),
         bootstrap = .boot_json(cluster_bootstrap(fit_for(req), B = .or(req$B, 1000), type = .or(req$type, "cluster"), level = .or(req$level, 0.95),
                                                  seed = .or(req$seed, 1), keep = .or(req$keep, 20))),
         propensity = {
@@ -1292,3 +1293,16 @@ serve <- function(input = file("stdin"), output = stdout()) {
                                draws = lapply(x$draws, function(d) as.list(as.integer(d))), units = .json_rows(x$units),
                                B = x$B, type = x$type, level = x$level, seed = x$seed, failed = x$failed, K = x$K, n = x$n,
                                method = x$method, text = as.list(.boot_lines(x)))
+
+.shr_json <- function(x) {
+  co <- x$coefs; u <- x$units
+  num <- function(v) if (is.finite(v)) v else NULL
+  rows <- lapply(seq_len(nrow(u)), function(j) {
+    g <- function(pre) unname(vapply(co, function(k) u[[paste0(pre, k)]][j], 0))
+    ols <- g("ols_")
+    list(id = u$id[j], n = u$n[j], fv = as.list(g("fv_")), ols = if (all(is.finite(ols))) as.list(ols) else NULL,
+         eb = as.list(g("eb_")), rel = lapply(g("rel_"), num), A = as.list(as.vector(t(x$A[[j]]))), c = as.list(unname(x$c[[j]])))
+  })
+  list(coefs = as.list(co), tau = lapply(seq_len(nrow(x$tau)), function(k) as.list(unname(x$tau[k, ]))), sigma2 = x$sigma2,
+       tau_scale = x$tau_scale, units = rows, text = as.list(.shr_lines(x)))
+}

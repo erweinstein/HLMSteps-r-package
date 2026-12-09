@@ -7,7 +7,10 @@
 cluster_bootstrap(fit, B = 1000, type = c("cluster", "parametric"), level = 0.95, seed = 1, keep = 20)
 }
 \arguments{
-\item{fit}{a linear two- or three-level model from \code{\link[=run_model]{run_model()}}.}
+\item{fit}{a two- or three-level linear, Bernoulli, binomial or Poisson model from
+  \code{\link[=run_model]{run_model()}}. For binary and count outcomes each data set is refitted by the fit's own
+  method (PQL, AGQ, Laplace or Laplace-6), with its predictors centred anew, and only the
+  cluster bootstrap is offered.}
 \item{B}{number of bootstrap data sets.}
 \item{type}{"cluster" (resample the top-level units) or "parametric" (simulate from the
   fit).}
