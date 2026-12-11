@@ -26,6 +26,7 @@ mod pg;
 mod rng;
 mod sampler;
 mod units;
+mod prof;
 #[cfg(test)]
 mod tests;
 
@@ -592,6 +593,23 @@ fn rs_snuts(state: Robj, par: &[f64], v: &[f64], vcov_par: &[f64], chains: i32, 
     Ok(list!(draws = o.draws, npar = o.npar as i32, keep = o.keep as i32, stepsize = o.stepsize, divergent = o.divergent as i32, treedepth = td, accept = o.accept, leapfrog = o.leapfrog as i32, dim = o.dim as i32, boundary = o.boundary))
 }
 
+/// .profile() for linear and PQL working models (R/fit.R); prof.rs
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_profile(oof: &[f64], zz: &[f64], zo: &[f64], jn: i32, m: i32, q2: i32, l2: &[f64], p: i32, q3: i32, l3: &[f64], top: &[i32], kn: i32) -> List {
+    match prof::profile(oof, zz, zo, jn as usize, m as usize, q2 as usize, l2, p as usize, q3 as usize, l3, &us(top), kn as usize) {
+        Some(f) => list!(ok = true, ld = f.ld, xmx = f.xmx, xmy = f.xmy, ymy = f.ymy),
+        None => list!(ok = false),
+    }
+}
+
+/// Two-level PQL's empirical Bayes step (R/bernoulli.R); prof.rs. Empty if singular.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_pql_eb2(e: &[f64], z: &[f64], q: i32, w: &[f64], pw1: &[f64], pw2: &[f64], t2: &[f64], s2: f64, ord: &[i32], ptr: &[i32]) -> Vec<f64> {
+    prof::pql_eb2(e, z, e.len(), q as usize, w, pw1, pw2, t2, s2, &us(ord), &us(ptr)).unwrap_or_default()
+}
+
 extendr_module! {
     mod hlmsteps;
     fn rs_ok;
@@ -615,4 +633,6 @@ extendr_module! {
     fn rs_slap_setup;
     fn rs_slap_logpost;
     fn rs_snuts;
+    fn rs_profile;
+    fn rs_pql_eb2;
 }

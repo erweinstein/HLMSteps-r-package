@@ -1,10 +1,11 @@
 # The compiled core (Rust, src/rust) and its pure-R twins.
 #
-# Four parts of the package have a Rust version: the adaptive quadrature
+# Several parts of the package have a Rust version: the adaptive quadrature
 # likelihoods (two-level AGQ, Laplace and Laplace-6; three-level AGQ), the
 # Polya-Gamma draws and the Gibbs sampler's joint draw of the fixed and random
-# effects, and the per-unit loops behind the chi-square tests, reliabilities and
-# residual files. Each keeps its R version (the functions ending in "_r"), which
+# effects, the per-unit loops behind the chi-square tests, reliabilities and
+# residual files, and (since Dec 11, 2026) the profiled likelihood of linear models
+# and of each PQL working model, and two-level PQL's empirical Bayes step. Each keeps its R version (the functions ending in "_r"), which
 # is used when
 #   * options(hlmsteps.backend = "r") is set, or
 #   * the package was installed without a Rust toolchain (or with the

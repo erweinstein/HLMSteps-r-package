@@ -396,7 +396,15 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
       a <- sum(Vi %*% e[i]) / sum(Vi); r <- e[i] - a
       rp[i] <- a + if (q2) drop(G %*% Vi %*% r) / pw2[i[1]] else 0
     }
-    if (!firc) for (i in tops) {
+    # (two levels: the Rust version of the loop below, src/rust/src/prof.rs, Dec 11, 2026)
+    eb_rs <- !firc && !three && .use_rust()
+    if (eb_rs) {
+      u0 <- .units0(tops)
+      rp <- .Call("wrap__rs_pql_eb2", as.numeric(e), as.numeric(b$Z2), as.integer(q2), as.numeric(w), as.numeric(pw1), as.numeric(pw2),
+                  as.numeric(T2), as.numeric(s2), u0$ord, u0$ptr, PACKAGE = "hlmsteps")
+      if (length(rp) != length(z)) stop("PQL estimation failed: the estimates diverged (try fewer random effects or a Bayesian fit)")
+    }
+    if (!firc && !eb_rs) for (i in tops) {
       n <- length(i); Z2 <- b$Z2[i, , drop = FALSE]; Z3 <- b$Z3[i, , drop = FALSE]
       same <- if (three) outer(b$g2[i], b$g2[i], "==") else matrix(TRUE, n, n)
       G2 <- (Z2 %*% T2 %*% t(Z2)) * same / pw2[i]; G3 <- if (q3) Z3 %*% T3 %*% t(Z3) / pw3[i[1]] else 0
