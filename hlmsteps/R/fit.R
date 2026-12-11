@@ -163,7 +163,7 @@
     ZO[, a, ] <- rowsum(O * b$Z2[, a], b$g2, reorder = TRUE)
   }
   top_of_child <- if (three) b$g3[!duplicated(b$g2)][order(unique(b$g2))] else seq_len(J)
-  list(OOf = OOf, ZZ = ZZ, ZO = ZO, top = top_of_child, K = max(top_of_child),
+  list(OOf = OOf, ZZ = ZZ, ZO = ZO, top = top_of_child, top0 = as.integer(top_of_child - 1L), K = max(top_of_child),
        p = ncol(b$X), q2 = q, q3 = ncol(b$Z3), n = length(b$y), m = m, J = J)
 }
 
@@ -191,8 +191,25 @@
   list(inv = inv, ld = ld)
 }
 
-# Profiled quantities for given L2, L3
+# Profiled quantities for given L2, L3. Since Dec 11, 2026 the Rust version
+# (src/rust/src/prof.rs) is used when available, except for the per-unit detail
+# (per_top), which comes from the R version below; .profile_r() is its twin.
 .profile <- function(pr, L2, L3, per_top = FALSE) {
+  if (!per_top && .use_rust()) return(.profile_rs(pr, L2, L3))
+  .profile_r(pr, L2, L3, per_top)
+}
+
+.profile_rs <- function(pr, L2, L3) {
+  # (.prep()'s arrays are doubles already; passed as they are, without a copy)
+  top0 <- if (is.null(pr$top0)) as.integer(pr$top - 1L) else pr$top0
+  r <- .Call("wrap__rs_profile", pr$OOf, pr$ZZ, pr$ZO, as.integer(pr$J), as.integer(pr$m),
+             as.integer(pr$q2), as.numeric(L2), as.integer(pr$p), as.integer(pr$q3), as.numeric(L3), top0,
+             as.integer(pr$K), PACKAGE = "hlmsteps")
+  if (!isTRUE(r$ok)) stop("singular")
+  list(ld = r$ld, XMX = matrix(r$xmx, pr$p, pr$p), XMy = r$xmy, yMy = r$ymy, tops = NULL)
+}
+
+.profile_r <- function(pr, L2, L3, per_top = FALSE) {
   p <- pr$p; q2 <- pr$q2; q3 <- pr$q3; m <- pr$m; J <- pr$J
   ix <- seq_len(p); iz <- if (q3) p + seq_len(q3) else integer(0)
   keep <- c(ix, m)
