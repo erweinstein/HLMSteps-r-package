@@ -5,7 +5,7 @@
 #   level 2:  pi_p    = beta_p0 + beta_p1*X_1 + ... + r_p
 #   level 3:  beta_pq = gamma_pq0 + gamma_pq1*W_1 + ... + u_pq
 #   level 4:  gamma_pqs = delta_pqs0 + delta_pqs1*V_1 + ... + v_pqs
-# Estimated by full maximum likelihood (HLM4 has no REML).
+# Estimated by full maximum likelihood, as HLM4, or (since Dec 11, 2026) by REML on request.
 #
 # The steps are the same functions as for two and three levels: hlm_data()
 # with level4 and id4, hlm_model(), level1(), level2(), level3(), level4(),
@@ -199,9 +199,14 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
   p <- pr$p; XMX <- tot[seq_len(p), seq_len(p), drop = FALSE]; XMy <- tot[seq_len(p), p + 1]; yMy <- tot[p + 1, p + 1]
   R <- tryCatch(chol(XMX), error = function(e) NULL); if (is.null(R)) return(if (detail) NULL else 1e100)
   g <- backsolve(R, backsolve(R, XMy, transpose = TRUE))
+  # REML (added Dec 11, 2026; HLM4 itself has full ML only): N - p in place of N, plus
+  # log|X'MX| (= log|X'V^-1 X| + p log s2), the restricted likelihood of the two- and
+  # three-level fits
+  nn <- if (isTRUE(pr$reml)) pr$n - p else pr$n
   if (!is.null(pr$s2fix)) {   # sigma^2 fixed (HLM's fixsigma2: in a normal model)
-    s2 <- pr$s2fix; dev <- ld + pr$n * log(2 * pi * s2) + (yMy - sum(g * XMy)) / s2
-  } else { s2 <- (yMy - sum(g * XMy)) / pr$n; dev <- ld + pr$n * log(2 * pi * s2) + pr$n }
+    s2 <- pr$s2fix; dev <- ld + nn * log(2 * pi * s2) + (yMy - sum(g * XMy)) / s2
+  } else { s2 <- (yMy - sum(g * XMy)) / nn; dev <- ld + nn * log(2 * pi * s2) + nn }
+  if (isTRUE(pr$reml)) dev <- dev + 2 * sum(log(diag(R)))
   if (detail) list(dev = dev, gamma = g, s2 = s2, R = R, tops = tops) else dev
 }
 
@@ -227,6 +232,7 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
   C <- .constraint_matrix(spec$settings$constraints, colnames(b$X)); bfull <- b
   if (!is.null(C)) b$X <- b$X %*% C
   pr <- .h4_prep(b); pr$s2fix <- spec$settings$sigma2_fixed
+  reml <- identical(spec$settings$method, "REML"); pr$reml <- reml
   q2 <- pr$q2; q3 <- pr$q3; q4 <- pr$q4; diag_only <- spec$settings$tau == "diagonal"
   n2 <- .ntheta(q2, diag_only); n3 <- .ntheta(q3, diag_only); n4 <- .ntheta(q4, diag_only)
   Ls <- function(th) list(.theta_to_L(th[seq_len(n2)], q2, diag_only), .theta_to_L(th[n2 + seq_len(n3)], q3, diag_only),
@@ -253,10 +259,11 @@ level4 <- function(spec, coef = "intercept", predictors = character(0), center =
   g <- stats::setNames(g, colnames(b$X)); dimnames(V) <- list(names(g), names(g))
   fit <- list(spec = spec, build = b, gamma = g, vcov = V, vcov_robust = NULL, sigma2 = s2, constraint = C,
               tau2 = mkT(L[[1]], colnames(b$Z2)), tau3 = mkT(L[[2]], colnames(b$Z3)), tau4 = mkT(L[[3]], colnames(b$Z4)),
-              deviance = fin$dev, n = pr$n, J = pr$J, K = pr$K3, L = pr$K4, method = "ML", converged = isTRUE(best$conv_ok),
-              npar = pr$p + is.null(pr$s2fix) + (if (diag_only) q2 + q3 + q4 else (q2 * (q2 + 1) + q3 * (q3 + 1) + q4 * (q4 + 1)) / 2))
+              deviance = fin$dev, n = pr$n, J = pr$J, K = pr$K3, L = pr$K4, method = if (reml) "REML" else "ML", converged = isTRUE(best$conv_ok),
+              npar = (if (reml) 0 else pr$p) + is.null(pr$s2fix) + (if (diag_only) q2 + q3 + q4 else (q2 * (q2 + 1) + q3 * (q3 + 1) + q4 * (q4 + 1)) / 2))
   fit$optimizer <- best
-  fit$iter_info <- .iter_opt(best, best$check, starts = 3, evaluations = ev_all)
+  fit$iter_info <- .iter_opt(best, best$check, starts = 3, evaluations = ev_all,
+                            what = if (reml) "restricted likelihood" else "likelihood")
   fit$df <- .h4_df(fit)
   fit$unit_ols <- tryCatch(.h4_vc(fit), error = function(e) NULL)
   class(fit) <- c("hlm4_fit", "hlm_fit")
@@ -327,6 +334,8 @@ print.hlm4_fit <- function(x, ...) {
     fam <- x$family
     cat("Method of estimation: penalized quasi-likelihood (PQL, full ML on the working model; four-level model); ",
         switch(fam, bernoulli = "Bernoulli outcome, logit link", binomial = "binomial outcome, logit link", poisson = "Poisson outcome, log link"), "\n", sep = "")
+  } else if (identical(x$method, "REML")) {
+    cat("Method of estimation: restricted maximum likelihood (REML; HLM4 itself offers full ML only)\n")
   } else cat("Method of estimation: full maximum likelihood (four-level model, as HLM4)\n")
   cat("Level-1 units:", x$n, "  Level-2 units:", x$J, "  Level-3 units:", x$K, "  Level-4 units:", x$L, "\n\n")
   cat(.h4_equations(x$spec), sep = "\n")
