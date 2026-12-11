@@ -120,14 +120,18 @@ test_that("unit regressions, chi-squares and residual files agree across backend
   d <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
   s <- hlm_model(d, "mathach") |> level1(c("female", "ses"), "group") |> level2("intercept", c("sector", "meanses"), c("none", "grand")) |>
     level2("female", random = TRUE) |> level2("ses", "sector", random = TRUE)
-  r <- both({ f <- run_model(s); list(u = f$unit_ols, res = residuals(f)) })
+  # (one fit for both: since Dec 11, 2026 the fit itself runs in Rust too, and its estimates
+  # agree only to the optimizer's tolerance; the per-unit loops are compared at the same estimates)
+  f <- withr::with_options(list(hlmsteps.backend = "r"), run_model(s))
+  r <- both(list(u = .unit_ols(f), res = residuals(f)))
   for (k in c("beta", "Vdiag", "ssr", "reliability", "chisq")) expect_equal(r$r$u[[k]], r$rust$u[[k]], tolerance = 1e-10)
   expect_identical(r$r$u$suff, r$rust$u$suff)
   expect_equal(r$r$res, r$rust$res, tolerance = 1e-9)
   eg <- hlm_data(read.csv(x("eg1.csv.gz")), read.csv(x("eg2.csv.gz")), read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
   s3 <- hlm_model(eg, "math") |> level1("year") |> level2("intercept", random = TRUE) |> level2("year", random = TRUE) |>
     level3("intercept", "intercept", "lowinc", "grand", random = TRUE) |> level3("year", "intercept", random = TRUE)
-  r <- both({ f <- run_model(s3); list(u = f$unit_ols, res = residuals3(f)) })
+  f <- withr::with_options(list(hlmsteps.backend = "r"), run_model(s3))
+  r <- both(list(u = .unit_ols3(f), res = residuals3(f)))
   for (k in c("chisq2", "reliability2", "chisq3", "reliability3")) expect_equal(r$r$u[[k]], r$rust$u[[k]], tolerance = 1e-10)
   expect_equal(r$r$res, r$rust$res, tolerance = 1e-9)
 })
