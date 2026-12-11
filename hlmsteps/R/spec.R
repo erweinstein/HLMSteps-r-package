@@ -471,8 +471,8 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
     spec$settings$method <- ok[k]
   }
   if (isTRUE(spec$settings$modal) && !identical(spec$settings$method, "ML")) stop("bayes_modal = TRUE penalizes the full ML likelihood; use method = \"ML\"")
-  if (spec$levels == 3 && identical(spec$settings$method, "REML")) {
-    message("Note: HLM's three-level program uses full ML only; REML is used here as asked.")
+  if (spec$levels >= 3 && identical(spec$settings$method, "REML") && identical(.or(spec$settings$family, "normal"), "normal")) {
+    message(sprintf("Note: HLM's %s-level program uses full ML only; REML is used here as asked.", if (spec$levels == 3) "three" else "four"))
   }
   if (!is.null(tau)) spec$settings$tau <- match.arg(tau, c("unstructured", "diagonal"))
   if (!is.null(compat)) spec$settings$compat <- isTRUE(compat)
