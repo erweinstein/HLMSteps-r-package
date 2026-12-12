@@ -7,20 +7,17 @@
 multisite_itt(data, outcome, treatment, compat = FALSE)
 }
 \arguments{
-\item{data}{two-level `hlm_data`.}
-
-\item{outcome, treatment}{level-1 variable names (treatment: the assignment indicator).}
-
-\item{compat}{`TRUE` for HLM's computation.}
+\item{data}{two-level \code{hlm_data}, or three-level data with the treatment at level 2.}
+\item{outcome,treatment}{variable names (treatment: the assignment indicator).}
+\item{compat}{\code{TRUE} for HLM's computation (two-level data only).}
 }
 \value{
-an object of class `hlm_multisite`.
+an object of class \code{hlm_multisite}; \code{$estimators} holds the comparison.
 }
 \description{
 HLM 8.2's "ITT effects for multi-site trials": the effect of assignment varies over sites,
 with each site's own mean removed (fixed site intercepts).
-}
-\details{
+
 Level 1: Y_ij = alpha_j + B_j T_ij + r_ij, r_ij ~ N(0, sigma^2)
 
 Level 2: B_j = gamma + b_j, b_j ~ N(0, tau), alpha_j fixed
@@ -30,6 +27,26 @@ Combined: Y_ij = alpha_j + gamma T_ij + b_j T_ij + r_ij
 By default the site intercepts are projected out (the FIRC likelihood, n_j - 1 degrees of
 freedom per site). HLM instead fits an ordinary random-slope model to Y and T centered at
 their site means, as if the centered data had n_j degrees of freedom, so its sigma^2 is low by
-about (n - 1)/n; `compat = TRUE` does that (gamma, sigma^2, tau and their standard errors then
+about (n - 1)/n; \code{compat = TRUE} does that (gamma, sigma^2, tau and their standard errors then
 match HLM's run; its model-based SE and deviance differ slightly).
+
+The printout also compares four estimators of the average impact, from the sites' own OLS
+estimates B_j with sampling variances V_j: unweighted (the average over sites), fixed effects
+(precision weights 1/V_j), FIRC (weights 1/(V_j + tau)) and persons (weights n_j, the average
+over persons), with the moment estimates of the impact variance for sites and for persons
+(Raudenbush & Schwartz, 2020). When the impacts vary and the precision of the sites goes with
+their impacts, the precision-weighted estimators are biased for the average over sites.
+
+Three-level data (a multisite cluster-randomized trial: persons in clusters, clusters assigned
+within sites) need the treatment as a level-2 variable. The cluster means are then analyzed as
+two-level data, clusters within sites, each cluster counting once.
+}
+\references{
+Raudenbush, S. W., & Schwartz, D. (2020). Randomized experiments in education,
+  with implications for multilevel causal inference. *Annual Review of Statistics and Its
+  Application, 7*, 177-208. \doi{10.1146/annurev-statistics-031219-041205}
+
+  Raudenbush, S. W., & Bloom, H. S. (2015). Learning about and from a distribution of program
+  impacts using multisite trials. \emph{American Journal of Evaluation, 36}(4), 475-499.
+  \doi{10.1177/1098214015600515}
 }
