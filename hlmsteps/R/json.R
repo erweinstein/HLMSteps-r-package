@@ -697,6 +697,8 @@ serve <- function(input = file("stdin"), output = stdout()) {
                           hlm_data(data.frame(id = m$id, mmath = m$mathach, vmath = v$mathach), utils::read.csv(f("hsb2.csv")), id2 = "id") },
             eg = hlm_data(utils::read.csv(f("eg1.csv.gz")), utils::read.csv(f("eg2.csv.gz")), utils::read.csv(f("eg3.csv")),
                           id2 = "childid", id3 = "schoolid"),
+            rd = hlm_data(utils::read.csv(f("sim_rd_l1.csv")), utils::read.csv(f("sim_rd_l2.csv")), id2 = "SCHOOL"),
+            multisite = hlm_data(utils::read.csv(f("sim_multisite_l1.csv")), utils::read.csv(f("sim_multisite_l2.csv")), id2 = "SITE"),
             hmlm = hlm_data(utils::read.csv(f("sim_hmlm_l1.csv")), utils::read.csv(f("sim_hmlm_l2.csv")), id2 = "id"),
             hmlm2 = hlm_data(utils::read.csv(f("sim_hmlm_l1.csv")), utils::read.csv(f("sim_hmlm_l2.csv")), utils::read.csv(f("sim_hmlm_l3.csv")),
                              id2 = "id", id3 = "schid"),
@@ -796,10 +798,18 @@ serve <- function(input = file("stdin"), output = stdout()) {
         propensity = {
           nm <- .or(req$data, "data"); d <- .get_data(store, nm)
           d <- propensity_weights(d, req$treatment, unlist(req$covariates), random = isTRUE(req$random), k = .or(req$k, 5),
-                                  estimand = .or(req$estimand, "ATE"), prefix = .or(req$prefix, "PS"))
+                                  estimand = .or(req$estimand, "ATE"), prefix = .or(req$prefix, "PS"),
+                                  within = req$within, times = req$times)
           ps <- attr(d, "propensity"); attr(d, "propensity") <- NULL
           assign(nm, d, envir = store); store$.fit_key <- NULL
           c(.describe(d), list(propensity = ps))
+        },
+        select = {
+          nm <- .or(req$data, "data"); d <- .get_data(store, nm)
+          d <- select_cases(d, as.numeric(.or(req$level, 1)), req$expr)
+          assign(nm, d, envir = store); store$.fit_key <- NULL
+          s <- d$selected[[length(d$selected)]]
+          c(.describe(d), list(selected = list(before = s$before, after = s$after)))
         },
         compute = {
           nm <- .or(req$data, "data"); d <- .get_data(store, nm)
