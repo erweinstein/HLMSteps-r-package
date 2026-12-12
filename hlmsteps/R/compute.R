@@ -10,9 +10,11 @@
 # effects, T-bar as a covariate, and so on
 .compute_aggs <- c("mean", "sum", "sd", "min", "max", "count")
 
-.compute_rule <- function(aggs, lag = FALSE) paste0("the formula may use + - * / ^, parentheses, numbers, the level's variables and ",
-  paste0(c(.compute_funs, if (lag) "lag"), "()", collapse = ", "), if (aggs) paste0(", and ", paste0(.compute_aggs, "()", collapse = ", "),
+.compute_rule <- function(aggs, lag = FALSE) paste0("the formula may use + - * / ^, comparisons (< <= > >= == !=, giving 1 or 0), & | !, parentheses, numbers, the level's variables and ",
+  paste0(c(.compute_funs, if (lag) c("lag", "others")), "()", collapse = ", "), if (aggs) paste0(", and ", paste0(.compute_aggs, "()", collapse = ", "),
   " of the level below"))
+.compute_cmp <- c("<", "<=", ">", ">=", "==", "!=", "&", "|")
+.compute_others_top <- "others() averages the other records within each unit of the level above: compute it below the top level"
 
 .compute_lag_top <- "lag() takes an earlier record within each unit of the level above: compute it below the top level"
 .compute_lag_k <- "lag()'s second number, how many records back, must be a whole number of 1 or more"
@@ -25,7 +27,7 @@
 # level; NA: inside a summary or a lag, where lag() is not one of the functions)
 .compute_parse <- function(expr, vars, child = NULL, where = "at this level", lag = NA) {
   e <- tryCatch(str2lang(expr), error = function(err) stop("the formula can't be read", call. = FALSE))
-  used <- character(0); aggs <- list(); lags <- list()
+  used <- character(0); aggs <- list(); lags <- list(); others <- list()
   rule <- .compute_rule(!is.null(child), isTRUE(lag))
   walk <- function(x) {
     if (is.call(x) && identical(as.character(x[[1]]), "lag") && !is.na(lag)) {
@@ -39,6 +41,13 @@
       inner <- .compute_parse(paste(deparse(x[[2]]), collapse = " "), vars, where = where)
       lags[[length(lags) + 1]] <<- list(expr = inner$expr, vars = inner$vars, k = as.integer(k))
       return(as.name(paste0(".lag", length(lags))))
+    }
+    if (is.call(x) && identical(as.character(x[[1]]), "others") && !is.na(lag)) {
+      if (!lag) stop(.compute_others_top, call. = FALSE)
+      if (length(x) != 2) stop(rule, call. = FALSE)
+      inner <- .compute_parse(paste(deparse(x[[2]]), collapse = " "), vars, where = where)
+      others[[length(others) + 1]] <<- list(expr = inner$expr, vars = inner$vars)
+      return(as.name(paste0(".oth", length(others))))
     }
     if (is.call(x) && as.character(x[[1]]) %in% .compute_aggs) {
       if (is.null(child)) stop(paste0(.compute_aggs, "()", collapse = ", "), " summarize the level below: compute them at level 2 or above", call. = FALSE)
@@ -56,7 +65,8 @@
     if (is.call(x)) {
       f <- as.character(x[[1]])
       ok <- (f %in% c("+", "-") && length(x) %in% 2:3) || (f %in% c("*", "/", "^") && length(x) == 3) ||
-            (f == "(" && length(x) == 2) || (f %in% .compute_funs && length(x) == 2)
+            (f == "(" && length(x) == 2) || (f %in% .compute_funs && length(x) == 2) ||
+            (f %in% .compute_cmp && length(x) == 3) || (f == "!" && length(x) == 2)
       if (!ok) stop(rule, call. = FALSE)
       for (i in seq_along(x)[-1]) x[[i]] <- walk(x[[i]])
       return(x)
@@ -64,7 +74,14 @@
     stop(rule, call. = FALSE)
   }
   out <- walk(e)
-  list(expr = out, vars = unique(used), aggs = aggs, lags = lags)
+  list(expr = out, vars = unique(used), aggs = aggs, lags = lags, others = others)
+}
+
+# the mean of v over the other records of the same unit with a value (missing when there are none)
+.compute_others <- function(v, unit) {
+  ok <- !is.na(v); s <- stats::ave(ifelse(ok, v, 0), unit, FUN = sum); n <- stats::ave(as.numeric(ok), unit, FUN = sum)
+  s <- s - ifelse(ok, v, 0); n <- n - ok
+  ifelse(n > 0, s / n, NA_real_)
 }
 
 # the value k records back within each unit (records in file order; missing for a unit's
@@ -100,14 +117,18 @@
 #' within the same unit of the level above, and `lag(y, k)` the value k records back, with
 #' the records in the order of the data file (so sort a longitudinal file by occasion within
 #' person): `y - lag(y)` is the change since the last occasion, and `lag(y)` a lagged
-#' outcome. A unit's first k records get a missing value.
+#' outcome. A unit's first k records get a missing value. Below the top level, `others(x)` is
+#' the mean of `x` over the other records of the same unit of the level above (a child's
+#' peers): `others(retained)` is the share of a child's schoolmates who were retained, the
+#' peers' treatment as a variable (Hong & Raudenbush, 2006). Comparisons (`<`, `<=`, `>`,
+#' `>=`, `==`, `!=`) give 1 or 0 and combine with `&`, `|` and `!`: `ses > 0 & minority == 1`.
 #' @param data data from [hlm_data()] (two to four levels).
 #' @param level the level (1 to 4) whose data get the variable.
 #' @param name the new variable's name: letters, digits and underscores, starting with a
 #'   letter, not already a variable at any level.
 #' @param expr the formula, a character string: + - * / ^, parentheses, numbers, the
-#'   level's variables (in any case) and `log()` (natural), `log10()`, `exp()`, `sqrt()`,
-#'   `abs()`.
+#'   level's variables (in any case), comparisons, `&`, `|`, `!` and `log()` (natural),
+#'   `log10()`, `exp()`, `sqrt()`, `abs()`.
 #' @return `data` with the new variable.
 #' @examples
 #' x <- function(f) system.file("extdata", f, package = "hlmsteps")
@@ -144,6 +165,17 @@ add_variable <- function(data, level, name, expr) {
     inner[!pres] <- NA
     df[[paste0(".lag", k)]] <- .compute_lag(inner, df[[idp]], a$k)
   }
+  for (k in seq_along(p$others)) {
+    a <- p$others[[k]]
+    inner <- suppressWarnings(as.numeric(eval(a$expr, df, baseenv())))
+    if (length(inner) == 1) inner <- rep(inner, nrow(df))
+    pres <- if (length(a$vars)) stats::complete.cases(df[, a$vars, drop = FALSE]) else rep(TRUE, nrow(df))
+    bad <- sum(pres & !is.finite(inner))
+    if (bad) stop("the formula is undefined (", if (bad == 1) "1 record" else paste(bad, "records"),
+                  ", e.g. the log or square root of a value at or below zero, or division by zero)")
+    inner[!pres] <- NA
+    df[[paste0(".oth", k)]] <- .compute_others(inner, df[[idp]])
+  }
   for (k in seq_along(p$aggs)) {
     a <- p$aggs[[k]]
     inner <- suppressWarnings(as.numeric(eval(a$expr, cdf, baseenv())))
@@ -159,7 +191,7 @@ add_variable <- function(data, level, name, expr) {
   if (length(val) == 1) val <- rep(val, nrow(df))
   val <- as.numeric(val)
   pv <- c(p$vars, if (length(p$aggs)) paste0(".agg", seq_along(p$aggs)),
-          if (length(p$lags)) paste0(".lag", seq_along(p$lags)))
+          if (length(p$lags)) paste0(".lag", seq_along(p$lags)), if (length(p$others)) paste0(".oth", seq_along(p$others)))
   present <- if (length(pv)) stats::complete.cases(df[, pv, drop = FALSE]) else rep(TRUE, nrow(df))
   bad <- sum(present & !is.finite(val))
   if (bad) stop("the formula is undefined (", if (bad == 1) "1 record" else paste(bad, "records"),
@@ -167,5 +199,45 @@ add_variable <- function(data, level, name, expr) {
   val[!present] <- NA
   data[[tab]][[name]] <- val
   data[[vv]] <- c(data[[vv]], name)
+  data
+}
+
+#' Select cases
+#'
+#' Keeps the records (or units) of one level for which a condition holds, as SPSS's Select
+#' Cases does before HLM's MDM step: for example the children at risk of retention, or the
+#' schools of one type. The condition is a formula as in [add_variable()] (comparisons give 1
+#' or 0); records where it is 0 or missing are dropped. Dropping a unit drops its records at
+#' the levels below, and a unit left with no records below is dropped too.
+#' @param data two- or three-level data from [hlm_data()].
+#' @param level the level (1 to 3) the condition is about.
+#' @param expr the condition, a character string: `"ses > -1 & minority == 1"`.
+#' @return `data` with the cases selected; `$selected` records the condition and how many
+#'   records and units each level kept.
+#' @export
+select_cases <- function(data, level, expr) {
+  if (!inherits(data, "hlm_data") || inherits(data, "hlm_data_crossed") || !data$levels %in% 2:3)
+    stop("selecting cases is for two- and three-level nested data, as yet")
+  nl <- data$levels
+  if (!is.numeric(level) || length(level) != 1 || !level %in% seq_len(nl)) stop("level must be 1 to ", nl)
+  tmp <- "ZZSELECTZZ"
+  crit <- add_variable(data, level, tmp, expr)[[paste0("l", level)]][[tmp]]
+  keep <- !is.na(crit) & crit != 0
+  before <- c(nrow(data$l1), nrow(data$l2), if (nl == 3) nrow(data$l3))
+  id2 <- data$id2; id3 <- data$id3
+  if (level == 1) data$l1 <- data$l1[keep, , drop = FALSE]
+  if (level == 2) { data$l2 <- data$l2[keep, , drop = FALSE]; data$l1 <- data$l1[data$l1[[id2]] %in% data$l2[[id2]], , drop = FALSE] }
+  if (level == 3) {
+    data$l3 <- data$l3[keep, , drop = FALSE]
+    data$l2 <- data$l2[data$l2[[id3]] %in% data$l3[[id3]], , drop = FALSE]
+    data$l1 <- data$l1[data$l1[[id2]] %in% data$l2[[id2]], , drop = FALSE]
+  }
+  data$l2 <- data$l2[data$l2[[id2]] %in% data$l1[[id2]], , drop = FALSE]
+  if (nl == 3) data$l3 <- data$l3[data$l3[[id3]] %in% data$l2[[id3]], , drop = FALSE]
+  if (!nrow(data$l1)) stop("no records meet the condition")
+  rownames(data$l1) <- rownames(data$l2) <- NULL
+  if (nl == 3) rownames(data$l3) <- NULL
+  after <- c(nrow(data$l1), nrow(data$l2), if (nl == 3) nrow(data$l3))
+  data$selected <- c(data$selected, list(list(level = level, expr = expr, before = before, after = after)))
   data
 }
