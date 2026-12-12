@@ -214,3 +214,6 @@ importFrom(stats,
   vcov
 )
 useDynLib(hlmsteps, .registration = TRUE)
+S3method(plot,hlm_rd)
+S3method(print,hlm_rd)
+export(rd_multilevel)
