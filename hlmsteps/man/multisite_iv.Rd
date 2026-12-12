@@ -4,35 +4,23 @@
 \alias{multisite_iv}
 \title{Instrumental-variable effects in a multisite trial}
 \usage{
-multisite_iv(
-  data,
-  outcome,
-  instrument,
-  treatment,
-  compat = FALSE,
-  tol = 1e-09,
-  maxit = 500
-)
+multisite_iv(data, outcome, instrument, treatment, compat = FALSE, tol = 1e-9, maxit = 500)
 }
 \arguments{
-\item{data}{two-level `hlm_data`.}
-
-\item{outcome, instrument, treatment}{level-1 variable names: Y, the assignment Z and the
-treatment received D.}
-
-\item{compat}{`TRUE` for HLM's computation.}
-
-\item{tol, maxit}{convergence of the step-3/step-4 cycle.}
+\item{data}{two-level \code{hlm_data}.}
+\item{outcome,instrument,treatment}{level-1 variable names: Y, the assignment Z and the
+  treatment received D.}
+\item{compat}{\code{TRUE} for HLM's computation.}
+\item{tol,maxit}{convergence of the step-3/step-4 cycle.}
 }
 \value{
-an object of class `hlm_multisite` with the final results and each step's.
+an object of class \code{hlm_multisite} with the final results and each step's.
 }
 \description{
 HLM 8.2's "Instrument Variable Effects": the average and the across-site variance of the
 effect of treatment received (D), with random assignment (Z) as the instrument and site
-means removed. The steps, as `hlm2.exe` runs them:
-}
-\details{
+means removed. The steps, as \code{hlm2.exe} runs them:
+
 1. Each site's compliance, the OLS slope of D on Z within the site, gives
    ZHAT_ij = Dbar_j + pi_j (Z_ij - Zbar_j).
 2. Y on ZHAT with a random slope (the starting IV estimate).
@@ -43,14 +31,23 @@ means removed. The steps, as `hlm2.exe` runs them:
 Each step's model: Y_ij - Ybar_j = (gamma + b_j)(X_ij - Xbar_j) + r_ij, b_j ~ N(0, tau).
 
 By default every step uses the FIRC likelihood (n_j - 1 degrees of freedom per site) and the
-outcome centered at its site mean. `compat = TRUE` reproduces HLM: an ordinary fit to the
+outcome centered at its site mean. \code{compat = TRUE} reproduces HLM: an ordinary fit to the
 centered data (n_j degrees of freedom), and HLM 8.2's slip in centering the outcome (each
 step's outcome also has the site mean of the previous record's last column subtracted). On
 the test data that reproduces HLM's estimate, both SEs, sigma^2, tau and the chi-square to
 4-5 digits; HLM's own runs vary in the last digits, because the slip starts from leftover memory.
+
+Beside HLM's estimate the printout gives the across-site regression of each site's ITT effect
+on Y on its compliance (its ITT effect on D) with no intercept, which the exclusion restriction
+implies (Raudenbush & Schwartz, 2020, Eq. 27), weighting the sites equally or by their size,
+with robust SEs, and the ratio of the average ITT effect to the average compliance.
 }
 \references{
 Raudenbush, S. W., Reardon, S. F., & Nomi, T. (2012). Statistical analysis for
   multisite trials using instrumental variables with random coefficients. *Journal of
   Research on Educational Effectiveness, 5*(3), 303-332. \doi{10.1080/19345747.2012.689610}
+
+  Raudenbush, S. W., & Schwartz, D. (2020). Randomized experiments in education, with
+  implications for multilevel causal inference. *Annual Review of Statistics and Its
+  Application, 7*, 177-208. \doi{10.1146/annurev-statistics-031219-041205}
 }
