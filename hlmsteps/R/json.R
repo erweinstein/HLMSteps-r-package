@@ -698,6 +698,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
             eg = hlm_data(utils::read.csv(f("eg1.csv.gz")), utils::read.csv(f("eg2.csv.gz")), utils::read.csv(f("eg3.csv")),
                           id2 = "childid", id3 = "schoolid"),
             rd = hlm_data(utils::read.csv(f("sim_rd_l1.csv")), utils::read.csv(f("sim_rd_l2.csv")), id2 = "SCHOOL"),
+            its = hlm_data(utils::read.csv(f("sim_its_l1.csv")), utils::read.csv(f("sim_its_l2.csv")), id2 = "SCHOOL"),
             multisite = hlm_data(utils::read.csv(f("sim_multisite_l1.csv")), utils::read.csv(f("sim_multisite_l2.csv")), id2 = "SITE"),
             hmlm = hlm_data(utils::read.csv(f("sim_hmlm_l1.csv")), utils::read.csv(f("sim_hmlm_l2.csv")), id2 = "id"),
             hmlm2 = hlm_data(utils::read.csv(f("sim_hmlm_l1.csv")), utils::read.csv(f("sim_hmlm_l2.csv")), utils::read.csv(f("sim_hmlm_l3.csv")),
