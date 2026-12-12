@@ -813,6 +813,16 @@ serve <- function(input = file("stdin"), output = stdout()) {
                else multisite_itt(d, req$outcome, req$treatment, compat = isTRUE(req$compat))
           list(kind = .or(req$kind, "itt"), text = utils::capture.output(print(m)))
         },
+        rd = {
+          d <- .get_data(store, req$data)
+          nz <- function(v) if (is.null(v) || identical(v, "")) NULL else v
+          r <- rd_multilevel(d, req$outcome, req$running, cutoff = as.numeric(.or(req$cutoff, 0)), treatment = nz(req$treatment),
+                             side = .or(req$side, "below"), bandwidth = if (is.null(req$bandwidth)) Inf else as.numeric(req$bandwidth),
+                             order = as.integer(.or(req$order, 2)), kernel = .or(req$kernel, "uniform"), peer = nz(req$peer),
+                             covariates = if (length(req$covariates)) unlist(req$covariates) else NULL, bins = as.integer(.or(req$bins, 20)))
+          list(text = utils::capture.output(print(r)), cutoff = r$cutoff, outcome = r$outcome, running = r$running, treatment = r$treatment,
+               bins = r$bins, curve = r$curve)
+        },
         residuals = .serve_residuals(fit_for(req), .or(req$level, "level2"), .or(req$format, "csv")),
         graph = .serve_graph(fit_for(req), req$x, req$at, .or(req$points, 50)),
         graph_units = .serve_graph_units(store, req, fit_for),
