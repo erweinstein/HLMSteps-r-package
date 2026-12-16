@@ -492,16 +492,46 @@ hlm_results <- function(fit) {
 # ------------------------------------------------------------------ data
 
 # delimited text with a header line (HLM's "/delim" files): comma, tab or blanks
+# Delimited text with a header line: comma, semicolon or tab, else blanks. Excel's
+# "CSV UTF-8" files begin with a byte-order mark, which is dropped; files saved with
+# semicolons (where the decimal mark is a comma) have their decimal commas read as points.
+# Names are made syntactic (as read.csv makes them) after trimming; ".", "NA" and empty
+# fields are missing. The built-in engine reads them the same way (read_raw).
 .read_delim <- function(path) {
-  first <- readLines(path, n = 1, warn = FALSE)
-  sep <- if (grepl(",", first)) "," else if (grepl("\t", first)) "\t" else ""
-  utils::read.table(path, header = TRUE, sep = sep, stringsAsFactors = FALSE, na.strings = c("", "NA", "."), check.names = FALSE)
+  first <- readLines(path, n = 1, warn = FALSE, encoding = "UTF-8")
+  if (!length(first)) stop(basename(path), " is empty", call. = FALSE)
+  first <- sub("^\ufeff", "", first)
+  sep <- if (grepl(",", first)) "," else if (grepl(";", first)) ";" else if (grepl("\t", first)) "\t" else ""
+  d <- utils::read.table(path, header = TRUE, sep = sep, quote = "\"", comment.char = "", colClasses = "character",
+                         na.strings = c("", "NA", "."), check.names = FALSE, fileEncoding = "UTF-8-BOM",
+                         strip.white = TRUE, blank.lines.skip = TRUE)
+  names(d) <- make.names(trimws(names(d)), unique = TRUE)
+  num <- "^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$"
+  for (k in seq_along(d)) {
+    x <- d[[k]]
+    if (sep == ";") { y <- sub(",", ".", x, fixed = TRUE); if (all(is.na(y) | grepl(num, y))) x <- y }
+    d[[k]] <- utils::type.convert(x, as.is = TRUE, na.strings = c("", "NA", "."))
+  }
+  d
+}
+# The level-2 file made from a level-1 file that holds every level: the ID and the columns
+# constant within every level-2 unit (missing counts as a value), one row per unit in the
+# order the units first appear. The built-in engine does the same (level2_from_level1).
+.l2_from_l1 <- function(l1, id2) {
+  i <- which(tolower(names(l1)) == tolower(id2))
+  if (length(i) != 1) stop("the level-1 file has no column ", id2, call. = FALSE)
+  g <- match(l1[[i]], unique(l1[[i]]))
+  const <- vapply(seq_along(l1), function(k) {
+    if (k == i) return(FALSE)
+    x <- l1[[k]]; key <- ifelse(is.na(x), "\001NA", as.character(x))
+    all(tapply(key, g, function(v) length(unique(v)) == 1L))
+  }, TRUE)
+  l1[!duplicated(g), c(i, which(const)), drop = FALSE]
 }
 .read_any <- function(path) {
   ext <- tolower(tools::file_ext(path))
   switch(ext,
-    csv = utils::read.csv(path, stringsAsFactors = FALSE),
-    txt = , dat = .read_delim(path),
+    csv = , txt = , dat = .read_delim(path),
     dta = { if (!requireNamespace("haven", quietly = TRUE)) stop("reading .dta files needs the haven package"); as.data.frame(haven::zap_labels(haven::read_dta(path))) },
     sav = { if (!requireNamespace("haven", quietly = TRUE)) stop("reading .sav files needs the haven package"); as.data.frame(haven::zap_labels(haven::read_sav(path))) },
     xpt = { if (!requireNamespace("haven", quietly = TRUE)) stop("reading .xpt files needs the haven package"); as.data.frame(haven::zap_labels(haven::read_xpt(path))) },
@@ -669,7 +699,12 @@ serve <- function(input = file("stdin"), output = stdout()) {
           # an HLM MDM file holds every level
           mdm <- identical(tolower(tools::file_ext(req$level1)), "mdm")
           if (!mdm) {
-            l1 <- .read_any(req$level1); l2 <- if (!is.null(req$level2)) .read_any(req$level2)
+            l1 <- .read_any(req$level1)
+            # no level-2 file: the level-2 variables are the level-1 file's columns that are
+            # constant within every level-2 unit (one file with every level)
+            l2 <- if (!is.null(req$level2) && nzchar(req$level2)) .read_any(req$level2)
+                  else if (is.null(req$level3) || !nzchar(req$level3)) .l2_from_l1(l1, req$id2)
+                  else stop("choose the level-2 file (a three-level model needs one)", call. = FALSE)
             l3 <- if (!is.null(req$level3)) .read_any(req$level3)
             l4 <- if (!is.null(req$level4)) .read_any(req$level4)
           }
@@ -680,7 +715,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
           assign(.or(req$name, "data"), d, envir = store); store$.fit_key <- NULL
           # an HLM2 MDM file made with a spatial dependence file holds the neighbours too
           store$.neighbors <- d$mdm_neighbors
-          .describe(d)
+          c(.describe(d), if (!mdm && (is.null(req$level2) || !nzchar(req$level2))) list(level2_from_level1 = as.list(names(l2)[-1])))
         },
         columns = list(columns = as.list(names(.read_any(req$path)))),
         load_example = {
@@ -946,7 +981,9 @@ serve <- function(input = file("stdin"), output = stdout()) {
           occ <- unlist(req$occasion); if (!length(occ)) occ <- d$mdm_occasion
           r <- read_hlm_command(req$text, d, occasion = occ)
           if (isTRUE(r$crossed)) {
-            r$model <- crossed_spec_to_list(crossed_spec_from_list(r$model, d))   # checks the model against the data
+            # (checks the model against the data; settings not used are left out, as JSON's
+            # empty objects aren't models)
+            r$model <- Filter(Negate(is.null), crossed_spec_to_list(crossed_spec_from_list(r$model, d)))
           } else {
             s <- hlm_spec_from_list(r$model, d)   # checks the model against the data
             ml <- Filter(Negate(is.null), hlm_spec_to_list(s))
