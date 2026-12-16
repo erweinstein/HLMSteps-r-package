@@ -62,3 +62,21 @@ test_that("a cross-classified model's command file reads back as the app's model
   back <- jsonlite::fromJSON(o3[2], simplifyVector = FALSE)$result$model
   expect_equal(back$equations[[1]]$coef, "intercept"); expect_true(back$equations[[1]]$row_random)
 })
+
+test_that("Excel .xlsx files: the first sheet's used area, as the built-in engine reads it", {
+  for (f in c("tricky.xlsx", "tricky_lo.xlsx")) {   # inline strings (openpyxl); shared strings and cached formulas (LibreOffice)
+    d <- .read_any(test_path("xlsx", f))
+    expect_equal(names(d), c("id", "Math.Ach", "grp....x.", "flag", "when", "X2019", "calc"))
+    expect_equal(nrow(d), 7)                         # rows 4-7, 9, 10 and 20 (a stray cell right of the names)
+    expect_equal(d$id, c(1, 1, 2, 2, 3, 4, NA))
+    expect_equal(d$Math.Ach[1:3], c(12.25, NA, 3))   # "." is missing
+    expect_equal(d$grp....x.[c(2, 3, 5, 6)], c("b \"q\"", "spaced", "ünïcødé", "rich text"))
+    expect_equal(d$flag[1:4], c(1L, 0L, NA, 1L))     # TRUE/FALSE as 1/0; #N/A missing
+    expect_equal(d$when[c(1, 4)], c(43845, 43845.5)) # dates as Excel's day numbers
+    expect_equal(d$X2019[3], 1e-7)
+  }
+  expect_equal(.read_any(test_path("xlsx", "tricky_lo.xlsx"))$calc[1:2], c(24.5, 0))
+  expect_true(all(is.na(.read_any(test_path("xlsx", "tricky.xlsx"))$calc)))  # formulas never calculated
+  f <- tempfile(fileext = ".xls"); writeLines("x", f)
+  expect_error(.read_any(f), "save the sheet as .xlsx")
+})

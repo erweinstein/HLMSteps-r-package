@@ -528,10 +528,99 @@ hlm_results <- function(fit) {
   }, TRUE)
   l1[!duplicated(g), c(i, which(const)), drop = FALSE]
 }
+# The first worksheet of an Excel .xlsx file, read with base R (the file is a zip archive of
+# XML parts): the used area's first row holds the names, empty rows are skipped, numbers
+# (dates included, as Excel's day numbers) are read from their stored text and TRUE/FALSE as
+# 1/0, and error cells and empty cells are missing. Then as .read_delim: syntactic names and
+# type.convert. The built-in engine reads the same cells (read_xlsx).
+.read_xlsx <- function(path) {
+  dir <- tempfile("xlsx"); dir.create(dir); on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  parts <- tryCatch(utils::unzip(path, list = TRUE)$Name, error = function(e) character())
+  if (!"xl/workbook.xml" %in% parts) stop(basename(path), " isn't an Excel .xlsx file", call. = FALSE)
+  part <- function(f) {
+    if (!f %in% parts) return("")
+    utils::unzip(path, f, exdir = dir, junkpaths = FALSE)
+    x <- readBin(file.path(dir, f), "raw", file.size(file.path(dir, f)))
+    x <- rawToChar(x); Encoding(x) <- "UTF-8"; x
+  }
+  attr1 <- function(tag, a) {
+    re <- paste0("\\s", a, "=\"([^\"]*)\"")
+    out <- rep(NA_character_, length(tag)); has <- grepl(re, tag, perl = TRUE)
+    out[has] <- sub(paste0(".*", re, ".*"), "\\1", tag[has], perl = TRUE); out
+  }
+  unent <- function(x) {
+    x <- gsub("&lt;", "<", x, fixed = TRUE); x <- gsub("&gt;", ">", x, fixed = TRUE)
+    x <- gsub("&quot;", "\"", x, fixed = TRUE); x <- gsub("&apos;", "'", x, fixed = TRUE)
+    i <- grepl("&#", x, fixed = TRUE)
+    if (any(i)) x[i] <- unent_num(x[i])
+    gsub("&amp;", "&", x, fixed = TRUE)
+  }
+  unent_num <- function(x) {
+    num <- gregexpr("&#(x[0-9A-Fa-f]+|[0-9]+);", x)
+    regmatches(x, num) <- lapply(regmatches(x, num), function(m) vapply(m, function(e) {
+      k <- substr(e, 3, nchar(e) - 1)
+      intToUtf8(if (startsWith(k, "x")) strtoi(substring(k, 2), 16L) else as.integer(k))
+    }, ""))
+    x
+  }
+  texts <- function(x) {   # the text of every <t> in x, joined
+    x <- gsub("<rPh\\b.*?</rPh>", "", x, perl = TRUE)
+    m <- regmatches(x, gregexpr("<t(\\s[^>]*)?>.*?</t>", x, perl = TRUE))[[1]]
+    unent(paste(sub("^<t(\\s[^>]*)?>", "", sub("</t>$", "", m)), collapse = ""))
+  }
+  wb <- part("xl/workbook.xml"); rels <- part("xl/_rels/workbook.xml.rels")
+  sh <- regmatches(wb, regexpr("<sheet\\s[^>]*>", wb))
+  if (!length(sh)) stop(basename(path), " has no worksheet", call. = FALSE)
+  rid <- attr1(sh, "r:id")
+  rl <- regmatches(rels, gregexpr("<Relationship\\s[^>]*>", rels))[[1]]
+  tgt <- attr1(rl[attr1(rl, "Id") %in% rid][1], "Target")
+  sheet <- if (startsWith(tgt, "/")) substring(tgt, 2) else paste0("xl/", sub("^\\./", "", tgt))
+  ss <- part("xl/sharedStrings.xml")
+  shared <- if (nzchar(ss)) vapply(regmatches(ss, gregexpr("<si>.*?</si>|<si/>", ss, perl = TRUE))[[1]], texts, "", USE.NAMES = FALSE) else character()
+  x <- part(sheet)
+  cells <- regmatches(x, gregexpr("<c\\s[^>]*?/>|<c\\s[^>]*>.*?</c>|<c/>|<c>.*?</c>", x, perl = TRUE))[[1]]
+  if (!length(cells)) stop(basename(path), ": the first worksheet is empty", call. = FALSE)
+  open <- sub(">.*", ">", cells)
+  ref <- attr1(open, "r"); type <- attr1(open, "t"); type[is.na(type)] <- "n"
+  v <- rep(NA_character_, length(cells)); hv <- grepl("<v>", cells, fixed = TRUE)
+  v[hv] <- sub("^.*?<v>(.*?)</v>.*$", "\\1", cells[hv], perl = TRUE)
+  val <- rep(NA_character_, length(cells))
+  i <- type == "s"; val[i] <- shared[suppressWarnings(as.integer(v[i])) + 1L]
+  i <- type == "inlineStr"; val[i] <- vapply(cells[i], texts, "", USE.NAMES = FALSE)
+  i <- type %in% c("str", "b", "n", "d"); val[i] <- unent(v[i])
+  # cells without a reference follow the one before (rows too)
+  rows <- regmatches(x, gregexpr("<row\\s[^>]*?/>|<row\\s[^>]*>.*?</row>|<row>.*?</row>", x, perl = TRUE))[[1]]
+  per <- lengths(regmatches(rows, gregexpr("<c\\s[^>]*?/>|<c\\s[^>]*>.*?</c>|<c/>|<c>.*?</c>", rows, perl = TRUE)))
+  rown <- suppressWarnings(as.integer(attr1(sub(">.*", ">", rows), "r")))
+  for (k in seq_along(rown)) if (is.na(rown[k])) rown[k] <- if (k == 1) 1L else rown[k - 1] + 1L
+  row <- rep(rown, per)
+  lt <- sub("[0-9]+$", "", ref); u <- unique(lt[!is.na(lt)])
+  un <- vapply(u, function(s) { s <- utf8ToInt(s) - 64L; sum(s * 26L^(rev(seq_along(s)) - 1L)) }, 1)
+  col <- as.integer(un[match(lt, u)])
+  rr0 <- suppressWarnings(as.integer(sub("^[A-Z]+", "", ref)))
+  row[!is.na(rr0)] <- rr0[!is.na(rr0)]
+  for (k in which(is.na(col))) col[k] <- if (k > 1 && row[k - 1] == row[k]) col[k - 1] + 1L else 1L
+  val <- trimws(val); keep <- !is.na(val) & nzchar(val)
+  if (!any(keep)) stop(basename(path), ": the first worksheet is empty", call. = FALSE)
+  r0 <- min(row[keep]); c0 <- min(col[keep])
+  hdr <- keep & row == r0
+  nc <- max(col[hdr]) - c0 + 1L
+  rr <- sort(unique(row[keep & row > r0]))
+  m <- matrix(NA_character_, length(rr), nc)
+  ok <- keep & row > r0 & col - c0 < nc
+  m[cbind(match(row[ok], rr), col[ok] - c0 + 1L)] <- val[ok]
+  nm <- rep("", nc); nm[col[hdr] - c0 + 1L] <- val[hdr]
+  d <- as.data.frame(m, stringsAsFactors = FALSE)
+  names(d) <- make.names(nm, unique = TRUE)
+  for (k in seq_along(d)) d[[k]] <- utils::type.convert(d[[k]], as.is = TRUE, na.strings = c("", "NA", "."))
+  d
+}
 .read_any <- function(path) {
   ext <- tolower(tools::file_ext(path))
   switch(ext,
     csv = , txt = , dat = .read_delim(path),
+    xlsx = , xlsm = .read_xlsx(path),
+    xls = stop("old Excel .xls files can't be read: save the sheet as .xlsx or .csv", call. = FALSE),
     dta = { if (!requireNamespace("haven", quietly = TRUE)) stop("reading .dta files needs the haven package"); as.data.frame(haven::zap_labels(haven::read_dta(path))) },
     sav = { if (!requireNamespace("haven", quietly = TRUE)) stop("reading .sav files needs the haven package"); as.data.frame(haven::zap_labels(haven::read_sav(path))) },
     xpt = { if (!requireNamespace("haven", quietly = TRUE)) stop("reading .xpt files needs the haven package"); as.data.frame(haven::zap_labels(haven::read_xpt(path))) },
