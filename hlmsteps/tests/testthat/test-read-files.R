@@ -80,3 +80,12 @@ test_that("Excel .xlsx files: the first sheet's used area, as the built-in engin
   f <- tempfile(fileext = ".xls"); writeLines("x", f)
   expect_error(.read_any(f), "save the sheet as .xlsx")
 })
+
+test_that("multiple-membership data say why they have no MDM file", {
+  inp <- function(...) textConnection(vapply(list(...), function(x) as.character(jsonlite::toJSON(x, auto_unbox = TRUE)), ""))
+  out <- textConnection("o4", "w", local = TRUE)
+  serve(inp(list(cmd = "load_example", id = 1, example = "mm"), list(cmd = "save_mdm", id = 2, data = "data")), out)
+  close(out)
+  r <- jsonlite::fromJSON(o4[2], simplifyVector = FALSE)
+  expect_false(r$ok); expect_match(r$error, "multiple-membership data have no HLM MDM file")
+})

@@ -1134,6 +1134,7 @@ serve <- function(input = file("stdin"), output = stdout()) {
         },
         save_mdm = {
           d <- .get_data(store, req$data)
+          if (inherits(d, "hlm_data_mm")) stop("multiple-membership data have no HLM MDM file (no HLM program reads them)", call. = FALSE)
           # an HLM2 file carries the spatial file's neighbours when they are open, and an
           # HMLM file the occasion indicators the model names
           nb <- if (!inherits(d, "hlm_data_crossed") && identical(d$levels, 2) && !is.null(store$.neighbors)) store$.neighbors
