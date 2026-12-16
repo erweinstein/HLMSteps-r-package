@@ -523,7 +523,9 @@ hlm_results <- function(fit) {
   g <- match(l1[[i]], unique(l1[[i]]))
   const <- vapply(seq_along(l1), function(k) {
     if (k == i) return(FALSE)
-    x <- l1[[k]]; key <- ifelse(is.na(x), "\001NA", as.character(x))
+    x <- l1[[k]]
+    if (all(is.na(x))) return(FALSE)   # left out of the data anyway
+    key <- ifelse(is.na(x), "\001NA", as.character(x))
     all(tapply(key, g, function(v) length(unique(v)) == 1L))
   }, TRUE)
   l1[!duplicated(g), c(i, which(const)), drop = FALSE]
