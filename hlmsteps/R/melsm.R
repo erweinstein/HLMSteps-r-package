@@ -247,8 +247,16 @@ location_scale <- function(spec, between = NULL, within = NULL, random_scale = T
   }
   m <- one(W, isTRUE(random_scale), association)
   dat <- m$dat; opt <- m$opt; par <- m$par; dev <- m$dev; r <- m$r; pol <- m$pol
+  # a random scale SD at its boundary (below 1e-4) is set to 1e-8 (the deviance is flat there,
+  # so where the search stopped is arbitrary); the Hessian's row for it is then only rounding
+  # error, and the SEs come from the rest of the Hessian, that SD's as 0
+  np <- length(par)
+  at_bound <- isTRUE(random_scale) && exp(par[np]) < 1e-4
+  if (at_bound) { par[np] <- log(1e-8); dev <- m$obj(par) }
   gh <- .ls_grad_hess(par, m$obj)
-  V <- tryCatch(2 * solve(gh$H), error = function(e) matrix(NA_real_, length(par), length(par)))
+  keep <- if (at_bound) seq_len(np - 1) else seq_len(np)
+  V <- matrix(0, np, np)
+  V[keep, keep] <- tryCatch(2 * solve(gh$H[keep, keep, drop = FALSE]), error = function(e) matrix(NA_real_, length(keep), length(keep)))
   se <- sqrt(pmax(diag(V), 0))
   tab <- function(k, nm) { est <- par[k]; s <- se[k]; z <- est / s
     data.frame(effect = nm, estimate = est, se = s, z = z, p = 2 * stats::pnorm(-abs(z)), stringsAsFactors = FALSE, row.names = NULL) }

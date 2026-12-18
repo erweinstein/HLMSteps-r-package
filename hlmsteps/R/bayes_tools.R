@@ -516,3 +516,123 @@ print.hlm_prior_sensitivity <- function(x, digits = 4, ...) {
   if (any(x$table$rhat > 1.01, na.rm = TRUE)) cat("\nSome R-hat values exceed 1.01: run longer chains before reading small shifts.\n")
   invisible(x)
 }
+
+#' Derived quantities, unit rankings and trace draws from a Bayesian fit
+#'
+#' Posterior summaries of quantities computed draw by draw from a [bayesian()] fit of a
+#' two- or three-level (or two-way cross-classified) model:
+#' \itemize{
+#'   \item each random coefficient's standard deviation and the correlations among the
+#'     random coefficients at each level;
+#'   \item intraclass correlations: each level's intercept variance over the intercept
+#'     variances and the level-1 variance (\eqn{\pi^2/3} on the latent scale of a logistic
+#'     model; none for Poisson outcomes), as at predictors of 0;
+#'   \item \eqn{R^2} as Nakagawa, Johnson & Schielzeth (2017) define it, with Johnson's
+#'     (2014) extension to random slopes: the variance of the fixed part
+#'     \eqn{X\gamma} (marginal \eqn{R^2}), or of the fixed part and the random effects
+#'     (conditional), over the total with the level-1 variance (\eqn{\pi^2/3} for logistic
+#'     models); the random effects' variance is the mean over records of
+#'     \eqn{z_i' T z_i}, at each level;
+#'   \item the level-2 units' ranks by their intercept's random effect (Laird & Louis,
+#'     1989; Goldstein & Spiegelhalter, 1996): each kept draw's ranks (1 for the largest),
+#'     with each unit's mean rank, 95\% interval of ranks and the probability of being in
+#'     the top tenth.
+#' }
+#' @param fit a fit from [bayesian()].
+#' @param trace_max at most this many draws per chain for `trace` (evenly thinned).
+#' @return a list: `table` (parameter, mean, sd, lower, median, upper, rhat, ess,
+#'   ess_tail), `ranks` (or NULL), `trace` (the thinned draws of each parameter, chain by
+#'   chain) and `notes`.
+#' @details Not given for HMLM fits, t-distributed random effects (ICCs and \eqn{R^2}),
+#'   sampling weights or missing data drawn in the sampler (\eqn{R^2} and ranks), or
+#'   Poisson outcomes (ICCs and \eqn{R^2}). The engine's Rust twin is
+#'   `native::bayes_derived`.
+#' @references
+#' Goldstein, H., & Spiegelhalter, D. J. (1996). League tables and their limitations:
+#' Statistical issues in comparisons of institutional performance. *Journal of the Royal
+#' Statistical Society: Series A, 159*(3), 385--443.
+#'
+#' Johnson, P. C. D. (2014). Extension of Nakagawa & Schielzeth's R2GLMM to random slopes
+#' models. *Methods in Ecology and Evolution, 5*(9), 944--946.
+#'
+#' Laird, N. M., & Louis, T. A. (1989). Empirical Bayes ranking methods. *Journal of
+#' Educational Statistics, 14*(1), 29--46.
+#'
+#' Nakagawa, S., Johnson, P. C. D., & Schielzeth, H. (2017). The coefficient of
+#' determination R2 and intra-class correlation coefficient from generalized linear
+#' mixed-effects models revisited and expanded. *Journal of the Royal Society Interface,
+#' 14*(134), 20170213.
+#' @export
+bayes_derived <- function(fit, trace_max = 1000) {
+  draws <- fit$draws; nm <- colnames(draws[[1]]); all <- do.call(rbind, draws)
+  rows <- list(); notes <- character()
+  summ1 <- function(name, chs) {
+    v <- unlist(chs)
+    data.frame(parameter = name, mean = mean(v), sd = stats::sd(v), lower = unname(stats::quantile(v, 0.025)), median = stats::median(v),
+               upper = unname(stats::quantile(v, 0.975)), rhat = .rhat(chs), ess = .ess(chs), ess_tail = .ess_tail(chs))
+  }
+  add <- function(name, f) rows[[length(rows) + 1]] <<- summ1(name, lapply(draws, f))
+  hm <- !is.null(fit$hmlm); xc <- !is.null(fit$xc); tdist <- !is.null(fit$lambda)
+  weighted <- !is.null(fit$build$weights) || isTRUE(fit$weighted_nonnormal); miss <- !is.null(fit$missing)
+  fam <- fit$family
+  # the variance components, level by level
+  pfx <- if (isTRUE(fit$crossed)) c(tau_row = "rows", tau_col = "columns") else c(tau2 = "level 2", tau3 = "level 3")
+  lev <- list()
+  if (!hm && !xc) for (pre in names(pfx)) {
+    cols <- grep(paste0("^", pre, "\\["), nm); if (!length(cols)) next
+    ab <- strsplit(sub("\\]$", "", sub(paste0("^", pre, "\\["), "", nm[cols])), ",")
+    lab <- unique(vapply(ab, `[`, "", 2)); q <- length(lab)
+    key <- local({ cols <- cols; ab <- ab; function(a, b) cols[vapply(ab, function(x) identical(x, c(a, b)), TRUE)] })
+    lev[[pre]] <- list(label = pfx[[pre]], lab = lab, key = key)
+    for (a in lab) { k <- key(a, a); add(sprintf("SD(%s), %s", a, pfx[[pre]]), function(x) sqrt(x[, k])) }
+    if (q > 1) for (i in seq_along(ab)) { a <- ab[[i]][1]; b <- ab[[i]][2]; if (a == b) next
+      k <- cols[i]; ka <- key(a, a); kb <- key(b, b)
+      add(sprintf("corr(%s, %s), %s", a, b, pfx[[pre]]), function(x) x[, k] / sqrt(x[, ka] * x[, kb])) }
+  }
+  resid <- if (fam == "normal" && "sigma2" %in% nm) "sigma2" else if (fam %in% c("bernoulli", "binomial")) pi^2 / 3
+  if (!hm && !xc && !tdist && !is.null(resid) && length(lev)) {
+    ic <- Filter(function(l) "INTRCPT" %in% l$lab, lev)
+    if (length(ic)) {
+      ivar <- function(x) Reduce(`+`, lapply(ic, function(l) x[, l$key("INTRCPT", "INTRCPT")]))
+      r1 <- function(x) if (is.character(resid)) x[, resid] else resid
+      for (l in ic) { k <- l$key("INTRCPT", "INTRCPT"); add(sprintf("ICC, %s", l$label), function(x) x[, k] / (ivar(x) + r1(x))) }
+      notes <- c(notes, sprintf("ICC: each level's intercept variance over the intercept variances and %s, as at predictors of 0.",
+                                if (is.character(resid)) "the level-1 variance" else "pi^2/3 (the logistic model's latent scale)"))
+    }
+  }
+  d <- fit$design
+  if (!hm && !xc && !tdist && !weighted && !miss && !is.null(resid) && !is.null(d$X)) {
+    p <- ncol(d$X); n <- nrow(d$X)
+    M <- lapply(list(tau2 = d$Z2, tau_row = d$Z2, tau3 = d$Z3, tau_col = d$Z3), function(Z) if (!is.null(Z) && ncol(Z)) crossprod(Z) / n)
+    vr <- function(x) {
+      out <- 0
+      for (pre in names(lev)) { l <- lev[[pre]]; Mz <- M[[pre]]; q <- length(l$lab)
+        for (a in seq_len(q)) for (b in seq_len(q)) { ka <- l$lab[max(a, b)]; kb <- l$lab[min(a, b)]
+          out <- out + x[, l$key(ka, kb)] * Mz[a, b] } }
+      out
+    }
+    vf <- function(x) { F <- d$X %*% t(x[, seq_len(p), drop = FALSE]); apply(F, 2, stats::var) }
+    r1 <- function(x) if (is.character(resid)) x[, resid] else resid
+    add("R2, marginal (fixed effects)", function(x) { f <- vf(x); f / (f + vr(x) + r1(x)) })
+    add("R2, conditional (fixed and random effects)", function(x) { f <- vf(x); r <- vr(x); (f + r) / (f + r + r1(x)) })
+    notes <- c(notes, "R2: Nakagawa, Johnson & Schielzeth (2017), with Johnson's (2014) random slopes: var(X gamma) and the mean of z'Tz over records at each level, over the total with the level-1 variance.")
+  }
+  # the level-2 units' ranks by their intercept's random effect
+  ranks <- NULL
+  if (!hm && !xc && !weighted && !miss && !isTRUE(fit$crossed) && ncol(d$Z2) && colnames(d$Z2)[1] == "INTRCPT" && length(fit$u_draws)) {
+    U <- do.call(rbind, fit$u_draws)[, seq_len(d$J), drop = FALSE]
+    R <- t(apply(-U, 1, rank, ties.method = "average"))
+    top <- ceiling(0.1 * d$J)
+    ids <- .bayes_unit_ids(fit, 2); if (is.null(ids)) ids <- seq_len(d$J)
+    ranks <- data.frame(unit = as.character(ids), effect = colMeans(U), mean_rank = colMeans(R),
+                        lower = apply(R, 2, stats::quantile, 0.025), upper = apply(R, 2, stats::quantile, 0.975),
+                        p_top = colMeans(R <= top), stringsAsFactors = FALSE)
+    ranks <- ranks[order(ranks$mean_rank, seq_len(nrow(ranks))), , drop = FALSE]; rownames(ranks) <- NULL
+    attr(ranks, "draws") <- nrow(U); attr(ranks, "top") <- top
+  }
+  # the draws for trace and rank plots, evenly thinned
+  nk <- nrow(draws[[1]]); every <- max(1L, ceiling(nk / trace_max)); keep <- seq(1L, nk, by = every)
+  lab <- nm; if (!is.null(fit$fixed$label)) lab[seq_len(nrow(fit$fixed))] <- fit$fixed$label
+  trace <- list(every = every, params = lapply(seq_along(nm), function(k) list(name = nm[k], label = lab[k], chains = lapply(draws, function(x) unname(x[keep, k])))))
+  list(table = if (length(rows)) do.call(rbind, rows) else NULL, ranks = ranks, trace = trace, notes = notes)
+}

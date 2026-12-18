@@ -1009,8 +1009,12 @@ serve <- function(input = file("stdin"), output = stdout()) {
             list(table = tab(pc$table), type = pc$type, ndraws = pc$ndraws, seed = pc$seed, units = pc$units,
                  replicated = lapply(seq_len(ncol(pc$replicated)), function(k) as.list(unname(pc$replicated[, k]))), text = .ppc_lines(pc))
           }
+          # derived quantities, unit rankings and the draws for trace and rank plots (Dec 18)
+          dv <- bayes_derived(b)
+          derived <- list(table = if (!is.null(dv$table)) tab(dv$table), notes = as.list(dv$notes), trace = dv$trace,
+                          ranks = if (!is.null(dv$ranks)) list(rows = tab(dv$ranks), draws = attr(dv$ranks, "draws"), top = attr(dv$ranks, "top")))
           list(fixed = tab(b$fixed), variance = tab(vc), engine = b$engine, seconds = .or(b$seconds, NA), ic = ic, ppc = ppc,
-               text = utils::capture.output(print(b)))
+               derived = derived, text = utils::capture.output(print(b)))
         },
         impute = {
           spec <- hlm_spec_from_list(req$model, .get_data(store, req$data))
