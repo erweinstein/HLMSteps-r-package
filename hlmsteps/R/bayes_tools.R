@@ -520,7 +520,9 @@ print.hlm_prior_sensitivity <- function(x, digits = 4, ...) {
 #' Derived quantities, unit rankings and trace draws from a Bayesian fit
 #'
 #' Posterior summaries of quantities computed draw by draw from a [bayesian()] fit of a
-#' two- or three-level (or two-way cross-classified) model:
+#' two- or three-level (or two-way cross-classified) model (for HCM3, HLMHCM and
+#' multiple-membership models, the standard deviations, and the intraclass correlations
+#' where each classification has a random intercept alone):
 #' \itemize{
 #'   \item each random coefficient's standard deviation and the correlations among the
 #'     random coefficients at each level;
@@ -577,8 +579,13 @@ bayes_derived <- function(fit, trace_max = 1000) {
   fam <- fit$family
   # the variance components, level by level
   pfx <- if (isTRUE(fit$crossed)) c(tau_row = "rows", tau_col = "columns") else c(tau2 = "level 2", tau3 = "level 3")
+  if (xc) {
+    # HCM3, HLMHCM and multiple membership: each tau...[ prefix among the draws, in order
+    pres <- unique(sub("\\[.*$", "", grep("^tau[^\\[]*\\[", nm, value = TRUE)))
+    pfx <- vapply(pres, function(p) switch(p, tau2 = "level 2", tau3 = "level 3", tau_row = "rows", tau_col = "columns", tau_clus = "clusters", sub("^tau_", "", p)), "")
+  }
   lev <- list()
-  if (!hm && !xc) for (pre in names(pfx)) {
+  if (!hm) for (pre in names(pfx)) {
     cols <- grep(paste0("^", pre, "\\["), nm); if (!length(cols)) next
     ab <- strsplit(sub("\\]$", "", sub(paste0("^", pre, "\\["), "", nm[cols])), ",")
     lab <- unique(vapply(ab, `[`, "", 2)); q <- length(lab)
@@ -590,12 +597,18 @@ bayes_derived <- function(fit, trace_max = 1000) {
       add(sprintf("corr(%s, %s), %s", a, b, pfx[[pre]]), function(x) x[, k] / sqrt(x[, ka] * x[, kb])) }
   }
   resid <- if (fam == "normal" && "sigma2" %in% nm) "sigma2" else if (fam %in% c("bernoulli", "binomial")) pi^2 / 3
-  if (!hm && !xc && !tdist && !is.null(resid) && length(lev)) {
-    ic <- Filter(function(l) "INTRCPT" %in% l$lab, lev)
+  if (!hm && !tdist && !is.null(resid) && length(lev) && (!xc || all(vapply(lev, function(l) length(l$lab), 1L) == 1L))) {
+    # each level's intercept: INTRCPT at level 2, INTRCPT/INTRCPT at level 3 (and in the other
+    # cross-classified and multiple-membership models, each classification's one random effect)
+    int_of <- function(l) {
+      if (xc) return(l$lab[1])
+      i <- vapply(strsplit(l$lab, "/", fixed = TRUE), function(p) all(p == "INTRCPT"), TRUE); l$lab[i][1] }
+    ic <- Filter(function(l) !is.na(int_of(l)), lev)
     if (length(ic)) {
-      ivar <- function(x) Reduce(`+`, lapply(ic, function(l) x[, l$key("INTRCPT", "INTRCPT")]))
+      ks <- vapply(ic, function(l) l$key(int_of(l), int_of(l)), 1L)
+      ivar <- function(x) Reduce(`+`, lapply(ks, function(k) x[, k]))
       r1 <- function(x) if (is.character(resid)) x[, resid] else resid
-      for (l in ic) { k <- l$key("INTRCPT", "INTRCPT"); add(sprintf("ICC, %s", l$label), function(x) x[, k] / (ivar(x) + r1(x))) }
+      for (i in seq_along(ic)) local({ k <- ks[i]; add(sprintf("ICC, %s", ic[[i]]$label), function(x) x[, k] / (ivar(x) + r1(x))) })
       notes <- c(notes, sprintf("ICC: each level's intercept variance over the intercept variances and %s, as at predictors of 0.",
                                 if (is.character(resid)) "the level-1 variance" else "pi^2/3 (the logistic model's latent scale)"))
     }

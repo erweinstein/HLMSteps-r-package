@@ -17,7 +17,9 @@ a list: \code{table} (parameter, mean, sd, lower, median, upper, rhat, ess,
 }
 \description{
 Posterior summaries of quantities computed draw by draw from a \code{\link[=bayesian]{bayesian()}} fit of a
-two- or three-level (or two-way cross-classified) model:
+two- or three-level (or two-way cross-classified) model (for HCM3, HLMHCM and
+multiple-membership models, the standard deviations, and the intraclass correlations
+where each classification has a random intercept alone):
 \itemize{
   \item each random coefficient's standard deviation and the correlations among the
     random coefficients at each level;
