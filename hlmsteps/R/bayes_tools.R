@@ -597,26 +597,37 @@ bayes_derived <- function(fit, trace_max = 1000) {
       add(sprintf("corr(%s, %s), %s", a, b, pfx[[pre]]), function(x) x[, k] / sqrt(x[, ka] * x[, kb])) }
   }
   resid <- if (fam == "normal" && "sigma2" %in% nm) "sigma2" else if (fam %in% c("bernoulli", "binomial")) pi^2 / 3
-  if (!hm && !tdist && !is.null(resid) && length(lev) && (!xc || all(vapply(lev, function(l) length(l$lab), 1L) == 1L))) {
-    # each level's intercept: INTRCPT at level 2, INTRCPT/INTRCPT at level 3 (and in the other
-    # cross-classified and multiple-membership models, each classification's one random effect)
-    int_of <- function(l) {
-      if (xc) return(l$lab[1])
-      i <- vapply(strsplit(l$lab, "/", fixed = TRUE), function(p) all(p == "INTRCPT"), TRUE); l$lab[i][1] }
+  # an intercept's name: INTRCPT at level 2, INTRCPT/INTRCPT at level 3, INTRCPT/THETA (HCM3),
+  # INTRCPT/INTRCPT2/ICPTROW (HLMHCM), INTRCPT1 (multiple membership), and so on
+  is_int <- function(a) vapply(strsplit(a, "/", fixed = TRUE), function(p) all(grepl("^(INTRCPT[0-9]?|THETA|ICPTROW|ICPTCOL)$", p)), TRUE)
+  int_of <- function(l) { i <- is_int(l$lab); if (any(i)) l$lab[i][1] else NA_character_ }
+  if (!hm && !tdist && !is.null(resid) && length(lev)) {
+    # each level's (classification's) intercept variance
     ic <- Filter(function(l) !is.na(int_of(l)), lev)
     if (length(ic)) {
       ks <- vapply(ic, function(l) l$key(int_of(l), int_of(l)), 1L)
       ivar <- function(x) Reduce(`+`, lapply(ks, function(k) x[, k]))
       r1 <- function(x) if (is.character(resid)) x[, resid] else resid
       for (i in seq_along(ic)) local({ k <- ks[i]; add(sprintf("ICC, %s", ic[[i]]$label), function(x) x[, k] / (ivar(x) + r1(x))) })
-      notes <- c(notes, sprintf("ICC: each level's intercept variance over the intercept variances and %s, as at predictors of 0.",
-                                if (is.character(resid)) "the level-1 variance" else "pi^2/3 (the logistic model's latent scale)"))
+      notes <- c(notes, sprintf("ICC: each level's intercept variance over the intercept variances and %s, as at predictors of 0%s.",
+                                if (is.character(resid)) "the level-1 variance" else "pi^2/3 (the logistic model's latent scale)",
+                                if (xc) " (and a record in one unit of each classification, with a weight of 1)" else ""))
     }
   }
   d <- fit$design
-  if (!hm && !xc && !tdist && !weighted && !miss && !is.null(resid) && !is.null(d$X)) {
+  # HCM3, HLMHCM and multiple membership: each classification's place among the columns of
+  # Zall (coefficient-major), its units and their IDs
+  xf <- NULL
+  if (xc) { off <- 0
+    xf <- lapply(seq_along(fit$xc_facs), function(i) { f <- fit$xc_facs[[i]]
+      r <- list(pre = sub("\\[$", "", fit$tau_prefix[i]), q = f$q, U = f$U, off = off, ids = f$ids); off <<- off + f$q * f$U; r }) }
+  if (!hm && !tdist && !weighted && !miss && !is.null(resid) && !is.null(d$X) && (!xc || !is.null(d$Zall))) {
     p <- ncol(d$X); n <- nrow(d$X)
-    M <- lapply(list(tau2 = d$Z2, tau_row = d$Z2, tau3 = d$Z3, tau_col = d$Z3), function(Z) if (!is.null(Z) && ncol(Z)) crossprod(Z) / n)
+    M <- if (!xc) lapply(list(tau2 = d$Z2, tau_row = d$Z2, tau3 = d$Z3, tau_col = d$Z3), function(Z) if (!is.null(Z) && ncol(Z)) crossprod(Z) / n)
+         else stats::setNames(lapply(xf, function(f) {
+           # the mean over records of the sum over units of z z' (a record's weights and cumulative terms included)
+           blk <- function(a) d$Zall[, f$off + (a - 1) * f$U + seq_len(f$U), drop = FALSE]
+           outer(seq_len(f$q), seq_len(f$q), Vectorize(function(a, b) sum(blk(a) * blk(b)) / n)) }), vapply(xf, `[[`, "", "pre"))
     vr <- function(x) {
       out <- 0
       for (pre in names(lev)) { l <- lev[[pre]]; Mz <- M[[pre]]; q <- length(l$lab)
@@ -630,22 +641,96 @@ bayes_derived <- function(fit, trace_max = 1000) {
     add("R2, conditional (fixed and random effects)", function(x) { f <- vf(x); r <- vr(x); (f + r) / (f + r + r1(x)) })
     notes <- c(notes, "R2: Nakagawa, Johnson & Schielzeth (2017), with Johnson's (2014) random slopes: var(X gamma) and the mean of z'Tz over records at each level, over the total with the level-1 variance.")
   }
-  # the level-2 units' ranks by their intercept's random effect
-  ranks <- NULL
-  if (!hm && !xc && !weighted && !miss && !isTRUE(fit$crossed) && ncol(d$Z2) && colnames(d$Z2)[1] == "INTRCPT" && length(fit$u_draws)) {
-    U <- do.call(rbind, fit$u_draws)[, seq_len(d$J), drop = FALSE]
-    R <- t(apply(-U, 1, rank, ties.method = "average"))
-    top <- ceiling(0.1 * d$J)
-    ids <- .bayes_unit_ids(fit, 2); if (is.null(ids)) ids <- seq_len(d$J)
-    ranks <- data.frame(unit = as.character(ids), effect = colMeans(U), mean_rank = colMeans(R),
+  # each classification's units ranked by their intercept's random effect (1 for the largest):
+  # where the intercepts start in a draw of the random effects, the number of units, their IDs
+  ranks <- list()
+  if (!hm && !weighted && !miss && length(fit$u_draws)) {
+    rk <- list()
+    if (!xc) {
+      J <- d$J; K <- d$K; q2 <- if (is.null(d$Z2)) 0 else ncol(d$Z2)
+      a2 <- if (q2) which(is_int(colnames(d$Z2)))[1] else NA
+      if (!is.na(a2) && J > 0) rk[[pfx[[1]]]] <- list(start = (a2 - 1) * J, U = J, ids = .bayes_unit_ids(fit, 2))
+      a3 <- if (!is.null(d$Z3) && ncol(d$Z3)) which(is_int(colnames(d$Z3)))[1] else NA
+      if (!is.na(a3) && K > 0) rk[[pfx[[2]]]] <- list(start = q2 * J + (a3 - 1) * K, U = K, ids = .bayes_unit_ids(fit, 3))
+    } else for (f in xf) { l <- lev[[f$pre]]; if (is.null(l)) next
+      a <- which(is_int(l$lab))[1]
+      if (!is.na(a)) rk[[l$label]] <- list(start = f$off + (a - 1) * f$U, U = f$U, ids = f$ids) }
+    Uall <- do.call(rbind, fit$u_draws)
+    for (nmr in names(rk)) { r <- rk[[nmr]]
+      if (ncol(Uall) < r$start + r$U) next
+      U <- Uall[, r$start + seq_len(r$U), drop = FALSE]
+      R <- t(apply(-U, 1, rank, ties.method = "average"))
+      top <- ceiling(0.1 * r$U)
+      ids <- if (is.null(r$ids)) seq_len(r$U) else r$ids
+      tab <- data.frame(unit = as.character(ids), effect = colMeans(U), mean_rank = colMeans(R),
                         lower = apply(R, 2, stats::quantile, 0.025), upper = apply(R, 2, stats::quantile, 0.975),
                         p_top = colMeans(R <= top), stringsAsFactors = FALSE)
-    ranks <- ranks[order(ranks$mean_rank, seq_len(nrow(ranks))), , drop = FALSE]; rownames(ranks) <- NULL
-    attr(ranks, "draws") <- nrow(U); attr(ranks, "top") <- top
+      tab <- tab[order(tab$mean_rank, seq_len(nrow(tab))), , drop = FALSE]; rownames(tab) <- NULL
+      attr(tab, "draws") <- nrow(U); attr(tab, "top") <- top
+      ranks[[nmr]] <- tab }
   }
   # the draws for trace and rank plots, evenly thinned
   nk <- nrow(draws[[1]]); every <- max(1L, ceiling(nk / trace_max)); keep <- seq(1L, nk, by = every)
   lab <- nm; if (!is.null(fit$fixed$label)) lab[seq_len(nrow(fit$fixed))] <- fit$fixed$label
   trace <- list(every = every, params = lapply(seq_along(nm), function(k) list(name = nm[k], label = lab[k], chains = lapply(draws, function(x) unname(x[keep, k])))))
-  list(table = if (length(rows)) do.call(rbind, rows) else NULL, ranks = ranks, trace = trace, notes = notes)
+  list(table = if (length(rows)) do.call(rbind, rows) else NULL, ranks = if (length(ranks)) ranks, trace = trace, notes = notes)
+}
+
+#' Bayes factors for the fixed effects of a Bayesian fit
+#'
+#' For each fixed effect, the Bayes factor for H1: gamma ~ N(0, s^2) against
+#' H0: gamma = 0, by the Savage-Dickey density ratio (Dickey, 1971; Wagenmakers,
+#' Lodewyckx, Kuriyal & Grasman, 2010) with the likelihood of gamma taken as normal
+#' (Dienes, 2014): its mean and variance are the posterior mean and variance with the
+#' fit's own N(0, gamma_sd^2) prior taken out, so the test prior can differ from the
+#' (much wider) prior the model was fitted with. By default s = r times the outcome's
+#' scale over the predictor's SD, that is, a normal prior with SD r on the
+#' standardized effect (the change in the outcome, in its SDs, for a 1-SD change in
+#' the predictor; on the logit scale the outcome's SD is pi/sqrt(3), on the log scale
+#' 1). Bayes factors depend on that choice: a wider prior favours H0 more.
+#'
+#' @param fit a fit from [bayesian()].
+#' @param r the prior SD of the standardized effect (default 0.5).
+#' @param prior_sd the prior SD of each fixed effect, in its own units (recycled),
+#'   in place of the default.
+#' @return a data frame: `parameter`, the posterior `mean` and `sd`, the predictor's
+#'   SD `sd_x`, the test prior's SD `prior_sd`, `bf10` (H1 against H0), `log_bf10`,
+#'   `bf_plus` and `bf_minus` (H1 restricted to positive or negative values, against
+#'   H0) and `p_h1`, the posterior probability of H1 at prior odds of 1. Constant
+#'   columns (intercepts) get NA. NULL for HMLM, weighted and missing-data fits.
+#' @references
+#' Dickey, J. M. (1971). The weighted likelihood ratio, linear hypotheses on normal
+#' location parameters. *The Annals of Mathematical Statistics, 42*(1), 204--223.
+#' \doi{10.1214/aoms/1177693507}
+#'
+#' Dienes, Z. (2014). Using Bayes to get the most out of non-significant results.
+#' *Frontiers in Psychology, 5*, 781. \doi{10.3389/fpsyg.2014.00781}
+#'
+#' Wagenmakers, E.-J., Lodewyckx, T., Kuriyal, H., & Grasman, R. (2010). Bayesian
+#' hypothesis testing for psychologists: A tutorial on the Savage--Dickey method.
+#' *Cognitive Psychology, 60*(3), 158--189. \doi{10.1016/j.cogpsych.2009.12.001}
+#' @export
+bayes_factors <- function(fit, r = 0.5, prior_sd = NULL) {
+  d <- fit$design; X <- d$X
+  weighted <- !is.null(fit$build$weights) || isTRUE(fit$weighted_nonnormal)
+  if (!is.null(fit$hmlm) || weighted || !is.null(fit$missing) || is.null(X) || nrow(X) < 2) return(NULL)
+  p <- ncol(X); all <- do.call(rbind, fit$draws)[, seq_len(p), drop = FALSE]
+  m <- colMeans(all); v <- apply(all, 2, stats::var)
+  g <- .or(fit$priors$gamma_sd, 1000)
+  fam <- fit$family
+  sy <- if (fam %in% c("bernoulli", "binomial")) pi / sqrt(3) else if (fam == "poisson") 1 else stats::sd(d$y)
+  sx <- apply(X, 2, stats::sd)
+  s <- if (!is.null(prior_sd)) rep_len(prior_sd, p) else r * sy / sx
+  s[!(sx > 0)] <- NA
+  # the likelihood of gamma: the posterior with the N(0, g^2) prior taken out
+  vl <- 1 / (1 / v - 1 / g^2); vl[!(vl > 0)] <- NA; ml <- vl * m / v
+  lbf <- 0.5 * log(vl / (vl + s^2)) + 0.5 * ml^2 * (1 / vl - 1 / (vl + s^2))
+  # H1's posterior (normal), for the one-sided Bayes factors
+  v1 <- 1 / (1 / vl + 1 / s^2); m1 <- v1 * ml / vl; pp <- stats::pnorm(m1 / sqrt(v1))
+  lab <- if (!is.null(fit$fixed$label)) fit$fixed$label else colnames(X)
+  out <- data.frame(parameter = lab, mean = unname(m), sd = unname(sqrt(v)), sd_x = unname(sx), prior_sd = unname(s), bf10 = unname(exp(lbf)),
+                    log_bf10 = unname(lbf), bf_plus = unname(exp(lbf) * 2 * pp), bf_minus = unname(exp(lbf) * 2 * (1 - pp)),
+                    p_h1 = unname(stats::plogis(lbf)), stringsAsFactors = FALSE)
+  attr(out, "r") <- if (is.null(prior_sd)) r else NA_real_; attr(out, "outcome_scale") <- sy; attr(out, "gamma_sd") <- g
+  out
 }

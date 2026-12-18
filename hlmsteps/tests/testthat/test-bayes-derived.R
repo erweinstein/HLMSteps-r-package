@@ -15,8 +15,10 @@ test_that("derived quantities match their draw-by-draw definitions", {
   b1 <- b; b1$draws <- list(b$draws[[1]][1, , drop = FALSE]); z1 <- bayes_derived(b1)
   expect_equal(z1$table$mean[z1$table$parameter == "R2, marginal (fixed effects)"], unname(r2m))
   # ranks: 160 schools, each draw's ranks a permutation of 1..160; the means average to 80.5
-  expect_equal(nrow(z$ranks), 160); expect_equal(mean(z$ranks$mean_rank), 80.5)
-  expect_true(all(diff(z$ranks$mean_rank) >= 0)); expect_equal(attr(z$ranks, "top"), 16)
+  rk <- z$ranks[["level 2"]]
+  expect_equal(names(z$ranks), "level 2")
+  expect_equal(nrow(rk), 160); expect_equal(mean(rk$mean_rank), 80.5)
+  expect_true(all(diff(rk$mean_rank) >= 0)); expect_equal(attr(rk, "top"), 16)
   expect_equal(length(z$trace$params), ncol(all)); expect_equal(z$trace$every, 3)
   expect_equal(length(z$trace$params[[1]]$chains[[2]]), 100)
   # logistic: pi^2/3 for the level-1 variance; Poisson: no ICC or R2
@@ -29,7 +31,7 @@ test_that("derived quantities match their draw-by-draw definitions", {
   expect_false(any(grepl("ICC|R2", bayes_derived(bt)$table$parameter)))
 })
 
-test_that("three-level ICCs share the intercept variances; cross-classified fits get SDs", {
+test_that("three-level ICCs share the intercept variances; cross-classified fits get ICCs, R2 and ranks", {
   skip_if_not(.use_rust()); skip_on_cran()
   x <- function(f) system.file("extdata", f, package = "hlmsteps")
   eg <- hlm_data(read.csv(x("eg1.csv.gz")), read.csv(x("eg2.csv.gz")), read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
@@ -39,13 +41,52 @@ test_that("three-level ICCs share the intercept variances; cross-classified fits
   t2 <- a[, "tau2[INTRCPT,INTRCPT]"]; t3 <- a[, grep("^tau3\\[", colnames(a))[1]]
   expect_equal(z$table$mean[z$table$parameter == "ICC, level 2"], mean(t2 / (t2 + t3 + a[, "sigma2"])))
   expect_equal(z$table$mean[z$table$parameter == "ICC, level 3"], mean(t3 / (t2 + t3 + a[, "sigma2"])))
+  # both levels' units ranked: the schools by their effects among the level-3 draws
+  expect_equal(names(z$ranks), c("level 2", "level 3"))
+  r3 <- z$ranks[["level 3"]]; U <- do.call(rbind, b3$u_draws)
+  expect_equal(nrow(r3), b3$design$K); expect_equal(mean(r3$mean_rank), (b3$design$K + 1) / 2)
+  u3 <- colMeans(U[, b3$design$J + seq_len(b3$design$K)])
+  expect_equal(sort(r3$effect), sort(unname(u3)))
   r <- function(k) read.csv(x(paste0("sim_hcm3_", k, ".csv")))
   d <- hlm_data_crossed(r("l1"), r("rows"), r("cols"), row_id = "studid", col_id = "tid", clusters = r("clusters"), cluster_id = "schid")
   s <- hlm_model_crossed(d, "y") |> level1_crossed("year") |>
     level2_crossed("year", row_random = TRUE, col_random = FALSE) |> level3_crossed("intercept", random = TRUE)
   f <- run_crossed(bayesian(s, chains = 2, iter = 200, warmup = 200, seed = 2))
-  zx <- bayes_derived(f)
+  zx <- bayes_derived(f); ax <- do.call(rbind, f$draws)
   expect_true(all(c("SD(INTRCPT/THETA), rows", "SD(INTRCPT/THETA), columns", "SD(INTRCPT/THETA), clusters") %in% zx$table$parameter))
-  expect_false(any(grepl("ICC|R2", zx$table$parameter)))            # the rows have a random slope too
-  expect_null(zx$ranks)
+  # the rows' intercept variance (they have a random slope too) over all three and sigma^2
+  ti <- ax[, c("tau_row[INTRCPT/THETA,INTRCPT/THETA]", "tau_col[INTRCPT/THETA,INTRCPT/THETA]", "tau_clus[INTRCPT/THETA,INTRCPT/THETA]")]
+  expect_equal(zx$table$mean[zx$table$parameter == "ICC, rows"], mean(ti[, 1] / (rowSums(ti) + ax[, "sigma2"])))
+  # R2 at one draw: var(X gamma) and the mean over records of z'Tz, from the design's Z columns
+  f1 <- f; f1$draws <- list(f$draws[[1]][1, , drop = FALSE]); z1 <- bayes_derived(f1); a1 <- f1$draws[[1]][1, ]
+  X <- f$design$X; Z <- as.matrix(f$design$Zall); vf <- var(drop(X %*% a1[seq_len(ncol(X))]))
+  R <- f$xc_facs$row$U; C <- f$xc_facs$col$U
+  Tr <- matrix(a1[c("tau_row[INTRCPT/THETA,INTRCPT/THETA]", "tau_row[YEAR/THETA,INTRCPT/THETA]", "tau_row[YEAR/THETA,INTRCPT/THETA]", "tau_row[YEAR/THETA,YEAR/THETA]")], 2)
+  zr <- cbind(rowSums(Z[, 1:R]), rowSums(Z[, R + 1:R]))     # each record's row-effect covariates (one row each)
+  vr <- mean(rowSums((zr %*% Tr) * zr)) + mean(rowSums(Z[, 2 * R + 1:C]^2)) * a1[["tau_col[INTRCPT/THETA,INTRCPT/THETA]"]] +
+        mean(rowSums(Z[, 2 * R + C + seq_len(f$xc_facs$clus$U)]^2)) * a1[["tau_clus[INTRCPT/THETA,INTRCPT/THETA]"]]
+  expect_equal(z1$table$mean[z1$table$parameter == "R2, marginal (fixed effects)"], unname(vf / (vf + vr + a1[["sigma2"]])))
+  expect_equal(names(zx$ranks), c("rows", "columns", "clusters"))
+  expect_equal(nrow(zx$ranks$clusters), f$xc_facs$clus$U)
+  expect_equal(sort(zx$ranks$rows$unit), sort(as.character(f$xc_facs$row$ids)))
+})
+
+test_that("bayes_factors(): the Savage-Dickey ratio with a normal likelihood", {
+  skip_if_not(.use_rust())
+  x <- function(f) system.file("extdata", f, package = "hlmsteps")
+  d <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+  s <- hlm_model(d, "mathach") |> level1("ses", "group") |> level2("intercept", c("meanses", "sector"), random = TRUE)
+  b <- run_model(bayesian(s, chains = 2, iter = 300, warmup = 300, seed = 4))
+  bf <- bayes_factors(b); a <- do.call(rbind, b$draws)
+  expect_true(is.na(bf$bf10[1]))                                    # the intercept isn't tested
+  # with the test prior the fit's own, BF01 is the posterior density at 0 over the prior's
+  g <- b$priors$gamma_sd; k <- 3; m <- mean(a[, k]); v <- var(a[, k])
+  b1 <- bayes_factors(b, prior_sd = g)
+  expect_equal(1 / b1$bf10[k], dnorm(0, m, sqrt(v)) / dnorm(0, 0, g))
+  # the default: r times sd(y) over the predictor's SD
+  expect_equal(bf$prior_sd[k], 0.5 * sd(b$design$y) / sd(b$design$X[, k]))
+  # a wider prior favours H0 more; one-sided Bayes factors average to the two-sided one
+  expect_lt(bayes_factors(b, r = 5)$bf10[k], bf$bf10[k])
+  expect_equal((bf$bf_plus + bf$bf_minus)[k] / 2, bf$bf10[k])
+  expect_equal(bf$p_h1, bf$bf10 / (1 + bf$bf10))
 })

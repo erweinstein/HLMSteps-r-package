@@ -1011,8 +1011,11 @@ serve <- function(input = file("stdin"), output = stdout()) {
           }
           # derived quantities, unit rankings and the draws for trace and rank plots (Dec 18)
           dv <- bayes_derived(b)
+          bf <- tryCatch(bayes_factors(b), error = function(e) NULL)
           derived <- list(table = if (!is.null(dv$table)) tab(dv$table), notes = as.list(dv$notes), trace = dv$trace,
-                          ranks = if (!is.null(dv$ranks)) list(rows = tab(dv$ranks), draws = attr(dv$ranks, "draws"), top = attr(dv$ranks, "top")))
+                          bf = if (!is.null(bf)) list(rows = tab(bf), r = attr(bf, "r"), outcome_scale = attr(bf, "outcome_scale"), gamma_sd = attr(bf, "gamma_sd")),
+                          ranks = unname(lapply(names(dv$ranks), function(k) { r <- dv$ranks[[k]]
+                            list(label = k, rows = tab(r), draws = attr(r, "draws"), top = attr(r, "top")) })))
           list(fixed = tab(b$fixed), variance = tab(vc), engine = b$engine, seconds = .or(b$seconds, NA), ic = ic, ppc = ppc,
                derived = derived, text = utils::capture.output(print(b)))
         },
