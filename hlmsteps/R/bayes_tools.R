@@ -520,22 +520,22 @@ print.hlm_prior_sensitivity <- function(x, digits = 4, ...) {
 #' Derived quantities, unit rankings and trace draws from a Bayesian fit
 #'
 #' Posterior summaries of quantities computed draw by draw from a [bayesian()] fit of a
-#' two- or three-level (or two-way cross-classified) model (for HCM3, HLMHCM and
-#' multiple-membership models, the standard deviations, and the intraclass correlations
-#' where each classification has a random intercept alone):
+#' two- or three-level, cross-classified (HCM2, HCM3, HLMHCM) or multiple-membership
+#' model, level by level (classification by classification):
 #' \itemize{
 #'   \item each random coefficient's standard deviation and the correlations among the
 #'     random coefficients at each level;
-#'   \item intraclass correlations: each level's intercept variance over the intercept
-#'     variances and the level-1 variance (\eqn{\pi^2/3} on the latent scale of a logistic
+#'   \item intraclass correlations: each level's intercept variance over all the levels'
+#'     intercept variances and the level-1 variance (\eqn{\pi^2/3} on the latent scale of a logistic
 #'     model; none for Poisson outcomes), as at predictors of 0;
 #'   \item \eqn{R^2} as Nakagawa, Johnson & Schielzeth (2017) define it, with Johnson's
 #'     (2014) extension to random slopes: the variance of the fixed part
 #'     \eqn{X\gamma} (marginal \eqn{R^2}), or of the fixed part and the random effects
 #'     (conditional), over the total with the level-1 variance (\eqn{\pi^2/3} for logistic
 #'     models); the random effects' variance is the mean over records of
-#'     \eqn{z_i' T z_i}, at each level;
-#'   \item the level-2 units' ranks by their intercept's random effect (Laird & Louis,
+#'     \eqn{z_i' T z_i}, at each level (with multiple membership or HCM3's cumulative
+#'     effects, summed over the units a record belongs to);
+#'   \item the units' ranks at each level with a random intercept, by that random effect (Laird & Louis,
 #'     1989; Goldstein & Spiegelhalter, 1996): each kept draw's ranks (1 for the largest),
 #'     with each unit's mean rank, 95\% interval of ranks and the probability of being in
 #'     the top tenth.
@@ -543,7 +543,8 @@ print.hlm_prior_sensitivity <- function(x, digits = 4, ...) {
 #' @param fit a fit from [bayesian()].
 #' @param trace_max at most this many draws per chain for `trace` (evenly thinned).
 #' @return a list: `table` (parameter, mean, sd, lower, median, upper, rhat, ess,
-#'   ess_tail), `ranks` (or NULL), `trace` (the thinned draws of each parameter, chain by
+#'   ess_tail), `ranks` (a list of data frames named by level or classification, such as
+#'   "level 2" or "rows", with attributes `draws` and `top`; or NULL), `trace` (the thinned draws of each parameter, chain by
 #'   chain) and `notes`.
 #' @details Not given for HMLM fits, t-distributed random effects (ICCs and \eqn{R^2}),
 #'   sampling weights or missing data drawn in the sampler (\eqn{R^2} and ranks), or
