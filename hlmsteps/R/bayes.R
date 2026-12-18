@@ -332,7 +332,7 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
   }
   draw_a <- function(Tm, tp) { if (tp$type != "huangwand") return(NULL); Ti <- chol2inv(chol(Tm))
     1 / stats::rgamma(length(tp$A), (tp$nu + nrow(Tm)) / 2, tp$nu * diag(Ti) + 1 / tp$A^2) }
-  nkeep <- floor(st$iter / st$thin); out <- vector("list", st$chains); uout <- vector("list", st$chains)
+  nkeep <- floor(st$iter / st$thin); out <- vector("list", st$chains); uout <- vector("list", st$chains); rbout <- vector("list", st$chains)
   ukeep_every <- max(1L, ceiling(nkeep * st$chains / max(1, st$keep_u)))
   g0 <- if (logit) tryCatch(stats::glm.fit(X, cbind(y, nt - y), family = stats::binomial())$coefficients, error = function(e) rep(0, p))
         else if (pois) tryCatch(stats::glm.fit(X, y, family = stats::poisson(), offset = if (length(off)) off else NULL)$coefficients, error = function(e) rep(0, p))
@@ -352,15 +352,21 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
     a2 <- if (q2 && tp2$type == "huangwand") tp2$A^2 else NULL; a3 <- if (q3 && tp3$type == "huangwand") tp3$A^2 else NULL
     keep <- matrix(NA_real_, nkeep, p + (!logit) + q2 * (q2 + 1) / 2 + q3 * (q3 + 1) / 2)
     ukeep <- matrix(NA_real_, 0, n2 + n3)
+    # the fixed effects' conditional posterior moments at each kept draw, with the random
+    # effects integrated out (for the Rao-Blackwellized Bayes factors; bayes_factors())
+    rbk <- matrix(NA_real_, nkeep, 2 * p)
+    Ep <- Matrix::sparseMatrix(i = seq_len(p), j = seq_len(p), x = 1, dims = c(m, p))
     L <- NULL; k <- 0; eta <- drop(X %*% g0)
     for (it in seq_len(st$warmup + st$iter)) {
+      keepit <- it > st$warmup && (it - st$warmup) %% st$thin == 0
       if (!is.null(gst)) {
         # Rust (src/rust/src/gibbs.rs): the same conditional draw, by perturbation,
         # with the sparse Cholesky pattern of Q found once
         if (logit) { w <- rpolyagamma(nt, eta); wr <- kap } else { w <- rep(1 / s2, N); wr <- y / s2 }
-        dr <- .Call("wrap__rs_gibbs_draw", gst, w, wr, if (q2) as.numeric(solve(T2)) else numeric(0),
+        dr <- .Call(if (keepit && !pois) "wrap__rs_gibbs_draw_m" else "wrap__rs_gibbs_draw", gst, w, wr, if (q2) as.numeric(solve(T2)) else numeric(0),
                     if (q3) as.numeric(solve(T3)) else numeric(0), PACKAGE = "hlmsteps")
         th <- dr$theta; eta <- dr$eta
+        if (!is.null(dr$rb)) rbk[k + 1L, ] <- dr$rb
       } else {
         P <- Matrix::bdiag(c(list(Matrix::Diagonal(p, 1 / pr$gamma_sd^2)),
                              if (q2) list(kronecker(Matrix::Matrix(solve(T2) + 1e-300), Matrix::Diagonal(J))),
@@ -371,6 +377,7 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
         } else { Q <- Matrix::forceSymmetric(CtC / s2 + P); rhs <- Cty / s2 }
         L <- if (is.null(L)) Matrix::Cholesky(Q, LDL = FALSE, perm = TRUE) else Matrix::update(L, Q)
         mu <- Matrix::solve(L, rhs, system = "A")
+        if (keepit && !pois) rbk[k + 1L, ] <- c(as.numeric(mu)[seq_len(p)], diag(as.matrix(Matrix::solve(L, Ep, system = "A"))[seq_len(p), , drop = FALSE]))
         z <- stats::rnorm(m)
         th <- as.numeric(mu) + as.numeric(Matrix::solve(L, Matrix::solve(L, z, system = "Lt"), system = "Pt"))
         eta <- as.numeric(C %*% th)
@@ -380,15 +387,15 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
               else if (identical(pr$sigma, "uniform_var")) 1 / stats::rgamma(1, (N - 2) / 2, sum(e^2) / 2) else 1 / stats::rgamma(1, pr$sigma[1] + N / 2, pr$sigma[2] + sum(e^2) / 2) }
       if (q2) { T2 <- draw_T(unit_mat(th[i2], q2, J), q2, J, tp2, ps$S2, a2); a2 <- draw_a(T2, tp2) }
       if (q3) { T3 <- draw_T(unit_mat(th[i3], q3, K), q3, K, tp3, ps$S3, a3); a3 <- draw_a(T3, tp3) }
-      if (it > st$warmup && (it - st$warmup) %% st$thin == 0) {
+      if (keepit) {
         k <- k + 1
         keep[k, ] <- c(th[seq_len(p)], if (!logit) s2, if (q2) T2[lower.tri(T2, TRUE)], if (q3) T3[lower.tri(T3, TRUE)])
         if (k %% ukeep_every == 0) ukeep <- rbind(ukeep, th[c(i2, i3)])
       }
     }
-    out[[ch]] <- keep; uout[[ch]] <- ukeep
+    out[[ch]] <- keep; uout[[ch]] <- ukeep; rbout[[ch]] <- if (pois) matrix(0, 0, 2 * p) else rbk
   }
-  list(draws = out, u = uout, u_every = ukeep_every)
+  list(draws = out, u = uout, u_every = ukeep_every, rb = rbout)
 }
 
 # engine = "rust": the whole sampler in Rust (src/rust/src/sampler.rs). The same
@@ -480,7 +487,7 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
   lam <- NULL
   if (tnu > 0) { lm <- Reduce(`+`, r$lambda) / length(r$lambda)
     lam <- list(level2 = if (q2) lm[seq_len(J)], level3 = if (q3) lm[J * (q2 > 0) + seq_len(K)]) }
-  list(draws = r$draws, u = r$u, u_every = ukeep_every, chain_seconds = r$seconds, accept = acc, lambda = lam)
+  list(draws = r$draws, u = r$u, u_every = ukeep_every, chain_seconds = r$seconds, accept = acc, lambda = lam, rb = r$rb)
 }
 
 # Directions in which a fixed effect and one random coefficient of a level can move together
@@ -671,7 +678,7 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
               method = "Bayes", engine = engine, family = fam, n = length(d$y), J = d$J, K = if (three) d$K else NA,
               summary = summ, fixed = fx, draws = draws, priors = pr, prior_scale = ps[c("S2", "S3")], ml = ps$fit,
               settings = st, jags_code = res$code, seconds = as.numeric(Sys.time() - t0, units = "secs"),
-              u_draws = res$u, u_every = res$u_every, accept = res$accept, lambda = res$lambda, design = d[c("X", "Z2", "Z3", "g2", "g3", "J", "K", "y")],
+              u_draws = res$u, u_every = res$u_every, rb = res$rb, accept = res$accept, lambda = res$lambda, design = d[c("X", "Z2", "Z3", "g2", "g3", "J", "K", "y")],
               trials = if (fam == "binomial") .trials(spec, d$b) else NULL, offset = if (fam == "poisson") .offset(spec, d$b) else NULL)
   fit$df <- if (isTRUE(d$crossed)) d$b$df else tryCatch(.fixed_df(c(fit, list(method = "ML"))), error = function(e) rep(NA, p))
   if (!is.null(hm)) {

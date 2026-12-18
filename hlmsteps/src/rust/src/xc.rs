@@ -55,6 +55,9 @@ pub struct XcOut {
     pub nu: usize,
     pub accept: Vec<f64>,
     pub seconds: f64,
+    /// the fixed effects' conditional posterior means and variances at each kept iteration
+    /// (as ChainOut::rb), nkeep x 2p row-major
+    pub rb: Vec<f64>,
 }
 
 fn softplus(x: f64) -> f64 {
@@ -154,6 +157,7 @@ pub fn xc_chain(st: &GibbsState, sp: &XcSpec, init: &XcInit) -> Result<XcOut, St
     let nkeep = sp.iter / sp.thin;
     let mut keep = Vec::with_capacity(nkeep * ncol);
     let mut ukeep = Vec::new();
+    let mut rb: Vec<f64> = Vec::new();
     let mut nu = 0usize;
     let mut s2 = init.s2;
     let mut ts = init.t.clone();
@@ -196,6 +200,12 @@ pub fn xc_chain(st: &GibbsState, sp: &XcSpec, init: &XcInit) -> Result<XcOut, St
         let t2i = tinv.first().unwrap_or(&empty);
         let t3i = tinv.get(1).unwrap_or(&empty);
         st.draw_into(&mut ws, &w, &wr, t2i, t3i, &mut rng)?;
+        if it > sp.warmup && (it - sp.warmup) % sp.thin == 0 {
+            let at = rb.len();
+            rb.resize(at + 2 * p, 0.0);
+            let (c, v) = rb[at..].split_at_mut(p);
+            st.fixed_moments(&mut ws, &wr, c, v);
+        }
         // theta is taken out of the workspace for this iteration and put back at its end
         let mut th = std::mem::take(&mut ws.theta);
         eta.copy_from_slice(&ws.eta);
@@ -389,7 +399,7 @@ pub fn xc_chain(st: &GibbsState, sp: &XcSpec, init: &XcInit) -> Result<XcOut, St
         ws.theta = th;
     }
     let accept = (0..nf).map(|f| if nprop[f] > 0.0 { nacc[f] / nprop[f] } else { f64::NAN }).collect();
-    Ok(XcOut { keep, ncol, nkeep: kept, u: ukeep, nu, accept, seconds: t0.elapsed().as_secs_f64() })
+    Ok(XcOut { keep, ncol, nkeep: kept, u: ukeep, nu, accept, seconds: t0.elapsed().as_secs_f64(), rb })
 }
 
 pub fn xc_run(st: &GibbsState, sp: &XcSpec, inits: &[XcInit], cores: usize) -> Vec<Result<XcOut, String>> {

@@ -1012,8 +1012,29 @@ serve <- function(input = file("stdin"), output = stdout()) {
           # derived quantities, unit rankings and the draws for trace and rank plots (Dec 18)
           dv <- bayes_derived(b)
           bf <- tryCatch(bayes_factors(b), error = function(e) NULL)
+          bfj <- NULL
+          if (!is.null(bf)) {
+            # the Rao-Blackwellized Bayes factors also at each r of a grid, for the app's prior-SD box
+            grid <- c(0.1, 0.2, 0.3, 0.5, 0.7, 1, 1.5, 2, 3)
+            rows <- tab(bf)
+            st_rb <- if (attr(bf, "n_rb") > 0) .bf_rb_stats(b)
+            if (!is.null(st_rb)) {
+              lg <- function(x) if (is.finite(x)) x else NULL
+              for (i in seq_along(rows)) {
+                if (!is.finite(bf$log_bf10_rb[i])) next
+                z <- lapply(grid, function(r) .bf_rb_one(st_rb, i, r * attr(bf, "outcome_scale") / bf$sd_x[i], attr(bf, "gamma_sd")))
+                l10 <- vapply(z, function(a) a[["lbf"]], 1); pp <- vapply(z, function(a) a[["pplus"]], 1)
+                rows[[i]]$grid_log_bf10_rb <- lapply(l10, lg)
+                rows[[i]]$grid_log_bf_plus_rb <- lapply(l10 + log(2 * pp), lg)
+                rows[[i]]$grid_log_bf_minus_rb <- lapply(l10 + log(2 * (1 - pp)), lg)
+                rows[[i]]$grid_ess_rb <- lapply(vapply(z, function(a) a[["ess"]], 1), lg)
+              }
+            }
+            bfj <- list(rows = rows, r = attr(bf, "r"), outcome_scale = attr(bf, "outcome_scale"), gamma_sd = attr(bf, "gamma_sd"),
+                        grid = grid, n_rb = attr(bf, "n_rb"))
+          }
           derived <- list(table = if (!is.null(dv$table)) tab(dv$table), notes = as.list(dv$notes), trace = dv$trace,
-                          bf = if (!is.null(bf)) list(rows = tab(bf), r = attr(bf, "r"), outcome_scale = attr(bf, "outcome_scale"), gamma_sd = attr(bf, "gamma_sd")),
+                          bf = bfj,
                           ranks = unname(lapply(names(dv$ranks), function(k) { r <- dv$ranks[[k]]
                             list(label = k, rows = tab(r), draws = attr(r, "draws"), top = attr(r, "top")) })))
           list(fixed = tab(b$fixed), variance = tab(vc), engine = b$engine, seconds = .or(b$seconds, NA), ic = ic, ppc = ppc,

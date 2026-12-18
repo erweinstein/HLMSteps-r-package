@@ -224,6 +224,11 @@ impl GibbsState {
         self.col[r.clone()].iter().copied().zip(self.cval[r].iter().copied())
     }
 
+    /// number of fixed effects
+    pub fn n_fixed(&self) -> usize {
+        self.p
+    }
+
     pub fn workspace(&self) -> Workspace {
         Workspace {
             val: vec![0.0; self.sym.row_idx().len()],
@@ -320,8 +325,29 @@ impl GibbsState {
         let v = match which {
             Vec2::Theta => &mut ws.theta,
             Vec2::Mean => &mut ws.mean,
+            Vec2::Tmp => &mut ws.tmp,
         };
         llt.solve_in_place_with_conj(Conj::No, MatMut::from_column_major_slice_mut(v, self.m, 1), Par::Seq, MemStack::new(&mut ws.buf));
+    }
+
+    /// The fixed effects' conditional posterior given the case weights w, the variance
+    /// components (and t effects' lambdas) with the random effects integrated out, from the
+    /// factor already in ws: its mean (Q^-1 C' wr)[..p] into c and its variances
+    /// diag(Q^-1)[..p] into v. Averaged over the draws, these give the Rao-Blackwellized
+    /// Savage-Dickey Bayes factors (Gelfand & Smith, 1990; Morey et al., 2011). Uses ws.tmp.
+    pub fn fixed_moments(&self, ws: &mut Workspace, wr: &[f64], c: &mut [f64], v: &mut [f64]) {
+        let p = self.p;
+        let mut t = std::mem::take(&mut ws.tmp);
+        self.crossprod(wr, &mut t);
+        ws.tmp = t;
+        self.solve(ws, Vec2::Tmp);
+        c[..p].copy_from_slice(&ws.tmp[..p]);
+        for k in 0..p {
+            ws.tmp.iter_mut().for_each(|x| *x = 0.0);
+            ws.tmp[k] = 1.0;
+            self.solve(ws, Vec2::Tmp);
+            v[k] = ws.tmp[k];
+        }
     }
 
     /// log |Q| from the factor in ws
@@ -512,6 +538,7 @@ impl GibbsState {
 pub enum Vec2 {
     Theta,
     Mean,
+    Tmp,
 }
 
 /// HLMSTEPS_GIBBS_PERTURB (any value) selects the perturbation draw, read once

@@ -60,7 +60,7 @@
   ntau <- sum(vapply(facs, function(f) f$q * (f$q + 1) / 2, 1))
   g0 <- if (logit) tryCatch(stats::glm.fit(X, cbind(y, nt - y), family = stats::binomial())$coefficients, error = function(e) rep(0, p)) else rep(0, p)
   g0[!is.finite(g0)] <- 0
-  out <- vector("list", st$chains); uout <- vector("list", st$chains); accl <- vector("list", st$chains)
+  out <- vector("list", st$chains); uout <- vector("list", st$chains); accl <- vector("list", st$chains); rbout <- vector("list", st$chains)
   engine <- if (identical(st$engine, "gibbs") || (identical(st$engine, "auto") && !.use_rust())) "gibbs" else "rust"
   if (engine == "rust") {
     # the same sampler in Rust (src/rust/src/xc.rs); starting values drawn as below
@@ -83,7 +83,7 @@
                as.numeric(unlist(lapply(tps, function(tp) if (tp$type == "huangwand") tp$A^2))),
                isTRUE(st$interweave), as.integer(st$warmup), as.integer(st$iter), as.integer(st$thin), as.integer(ukeep_every),
                cat_("seed"), cat_("s2"), cat_("T"), cat_("a"), rep(drop(X %*% g0), st$chains), .cores(), PACKAGE = "hlmsteps")
-    out <- r$draws; uout <- r$u; accl <- lapply(r$accept, function(a) stats::setNames(a, names(facs)))
+    out <- r$draws; uout <- r$u; rbout <- r$rb; accl <- lapply(r$accept, function(a) stats::setNames(a, names(facs)))
   } else for (ch in seq_len(st$chains)) {
     set.seed(st$seed + ch)
     s2 <- if (logit) 1 else stats::var(y) * stats::runif(1, 0.3, 1)
@@ -91,14 +91,18 @@
     as_ <- lapply(tps, function(tp) if (tp$type == "huangwand") tp$A^2)
     keep <- matrix(NA_real_, nkeep, p + (!logit) + ntau); ukeep <- matrix(NA_real_, 0, sum(nf))
     L <- NULL; k <- 0; eta <- drop(X %*% g0); nacc_ <- nprop_ <- numeric(length(facs))
+    rbk <- matrix(NA_real_, nkeep, 2 * p); Ep <- Matrix::sparseMatrix(i = seq_len(p), j = seq_len(p), x = 1, dims = c(mm, p))
     for (it in seq_len(st$warmup + st$iter)) {
+      keepit <- it > st$warmup && (it - st$warmup) %% st$thin == 0
       P <- Matrix::bdiag(c(list(Matrix::Diagonal(p, 1 / pr$gamma_sd^2)),
                            lapply(seq_along(facs), function(f) kronecker(Matrix::Matrix(solve(Ts[[f]])), Matrix::Diagonal(facs[[f]]$U)))))
       if (logit) { om <- rpolyagamma(nt, eta); Q <- Matrix::forceSymmetric(Ct %*% (Matrix::Diagonal(x = om) %*% C) + P); rhs <- Ctk }
       else { Q <- Matrix::forceSymmetric(CtC / s2 + P); rhs <- Cty / s2 }
       L <- if (is.null(L)) Matrix::Cholesky(Q, LDL = FALSE, perm = TRUE) else Matrix::update(L, Q)
-      th <- as.numeric(Matrix::solve(L, rhs, system = "A")) +
-        as.numeric(Matrix::solve(L, Matrix::solve(L, stats::rnorm(mm), system = "Lt"), system = "Pt"))
+      mu <- as.numeric(Matrix::solve(L, rhs, system = "A"))
+      # the fixed effects' conditional moments with the random effects integrated out (bayes_factors())
+      if (keepit) rbk[k + 1L, ] <- c(mu[seq_len(p)], diag(as.matrix(Matrix::solve(L, Ep, system = "A"))[seq_len(p), , drop = FALSE]))
+      th <- mu + as.numeric(Matrix::solve(L, Matrix::solve(L, stats::rnorm(mm), system = "Lt"), system = "Pt"))
       eta <- as.numeric(C %*% th)
       if (!logit) { ss <- sum((y - eta)^2)
         s2 <- if (identical(pr$sigma, "uniform")) 1 / stats::rgamma(1, (N - 1) / 2, ss / 2)
@@ -158,13 +162,13 @@
         Ts[[f]] <- draw_T(matrix(th[idx[[f]]], facs[[f]]$U, facs[[f]]$q), facs[[f]]$q, facs[[f]]$U, tps[[f]], S[[f]], as_[[f]])
         as_[[f]] <- draw_a(Ts[[f]], tps[[f]])
       }
-      if (it > st$warmup && (it - st$warmup) %% st$thin == 0) {
+      if (keepit) {
         k <- k + 1
         keep[k, ] <- c(th[seq_len(p)], if (!logit) s2, unlist(lapply(Ts, function(Tm) Tm[lower.tri(Tm, TRUE)])))
         if (k %% ukeep_every == 0) ukeep <- rbind(ukeep, th[-seq_len(p)])
       }
     }
-    out[[ch]] <- keep; uout[[ch]] <- ukeep; accl[[ch]] <- stats::setNames(nacc_ / pmax(nprop_, 1), names(facs))
+    out[[ch]] <- keep; uout[[ch]] <- ukeep; rbout[[ch]] <- rbk; accl[[ch]] <- stats::setNames(nacc_ / pmax(nprop_, 1), names(facs))
   }
   ltlab <- function(lab) { q <- length(lab); ij <- which(lower.tri(diag(q), TRUE), arr.ind = TRUE); paste0(lab[ij[, 1]], ",", lab[ij[, 2]]) }
   nm <- c(colnames(X), if (!logit) "sigma2", unlist(lapply(names(facs), function(f) paste0(pfx[[f]], ltlab(facs[[f]]$names), "]"))))
@@ -185,7 +189,7 @@
               sigma2 = if (!logit) summ$mean[summ$parameter == "sigma2"] else NA, tau2 = e0, tau3 = e0,
               method = "Bayes", engine = engine, family = fam, n = N, J = NA, K = NA,
               summary = summ, fixed = fx, draws = draws, priors = pr, prior_scale = S, ml = ml, settings = st,
-              seconds = as.numeric(Sys.time() - t0, units = "secs"), u_draws = uout, u_every = ukeep_every, accept = if (isTRUE(st$interweave)) do.call(rbind, accl),
+              seconds = as.numeric(Sys.time() - t0, units = "secs"), u_draws = uout, u_every = ukeep_every, rb = rbout, accept = if (isTRUE(st$interweave)) do.call(rbind, accl),
               chain_seconds = if (engine == "rust") r$seconds,
               design = list(X = X, Z2 = matrix(0, N, 0), Z3 = matrix(0, N, 0), y = y, Zall = Zall, J = 0, K = 0),
               trials = if (fam == "binomial") nt else NULL, crossed = TRUE, xc = if (is_mm) "mm" else if (hh) "hlmhcm" else "hcm3", tau_prefix = unname(pfx),

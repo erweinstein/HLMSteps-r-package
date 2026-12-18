@@ -90,3 +90,50 @@ test_that("bayes_factors(): the Savage-Dickey ratio with a normal likelihood", {
   expect_equal((bf$bf_plus + bf$bf_minus)[k] / 2, bf$bf10[k])
   expect_equal(bf$p_h1, bf$bf10 / (1 + bf$bf10))
 })
+
+test_that("Rao-Blackwellized Bayes factors: the samplers' conditional moments", {
+  x <- function(f) system.file("extdata", f, package = "hlmsteps")
+  d <- hlm_data(read.csv(x("hsb1.csv")), read.csv(x("hsb2.csv")), id2 = "id")
+  s <- hlm_model(d, "mathach") |> level1("ses", "group") |> level2("intercept", c("meanses", "sector"), random = TRUE)
+  # at each kept draw (thin 1), the fixed effects' conditional posterior given the previous
+  # draw's sigma^2 and tau, with the random intercepts integrated out: GLS school by school
+  gls <- function(b, k) {
+    X <- b$design$X; y <- b$design$y; g <- b$design$g2; p <- ncol(X)
+    dr <- b$draws[[1]][k - 1, ]; s2 <- dr[["sigma2"]]; t <- dr[["tau2[INTRCPT,INTRCPT]"]]
+    A <- diag(1 / b$priors$gamma_sd^2, p); r <- numeric(p)
+    for (j in unique(g)) { i <- g == j; Xj <- X[i, , drop = FALSE]; yj <- y[i]; nj <- sum(i)
+      sx <- colSums(Xj); sy <- sum(yj); c_ <- t / (s2 + nj * t)
+      A <- A + (crossprod(Xj) - c_ * tcrossprod(sx)) / s2; r <- r + (crossprod(Xj, yj) - c_ * sx * sy) / s2 }
+    Ai <- solve(A); unname(c(drop(Ai %*% r), diag(Ai)))
+  }
+  check <- function(b) {
+    p <- ncol(b$design$X)
+    expect_equal(dim(b$rb[[1]]), c(40L, 2L * p))
+    for (k in c(2, 17, 40)) expect_equal(unname(b$rb[[1]][k, ]), gls(b, k), tolerance = 1e-8)
+  }
+  if (.use_rust()) {
+    check(run_model(bayesian(s, chains = 1, iter = 40, warmup = 10, seed = 3)))
+    check(run_model(bayesian(s, chains = 1, iter = 40, warmup = 10, seed = 3, engine = "gibbs")))
+  }
+  old <- options(hlmsteps.backend = "r"); on.exit(options(old))
+  br <- run_model(bayesian(s, chains = 1, iter = 40, warmup = 10, seed = 3)); check(br)
+  options(old)
+  skip_if_not(.use_rust())
+  b <- run_model(bayesian(s, chains = 2, iter = 300, warmup = 300, seed = 4))
+  bf <- bayes_factors(b); k <- 3
+  expect_equal(attr(bf, "n_rb"), 600L)
+  # with the fit's own prior the weights are all 1: the average conditional density at 0
+  g <- b$priors$gamma_sd; R <- do.call(rbind, b$rb); p <- ncol(b$design$X)
+  b1 <- bayes_factors(b, prior_sd = g)
+  expect_equal(b1$log_bf10_rb[k], dnorm(0, 0, g, log = TRUE) - log(mean(dnorm(0, R[, k], sqrt(R[, p + k])))))
+  expect_equal(b1$ess_rb[k], min(600, sum(dnorm(0, R[, k], sqrt(R[, p + k])))^2 / sum(dnorm(0, R[, k], sqrt(R[, p + k]))^2)))
+  # the same order as the normal approximation where 0 isn't far in the posterior's tail (here
+  # about 4 SDs out, where the mixture over the variance components has the heavier tail)
+  expect_lt(abs(bf$log_bf10_rb[k] - bf$log_bf10[k]), 1.5); expect_gt(bf$ess_rb[k], 100)
+  expect_equal((bf$bf_plus_rb + bf$bf_minus_rb)[k] / 2, bf$bf10_rb[k])
+  expect_true(all(bf$ess_rb[-1] <= 600))
+  # none for Poisson (its sampler's Metropolis steps have no such conditional)
+  sp <- hlm_model(d, "minority") |> outcome_distribution("poisson") |> level1("ses", "group") |> level2("intercept", "sector", random = TRUE)
+  bp <- run_model(bayesian(sp, chains = 1, iter = 50, warmup = 50, seed = 2))
+  expect_equal(attr(bayes_factors(bp), "n_rb"), 0L); expect_true(all(is.na(bayes_factors(bp)$bf10_rb)))
+})

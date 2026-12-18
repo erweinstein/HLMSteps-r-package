@@ -4,32 +4,54 @@
 \alias{bayes_factors}
 \title{Bayes factors for the fixed effects of a Bayesian fit}
 \usage{
-bayes_factors(fit, r = 0.5, prior_sd = NULL)
+bayes_factors(fit, r = 0.5, prior_sd = NULL, rb = TRUE)
 }
 \arguments{
 \item{fit}{a fit from \code{\link[=bayesian]{bayesian()}}.}
 \item{r}{the prior SD of the standardized effect (default 0.5).}
 \item{prior_sd}{the prior SD of each fixed effect, in its own units (recycled),
   in place of the default.}
+\item{rb}{compute the Rao-Blackwellized Bayes factors (when the fit allows).}
 }
 \value{
 a data frame: \code{parameter}, the posterior \code{mean} and \code{sd}, the predictor's
-  SD \code{sd_x}, the test prior's SD \code{prior_sd}, \code{bf10} (H1 against H0), \code{log_bf10},
+  SD \code{sd_x}, the test prior's SD \code{prior_sd}; \code{bf10} (H1 against H0), \code{log_bf10},
   \code{bf_plus} and \code{bf_minus} (H1 restricted to positive or negative values, against
-  H0) and \code{p_h1}, the posterior probability of H1 at prior odds of 1. Constant
-  columns (intercepts) get NA. NULL for HMLM, weighted and missing-data fits.
+  H0) and \code{p_h1} (the posterior probability of H1 at prior odds of 1) by the normal
+  approximation; and \code{bf10_rb}, \code{log_bf10_rb}, \code{bf_plus_rb}, \code{bf_minus_rb},
+  \code{p_h1_rb} and \code{ess_rb} by Rao-Blackwellization (NA where not available). Constant
+  columns (intercepts) get NA. The attribute \code{n_rb} is the number of draws averaged.
+  NULL for HMLM, weighted and missing-data fits.
 }
 \description{
 For each fixed effect, the Bayes factor for H1: gamma ~ N(0, s^2) against
 H0: gamma = 0, by the Savage-Dickey density ratio (Dickey, 1971; Wagenmakers,
-Lodewyckx, Kuriyal & Grasman, 2010) with the likelihood of gamma taken as normal
-(Dienes, 2014): its mean and variance are the posterior mean and variance with the
-fit's own N(0, gamma_sd^2) prior taken out, so the test prior can differ from the
-(much wider) prior the model was fitted with. By default s = r times the outcome's
-scale over the predictor's SD, that is, a normal prior with SD r on the
-standardized effect (the change in the outcome, in its SDs, for a 1-SD change in
-the predictor; on the logit scale the outcome's SD is pi/sqrt(3), on the log scale
-1). Bayes factors depend on that choice: a wider prior favours H0 more.
+Lodewyckx, Kuriyal & Grasman, 2010): the posterior density of gamma at 0 under H1
+over its prior density there. Two estimates:
+\describe{
+  \item{Rao-Blackwellized (\code{bf10_rb}; Gelfand & Smith, 1990; Morey, Rouder,
+    Pratte & Speckman, 2011)}{the posterior density at 0 is the average over the
+    kept draws of gamma's conditional posterior density at 0 given the sampler's
+    other blocks (the variance components, sigma^2 or the Polya-Gamma variables),
+    with the random effects integrated out. The Gibbs sampler keeps that conditional
+    (normal) mean and variance at each kept draw, from the same sparse factor as its
+    joint draw. A test prior other than the fit's own N(0, gamma_sd^2) is reached by
+    reweighting the draws by the ratio of the two priors' conditional marginal
+    likelihoods, both in closed form. Exact up to Monte Carlo error. \code{ess_rb} is the
+    effective number of draws behind the estimate (the smaller of the weights' and
+    the density terms' effective sample sizes): when 0 is far in the posterior's tail
+    a few draws dominate, and the value is only an order of magnitude (the evidence
+    is then extreme either way). Normal, Bernoulli and binomial outcomes fitted by
+    the Gibbs samplers (not Poisson or JAGS).}
+  \item{normal approximation (\code{bf10}; Dienes, 2014)}{gamma's likelihood taken as
+    normal: the posterior mean and variance with the fit's own prior taken out.
+    Quick, for any model, and close when the posterior is near normal.}
+}
+By default s = r times the outcome's scale over the predictor's SD, that is, a
+normal prior with SD r on the standardized effect (the change in the outcome, in its
+SDs, for a 1-SD change in the predictor; on the logit scale the outcome's SD is
+pi/sqrt(3), on the log scale 1). Bayes factors depend on that choice: a wider prior
+favours H0 more.
 }
 \references{
 Dickey, J. M. (1971). The weighted likelihood ratio, linear hypotheses on normal
@@ -38,6 +60,14 @@ location parameters. \emph{The Annals of Mathematical Statistics, 42}(1), 204--2
 
 Dienes, Z. (2014). Using Bayes to get the most out of non-significant results.
 \emph{Frontiers in Psychology, 5}, 781. \doi{10.3389/fpsyg.2014.00781}
+
+Gelfand, A. E., & Smith, A. F. M. (1990). Sampling-based approaches to calculating
+marginal densities. \emph{Journal of the American Statistical Association, 85}(410),
+398--409. \doi{10.1080/01621459.1990.10476213}
+
+Morey, R. D., Rouder, J. N., Pratte, M. S., & Speckman, P. L. (2011). Using MCMC
+chain outputs to efficiently estimate Bayes factors. *Journal of Mathematical
+Psychology, 55*(5), 368--378. \doi{10.1016/j.jmp.2011.06.004}
 
 Wagenmakers, E.-J., Lodewyckx, T., Kuriyal, H., & Grasman, R. (2010). Bayesian
 hypothesis testing for psychologists: A tutorial on the Savage--Dickey method.

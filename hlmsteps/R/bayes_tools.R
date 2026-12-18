@@ -681,24 +681,46 @@ bayes_derived <- function(fit, trace_max = 1000) {
 #'
 #' For each fixed effect, the Bayes factor for H1: gamma ~ N(0, s^2) against
 #' H0: gamma = 0, by the Savage-Dickey density ratio (Dickey, 1971; Wagenmakers,
-#' Lodewyckx, Kuriyal & Grasman, 2010) with the likelihood of gamma taken as normal
-#' (Dienes, 2014): its mean and variance are the posterior mean and variance with the
-#' fit's own N(0, gamma_sd^2) prior taken out, so the test prior can differ from the
-#' (much wider) prior the model was fitted with. By default s = r times the outcome's
-#' scale over the predictor's SD, that is, a normal prior with SD r on the
-#' standardized effect (the change in the outcome, in its SDs, for a 1-SD change in
-#' the predictor; on the logit scale the outcome's SD is pi/sqrt(3), on the log scale
-#' 1). Bayes factors depend on that choice: a wider prior favours H0 more.
+#' Lodewyckx, Kuriyal & Grasman, 2010): the posterior density of gamma at 0 under H1
+#' over its prior density there. Two estimates:
+#' \describe{
+#'   \item{Rao-Blackwellized (`bf10_rb`; Gelfand & Smith, 1990; Morey, Rouder,
+#'     Pratte & Speckman, 2011)}{the posterior density at 0 is the average over the
+#'     kept draws of gamma's conditional posterior density at 0 given the sampler's
+#'     other blocks (the variance components, sigma^2 or the Polya-Gamma variables),
+#'     with the random effects integrated out. The Gibbs sampler keeps that conditional
+#'     (normal) mean and variance at each kept draw, from the same sparse factor as its
+#'     joint draw. A test prior other than the fit's own N(0, gamma_sd^2) is reached by
+#'     reweighting the draws by the ratio of the two priors' conditional marginal
+#'     likelihoods, both in closed form. Exact up to Monte Carlo error. `ess_rb` is the
+#'     effective number of draws behind the estimate (the smaller of the weights' and
+#'     the density terms' effective sample sizes): when 0 is far in the posterior's tail
+#'     a few draws dominate, and the value is only an order of magnitude (the evidence
+#'     is then extreme either way). Normal, Bernoulli and binomial outcomes fitted by
+#'     the Gibbs samplers (not Poisson or JAGS).}
+#'   \item{normal approximation (`bf10`; Dienes, 2014)}{gamma's likelihood taken as
+#'     normal: the posterior mean and variance with the fit's own prior taken out.
+#'     Quick, for any model, and close when the posterior is near normal.}
+#' }
+#' By default s = r times the outcome's scale over the predictor's SD, that is, a
+#' normal prior with SD r on the standardized effect (the change in the outcome, in its
+#' SDs, for a 1-SD change in the predictor; on the logit scale the outcome's SD is
+#' pi/sqrt(3), on the log scale 1). Bayes factors depend on that choice: a wider prior
+#' favours H0 more.
 #'
 #' @param fit a fit from [bayesian()].
 #' @param r the prior SD of the standardized effect (default 0.5).
 #' @param prior_sd the prior SD of each fixed effect, in its own units (recycled),
 #'   in place of the default.
+#' @param rb compute the Rao-Blackwellized Bayes factors (when the fit allows).
 #' @return a data frame: `parameter`, the posterior `mean` and `sd`, the predictor's
-#'   SD `sd_x`, the test prior's SD `prior_sd`, `bf10` (H1 against H0), `log_bf10`,
+#'   SD `sd_x`, the test prior's SD `prior_sd`; `bf10` (H1 against H0), `log_bf10`,
 #'   `bf_plus` and `bf_minus` (H1 restricted to positive or negative values, against
-#'   H0) and `p_h1`, the posterior probability of H1 at prior odds of 1. Constant
-#'   columns (intercepts) get NA. NULL for HMLM, weighted and missing-data fits.
+#'   H0) and `p_h1` (the posterior probability of H1 at prior odds of 1) by the normal
+#'   approximation; and `bf10_rb`, `log_bf10_rb`, `bf_plus_rb`, `bf_minus_rb`,
+#'   `p_h1_rb` and `ess_rb` by Rao-Blackwellization (NA where not available). Constant
+#'   columns (intercepts) get NA. The attribute `n_rb` is the number of draws averaged.
+#'   NULL for HMLM, weighted and missing-data fits.
 #' @references
 #' Dickey, J. M. (1971). The weighted likelihood ratio, linear hypotheses on normal
 #' location parameters. *The Annals of Mathematical Statistics, 42*(1), 204--223.
@@ -707,11 +729,19 @@ bayes_derived <- function(fit, trace_max = 1000) {
 #' Dienes, Z. (2014). Using Bayes to get the most out of non-significant results.
 #' *Frontiers in Psychology, 5*, 781. \doi{10.3389/fpsyg.2014.00781}
 #'
+#' Gelfand, A. E., & Smith, A. F. M. (1990). Sampling-based approaches to calculating
+#' marginal densities. *Journal of the American Statistical Association, 85*(410),
+#' 398--409. \doi{10.1080/01621459.1990.10476213}
+#'
+#' Morey, R. D., Rouder, J. N., Pratte, M. S., & Speckman, P. L. (2011). Using MCMC
+#' chain outputs to efficiently estimate Bayes factors. *Journal of Mathematical
+#' Psychology, 55*(5), 368--378. \doi{10.1016/j.jmp.2011.06.004}
+#'
 #' Wagenmakers, E.-J., Lodewyckx, T., Kuriyal, H., & Grasman, R. (2010). Bayesian
 #' hypothesis testing for psychologists: A tutorial on the Savage--Dickey method.
 #' *Cognitive Psychology, 60*(3), 158--189. \doi{10.1016/j.cogpsych.2009.12.001}
 #' @export
-bayes_factors <- function(fit, r = 0.5, prior_sd = NULL) {
+bayes_factors <- function(fit, r = 0.5, prior_sd = NULL, rb = TRUE) {
   d <- fit$design; X <- d$X
   weighted <- !is.null(fit$build$weights) || isTRUE(fit$weighted_nonnormal)
   if (!is.null(fit$hmlm) || weighted || !is.null(fit$missing) || is.null(X) || nrow(X) < 2) return(NULL)
@@ -732,6 +762,51 @@ bayes_factors <- function(fit, r = 0.5, prior_sd = NULL) {
   out <- data.frame(parameter = lab, mean = unname(m), sd = unname(sqrt(v)), sd_x = unname(sx), prior_sd = unname(s), bf10 = unname(exp(lbf)),
                     log_bf10 = unname(lbf), bf_plus = unname(exp(lbf) * 2 * pp), bf_minus = unname(exp(lbf) * 2 * (1 - pp)),
                     p_h1 = unname(stats::plogis(lbf)), stringsAsFactors = FALSE)
-  attr(out, "r") <- if (is.null(prior_sd)) r else NA_real_; attr(out, "outcome_scale") <- sy; attr(out, "gamma_sd") <- g
+  na <- rep(NA_real_, p)
+  out$bf10_rb <- na; out$log_bf10_rb <- na; out$bf_plus_rb <- na; out$bf_minus_rb <- na; out$p_h1_rb <- na; out$ess_rb <- na
+  n_rb <- 0L
+  if (isTRUE(rb)) {
+    st <- .bf_rb_stats(fit)
+    if (!is.null(st)) {
+      n_rb <- nrow(st$c)
+      for (k in which(is.finite(s))) { z <- .bf_rb_one(st, k, unname(s[k]), g)
+        out$log_bf10_rb[k] <- z[["lbf"]]; out$bf10_rb[k] <- exp(z[["lbf"]]); out$bf_plus_rb[k] <- exp(z[["lbf"]]) * 2 * z[["pplus"]]
+        out$bf_minus_rb[k] <- exp(z[["lbf"]]) * 2 * (1 - z[["pplus"]]); out$p_h1_rb[k] <- stats::plogis(z[["lbf"]]); out$ess_rb[k] <- z[["ess"]] }
+    }
+  }
+  attr(out, "r") <- if (is.null(prior_sd)) r else NA_real_; attr(out, "outcome_scale") <- sy; attr(out, "gamma_sd") <- g; attr(out, "n_rb") <- n_rb
   out
+}
+
+# For the Rao-Blackwellized Savage-Dickey ratio: the samplers keep, at each kept draw, the
+# fixed effects' conditional posterior means and variances given the Polya-Gamma variables
+# (logistic models) or sigma^2 (normal) and the variance components, with the random effects
+# integrated out (the fixed-effect block of Q^-1 C'W r and of Q^-1 from the same sparse factor
+# as the joint draw). fit$rb holds them per chain (draws x 2p: means, then variances).
+# NULL where the sampler doesn't keep them (Poisson, JAGS, older fits). The built-in engine
+# reads the same values in bayes_derived.rs.
+.bf_rb_stats <- function(fit) {
+  p <- ncol(fit$design$X)
+  rb <- Filter(function(z) length(z) && nrow(z) > 0, fit$rb)
+  if (!length(rb) || fit$family == "poisson") return(NULL)
+  R <- do.call(rbind, rb)
+  if (ncol(R) != 2 * p || anyNA(R) || nrow(R) != sum(vapply(fit$draws, nrow, 1))) return(NULL)
+  list(c = R[, seq_len(p), drop = FALSE], v = R[, p + seq_len(p), drop = FALSE])
+}
+
+# one fixed effect's Rao-Blackwellized Savage-Dickey Bayes factor for a N(0, s^2) test prior,
+# with the draws reweighted from the fit's N(0, g^2) prior (rank-one updates of A)
+.bf_rb_one <- function(st, k, s, g) {
+  ck <- unname(st$c[, k]); vk <- unname(st$v[, k]); dl <- 1 / s^2 - 1 / g^2
+  den <- 1 + dl * vk
+  lw <- -0.5 * log(den) - 0.5 * dl * ck^2 / den
+  m1 <- ck / den; v1 <- vk / den
+  lphi <- -0.5 * log(2 * pi * v1) - 0.5 * m1^2 / v1
+  lse <- function(x) { mx <- max(x); mx + log(sum(exp(x - mx))) }
+  ld0 <- lse(lw + lphi) - lse(lw)
+  w <- exp(lw - max(lw))
+  # the effective number of draws behind the estimate: the smaller of the weights' and the
+  # density terms' (Kish) effective sample sizes; few when the density at 0 is far in the tail
+  kish <- function(l) { e <- exp(l - max(l)); sum(e)^2 / sum(e^2) }
+  c(lbf = -0.5 * log(2 * pi * s^2) - ld0, pplus = sum(w * stats::pnorm(m1 / sqrt(v1))) / sum(w), ess = min(kish(lw), kish(lw + lphi)))
 }

@@ -153,6 +153,21 @@ fn rs_gibbs_draw(state: Robj, w: &[f64], wr: &[f64], t2i: &[f64], t3i: &[f64]) -
     Ok(list!(theta = th, eta = eta))
 }
 
+/// The same draw plus, for the Rao-Blackwellized Bayes factors, the fixed effects' conditional
+/// posterior means and variances with the random effects integrated out; list(theta, eta, rb)
+#[extendr]
+fn rs_gibbs_draw_m(state: Robj, w: &[f64], wr: &[f64], t2i: &[f64], t3i: &[f64]) -> Result<List> {
+    let st: ExternalPtr<gibbs::GibbsState> = state.try_into()?;
+    let mut rng = rng::RngScope::new();
+    let mut ws = st.workspace();
+    st.draw_into(&mut ws, w, wr, t2i, t3i, &mut rng).map_err(Error::Other)?;
+    let p = st.n_fixed();
+    let mut rb = vec![0.0; 2 * p];
+    let (c, v) = rb.split_at_mut(p);
+    st.fixed_moments(&mut ws, wr, c, v);
+    Ok(list!(theta = ws.theta, eta = ws.eta, rb = rb))
+}
+
 /// thread count from R: at least 1 (a negative i32 cast to usize would wrap to ~2^64)
 fn ncores(cores: i32) -> usize {
     cores.max(1) as usize
@@ -240,16 +255,20 @@ fn rs_gibbs_run(state: Robj, fam: i32, off: &[f64], px: bool, theta0: &[f64], y:
     let mut secs = Vec::new();
     let mut acc = Vec::new();
     let mut lams = Vec::new();
+    let mut rbs = Vec::new();
     for r in res {
         let o = r.map_err(Error::Other)?;
         draws.push(RMatrix::<f64>::new_matrix(o.nkeep, o.ncol, |r, c| o.keep[r * o.ncol + c]).into_robj());
+        let w = 2 * (p as usize);
+        let nr = o.rb.len().checked_div(w).unwrap_or(0);
+        rbs.push(RMatrix::<f64>::new_matrix(nr, w, |r, c| o.rb[r * w + c]).into_robj());
         let nue = o.ukeep.len().checked_div(o.nu).unwrap_or(0);
         us.push(RMatrix::<f64>::new_matrix(o.nu, nue, |r, c| o.ukeep[r * nue + c]).into_robj());
         secs.push(o.seconds);
         acc.push(o.accept);
         lams.push(o.lam);
     }
-    Ok(list!(draws = List::from_values(draws), u = List::from_values(us), seconds = secs, accept = List::from_values(acc), lambda = List::from_values(lams)))
+    Ok(list!(draws = List::from_values(draws), u = List::from_values(us), seconds = secs, accept = List::from_values(acc), lambda = List::from_values(lams), rb = List::from_values(rbs)))
 }
 
 /// Self-check of the factor draw (tests): with weights w and inverse taus, returns
@@ -387,15 +406,19 @@ fn rs_xc_run(logit: bool, y: &[f64], nt: &[i32], kap: &[f64], p: i32, ci: &[i32]
     }).collect();
     let res = xc::xc_run(&st, &sp, &inits, ncores(cores));
     let (mut draws, mut uu, mut acc, mut secs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut rbs = Vec::new();
     for r in res {
         let o = r.map_err(Error::Other)?;
         draws.push(RMatrix::<f64>::new_matrix(o.nkeep, o.ncol, |r, c| o.keep[r * o.ncol + c]).into_robj());
+        let w = 2 * (p as usize);
+        let nr = o.rb.len().checked_div(w).unwrap_or(0);
+        rbs.push(RMatrix::<f64>::new_matrix(nr, w, |r, c| o.rb[r * w + c]).into_robj());
         let wdt = o.u.len().checked_div(o.nu).unwrap_or(0);
         uu.push(RMatrix::<f64>::new_matrix(o.nu, wdt, |r, c| o.u[r * wdt + c]).into_robj());
         acc.push(o.accept.clone());
         secs.push(o.seconds);
     }
-    Ok(list!(draws = List::from_values(draws), u = List::from_values(uu), accept = List::from_values(acc), seconds = secs))
+    Ok(list!(draws = List::from_values(draws), u = List::from_values(uu), accept = List::from_values(acc), seconds = secs, rb = List::from_values(rbs)))
 }
 
 /// HMLM2's ML deviance pieces from the missing-data-pattern sums (R twin: .hm_dev_pat).
@@ -618,6 +641,7 @@ extendr_module! {
     fn rs_rpg;
     fn rs_gibbs_setup;
     fn rs_gibbs_draw;
+    fn rs_gibbs_draw_m;
     fn rs_gibbs_run;
     fn rs_gibbs_check;
     fn rs_unit_wls;

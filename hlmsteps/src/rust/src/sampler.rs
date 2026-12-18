@@ -157,6 +157,10 @@ pub struct ChainOut {
     /// t random effects: each unit's posterior mean lambda over the kept iterations
     /// (level-2 units, then level-3 units); small values mark outlying units
     pub lam: Vec<f64>,
+    /// at each kept iteration, the fixed effects' conditional posterior means and variances
+    /// given the weights and variance components (GibbsState::fixed_moments), nkeep x 2p
+    /// row-major (means, then variances); empty for the Metropolis-Hastings path
+    pub rb: Vec<f64>,
 }
 
 /// W ~ Wishart(df, S^-1), returned as W^-1 (an inverse-Wishart(df, S) draw), by Bartlett's decomposition
@@ -1223,6 +1227,7 @@ pub fn run_chain(st: &GibbsState, sp: &Spec, init: &Init) -> Result<ChainOut, St
     let mut keep = Vec::with_capacity(nkeep * ncol);
     let mut ukeep: Vec<f64> = Vec::new();
     let mut nu = 0usize;
+    let mut rb: Vec<f64> = Vec::new();
     let (mut s2, mut t2, mut t3, mut a2, mut a3) = (init.s2, init.t2.clone(), init.t3.clone(), init.a2.clone(), init.a3.clone());
     let mut eta = init.eta.clone();
     let mut ws = st.workspace();
@@ -1355,6 +1360,13 @@ pub fn run_chain(st: &GibbsState, sp: &Spec, init: &Init) -> Result<ChainOut, St
             }
             st.draw_into(&mut ws, &w, &wr, &inv(&t2, q2)?, &inv(&t3, q3)?, &mut rng)?;
             eta.copy_from_slice(&ws.eta);
+            // (an iteration to be kept: the fixed effects' conditional moments, from the same factor)
+            if it >= sp.warmup && (it + 1 - sp.warmup) % sp.thin == 0 && kept < nkeep {
+                let at = rb.len();
+                rb.resize(at + 2 * p, 0.0);
+                let (c, v) = rb[at..].split_at_mut(p);
+                st.fixed_moments(&mut ws, &wr, c, v);
+            }
         }
         let th = &mut ws.theta;
         if sp.fam == Family::Normal {
@@ -1471,7 +1483,7 @@ pub fn run_chain(st: &GibbsState, sp: &Spec, init: &Init) -> Result<ChainOut, St
         Vec::new()
     };
     let lam: Vec<f64> = lam_sum.iter().map(|v| v / kept.max(1) as f64).collect();
-    Ok(ChainOut { keep, nkeep, ncol, ukeep, nu, seconds: t0.elapsed().as_secs_f64(), accept, lam })
+    Ok(ChainOut { keep, nkeep, ncol, ukeep, nu, seconds: t0.elapsed().as_secs_f64(), accept, lam, rb })
 }
 
 /// Run the chains on a pool of `cores` threads; within a chain the Polya-Gamma draws
