@@ -701,12 +701,15 @@ bayes_derived <- function(fit, trace_max = 1000) {
 #'     a few draws dominate, and the value is only an order of magnitude (the evidence
 #'     is then extreme either way). Normal, Bernoulli and binomial outcomes fitted by
 #'     the Gibbs samplers (not Poisson or JAGS).}
-#'   \item{logspline (`bf10_ls`; Kooperberg & Stone, 1992; one of the estimates Morey et
-#'     al., 2011, compare)}{the posterior density at 0 estimated from the draws by
+#'   \item{logspline (`bf10_ls`; Kooperberg & Stone, 1992; the estimate Wagenmakers et
+#'     al., 2010, use)}{the posterior density at 0 estimated from the draws by
 #'     [logspline_fit()], the test prior reached by reweighting the draws by the ratio of
 #'     the two priors' densities. Given only when 0 lies between the smallest and the
-#'     largest draw: beyond them a density estimate extrapolates. Any model with draws of the
-#'     fixed effects.}
+#'     largest draw: beyond them a density estimate extrapolates. A cross-check, not the
+#'     estimate to report: in Morey et al.'s (2011) simulations it was biased toward H0 as
+#'     the evidence for H1 grew, by up to a factor of 10,000, even with 10,000 draws, where
+#'     the Rao-Blackwellized estimate stayed accurate. Any model with draws of the fixed
+#'     effects.}
 #'   \item{normal approximation (`bf10`; Dienes, 2014)}{gamma's likelihood taken as
 #'     normal: the posterior mean and variance with the fit's own prior taken out.
 #'     Quick, for any model, and close when the posterior is near normal.}
@@ -749,7 +752,8 @@ bayes_derived <- function(fit, trace_max = 1000) {
 #'
 #' Morey, R. D., Rouder, J. N., Pratte, M. S., & Speckman, P. L. (2011). Using MCMC
 #' chain outputs to efficiently estimate Bayes factors. *Journal of Mathematical
-#' Psychology, 55*(5), 368--378. \doi{10.1016/j.jmp.2011.06.004}
+#' Psychology, 55*(5), 368--378. \doi{10.1016/j.jmp.2011.06.004} (Corrigendum, 2017,
+#' *79*, 131, \doi{10.1016/j.jmp.2017.03.001})
 #'
 #' Wagenmakers, E.-J., Lodewyckx, T., Kuriyal, H., & Grasman, R. (2010). Bayesian
 #' hypothesis testing for psychologists: A tutorial on the Savage--Dickey method.
@@ -894,8 +898,8 @@ bayes_factors <- function(fit, r = 0.5, prior_sd = NULL, rb = TRUE, ls = TRUE) {
 #'
 #' Each parameter's marginal posterior density, estimated from its draws by logspline
 #' ([logspline_fit()]; Kooperberg & Stone, 1992; Stone et al., 1997): a smooth density whose
-#' log is a cubic spline with knots chosen by the data, the estimator Morey, Rouder, Pratte &
-#' Speckman (2011) compare for Savage--Dickey Bayes factors. The draws of all chains are
+#' log is a cubic spline with knots chosen by the data, the estimator Wagenmakers,
+#' Lodewyckx, Kuriyal & Grasman (2010) use for Savage--Dickey Bayes factors. The draws of all chains are
 #' pooled (evenly thinned to at most 4,000), centred at their median and scaled by their
 #' interquartile range before the fit (logspline's cubic basis loses precision on values far
 #' from 0 relative to their spread); a variance's density is fitted to the log of its draws
@@ -910,13 +914,13 @@ bayes_factors <- function(fit, r = 0.5, prior_sd = NULL, rb = TRUE, ls = TRUE) {
 #' Kooperberg, C., & Stone, C. J. (1992). Logspline density estimation for censored data.
 #' *Journal of Computational and Graphical Statistics, 1*(4), 301--328. \doi{10.2307/1390786}
 #'
-#' Morey, R. D., Rouder, J. N., Pratte, M. S., & Speckman, P. L. (2011). Using MCMC chain
-#' outputs to efficiently estimate Bayes factors. *Journal of Mathematical Psychology,
-#' 55*(5), 368--378. \doi{10.1016/j.jmp.2011.06.004}
-#'
 #' Stone, C. J., Hansen, M. H., Kooperberg, C., & Truong, Y. K. (1997). Polynomial splines
 #' and their tensor products in extended linear modeling. *The Annals of Statistics, 25*(4),
 #' 1371--1470. \doi{10.1214/aos/1031594728}
+#'
+#' Wagenmakers, E.-J., Lodewyckx, T., Kuriyal, H., & Grasman, R. (2010). Bayesian
+#' hypothesis testing for psychologists: A tutorial on the Savage--Dickey method.
+#' *Cognitive Psychology, 60*(3), 158--189. \doi{10.1016/j.cogpsych.2009.12.001}
 #' @export
 posterior_density <- function(fit, parameter = NULL, n = 101) {
   nm <- colnames(fit$draws[[1]]); if (is.null(parameter)) parameter <- nm
