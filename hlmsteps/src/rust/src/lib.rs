@@ -27,6 +27,8 @@ mod rng;
 mod sampler;
 mod units;
 mod prof;
+#[allow(dead_code)] // (the app uses all of it; R uses the fit, cdf and quantiles)
+mod logspline;
 #[cfg(test)]
 mod tests;
 
@@ -633,6 +635,54 @@ fn rs_pql_eb2(e: &[f64], z: &[f64], q: i32, w: &[f64], pw1: &[f64], pw2: &[f64],
     prof::pql_eb2(e, z, e.len(), q as usize, w, pw1, pw2, t2, s2, &us(ord), &us(ptr)).unwrap_or_default()
 }
 
+/// Logspline density estimation (logspline.rs, a port of the CRAN package logspline's
+/// algorithm; R twin .logspline_r()). bounds: (has lower, lower, has upper, upper). Returns
+/// list(code, message, knots, coef, logl (rows: knots, A/D, loglik), maxknots, penalty, mind,
+/// not_all); code 0 when it fitted.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rs_logspline(x: &[f64], bounds: &[f64], maxknots: i32, knots: &[f64], nknots: i32, penalty: f64, mind: i32) -> List {
+    let opt = logspline::LsOptions {
+        lbound: if bounds[0] > 0.5 { Some(bounds[1]) } else { None },
+        ubound: if bounds[2] > 0.5 { Some(bounds[3]) } else { None },
+        maxknots: maxknots.max(0) as usize,
+        knots: if knots.is_empty() { None } else { Some(knots.to_vec()) },
+        nknots: nknots.max(0) as usize,
+        penalty: if penalty >= 0.0 { Some(penalty) } else { None },
+        mind: if mind > 0 { Some(mind as usize) } else { None },
+    };
+    match logspline::logspline(x, &opt) {
+        Ok(f) => {
+            let mut coef = vec![f.coef_pol[0], f.coef_pol[1]];
+            coef.extend_from_slice(&f.coef_kts);
+            let nl = f.logl.len();
+            let lm = RMatrix::<f64>::new_matrix(nl, 3, |r, c| match c { 0 => f.logl[r].0 as f64, 1 => f.logl[r].1 as f64, _ => f.logl[r].2 });
+            list!(code = 0i32, message = "", knots = f.knots, coef = coef, logl = lm, maxknots = f.maxknots as i32, penalty = f.penalty,
+                  mind = f.mind as i32, not_all = f.not_all_fitted)
+        }
+        Err(e) => list!(code = e.code, message = e.message),
+    }
+}
+
+/// A logspline fit's distribution function (what = 1) or quantiles (what = 0) at q
+#[extendr]
+fn rs_logspline_pq(knots: &[f64], coef: &[f64], bounds: &[f64], q: &[f64], what: i32) -> Vec<f64> {
+    let f = logspline::Logspline {
+        knots: knots.to_vec(),
+        coef_pol: [coef[0], coef[1]],
+        coef_kts: coef[2..].to_vec(),
+        logl: Vec::new(),
+        maxknots: 0,
+        penalty: 0.0,
+        bound: (bounds[0] > 0.5, bounds[1], bounds[2] > 0.5, bounds[3]),
+        samples: 0,
+        range: (0.0, 0.0),
+        mind: 0,
+        not_all_fitted: false,
+    };
+    if what == 1 { f.cdf(q) } else { f.quantile(q) }
+}
+
 extendr_module! {
     mod hlmsteps;
     fn rs_ok;
@@ -659,4 +709,6 @@ extendr_module! {
     fn rs_snuts;
     fn rs_profile;
     fn rs_pql_eb2;
+    fn rs_logspline;
+    fn rs_logspline_pq;
 }

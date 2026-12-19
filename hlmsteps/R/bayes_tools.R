@@ -673,7 +673,10 @@ bayes_derived <- function(fit, trace_max = 1000) {
   # the draws for trace and rank plots, evenly thinned
   nk <- nrow(draws[[1]]); every <- max(1L, ceiling(nk / trace_max)); keep <- seq(1L, nk, by = every)
   lab <- nm; if (!is.null(fit$fixed$label)) lab[seq_len(nrow(fit$fixed))] <- fit$fixed$label
-  trace <- list(every = every, params = lapply(seq_along(nm), function(k) list(name = nm[k], label = lab[k], chains = lapply(draws, function(x) unname(x[keep, k])))))
+  trace <- list(every = every, params = lapply(seq_along(nm), function(k) {
+    v <- unlist(lapply(draws, function(x) unname(x[, k])))
+    list(name = nm[k], label = lab[k], chains = lapply(draws, function(x) unname(x[keep, k])), density = .ls_posterior(v, nm[k]))
+  }))
   list(table = if (length(rows)) do.call(rbind, rows) else NULL, ranks = if (length(ranks)) ranks, trace = trace, notes = notes)
 }
 
@@ -698,6 +701,12 @@ bayes_derived <- function(fit, trace_max = 1000) {
 #'     a few draws dominate, and the value is only an order of magnitude (the evidence
 #'     is then extreme either way). Normal, Bernoulli and binomial outcomes fitted by
 #'     the Gibbs samplers (not Poisson or JAGS).}
+#'   \item{logspline (`bf10_ls`; Kooperberg & Stone, 1992; one of the estimates Morey et
+#'     al., 2011, compare)}{the posterior density at 0 estimated from the draws by
+#'     [logspline_fit()], the test prior reached by reweighting the draws by the ratio of
+#'     the two priors' densities. Given only when 0 lies between the smallest and the
+#'     largest draw: beyond them a density estimate extrapolates. Any model with draws of the
+#'     fixed effects.}
 #'   \item{normal approximation (`bf10`; Dienes, 2014)}{gamma's likelihood taken as
 #'     normal: the posterior mean and variance with the fit's own prior taken out.
 #'     Quick, for any model, and close when the posterior is near normal.}
@@ -713,12 +722,14 @@ bayes_derived <- function(fit, trace_max = 1000) {
 #' @param prior_sd the prior SD of each fixed effect, in its own units (recycled),
 #'   in place of the default.
 #' @param rb compute the Rao-Blackwellized Bayes factors (when the fit allows).
+#' @param ls compute the logspline Bayes factors.
 #' @return a data frame: `parameter`, the posterior `mean` and `sd`, the predictor's
 #'   SD `sd_x`, the test prior's SD `prior_sd`; `bf10` (H1 against H0), `log_bf10`,
 #'   `bf_plus` and `bf_minus` (H1 restricted to positive or negative values, against
 #'   H0) and `p_h1` (the posterior probability of H1 at prior odds of 1) by the normal
 #'   approximation; and `bf10_rb`, `log_bf10_rb`, `bf_plus_rb`, `bf_minus_rb`,
-#'   `p_h1_rb` and `ess_rb` by Rao-Blackwellization (NA where not available). Constant
+#'   `p_h1_rb` and `ess_rb` by Rao-Blackwellization, and `bf10_ls` and `log_bf10_ls` by
+#'   logspline (NA where not available). Constant
 #'   columns (intercepts) get NA. The attribute `n_rb` is the number of draws averaged.
 #'   NULL for HMLM, weighted and missing-data fits.
 #' @references
@@ -733,6 +744,9 @@ bayes_derived <- function(fit, trace_max = 1000) {
 #' marginal densities. *Journal of the American Statistical Association, 85*(410),
 #' 398--409. \doi{10.1080/01621459.1990.10476213}
 #'
+#' Kooperberg, C., & Stone, C. J. (1992). Logspline density estimation for censored data.
+#' *Journal of Computational and Graphical Statistics, 1*(4), 301--328. \doi{10.2307/1390786}
+#'
 #' Morey, R. D., Rouder, J. N., Pratte, M. S., & Speckman, P. L. (2011). Using MCMC
 #' chain outputs to efficiently estimate Bayes factors. *Journal of Mathematical
 #' Psychology, 55*(5), 368--378. \doi{10.1016/j.jmp.2011.06.004}
@@ -741,7 +755,7 @@ bayes_derived <- function(fit, trace_max = 1000) {
 #' hypothesis testing for psychologists: A tutorial on the Savage--Dickey method.
 #' *Cognitive Psychology, 60*(3), 158--189. \doi{10.1016/j.cogpsych.2009.12.001}
 #' @export
-bayes_factors <- function(fit, r = 0.5, prior_sd = NULL, rb = TRUE) {
+bayes_factors <- function(fit, r = 0.5, prior_sd = NULL, rb = TRUE, ls = TRUE) {
   d <- fit$design; X <- d$X
   weighted <- !is.null(fit$build$weights) || isTRUE(fit$weighted_nonnormal)
   if (!is.null(fit$hmlm) || weighted || !is.null(fit$missing) || is.null(X) || nrow(X) < 2) return(NULL)
@@ -774,6 +788,13 @@ bayes_factors <- function(fit, r = 0.5, prior_sd = NULL, rb = TRUE) {
         out$bf_minus_rb[k] <- exp(z[["lbf"]]) * 2 * (1 - z[["pplus"]]); out$p_h1_rb[k] <- stats::plogis(z[["lbf"]]); out$ess_rb[k] <- z[["ess"]] }
     }
   }
+  # logspline: the posterior density at 0 from the draws (when 0 lies between the smallest
+  # and largest draw), the test prior reached by reweighting the draws by the priors' ratio
+  out$bf10_ls <- na; out$log_bf10_ls <- na
+  if (isTRUE(ls)) for (k in which(is.finite(s))) {
+    pr <- .bf_ls_prep(unname(all[, k]))
+    if (!is.null(pr)) { out$log_bf10_ls[k] <- .bf_ls_at(pr, unname(s[k]), g); out$bf10_ls[k] <- exp(out$log_bf10_ls[k]) }
+  }
   attr(out, "r") <- if (is.null(prior_sd)) r else NA_real_; attr(out, "outcome_scale") <- sy; attr(out, "gamma_sd") <- g; attr(out, "n_rb") <- n_rb
   out
 }
@@ -794,6 +815,25 @@ bayes_factors <- function(fit, r = 0.5, prior_sd = NULL, rb = TRUE) {
   list(c = R[, seq_len(p), drop = FALSE], v = R[, p + seq_len(p), drop = FALSE])
 }
 
+# one fixed effect's Savage-Dickey Bayes factor with the posterior density at 0 by logspline
+# (fitted to the draws under the fit's own N(0, g^2) prior): BF10 = phi(0; 0, g^2) E[w] / p(0)
+# with w the ratio N(gamma; 0, s^2) / N(gamma; 0, g^2) over the draws. NULL when 0 is outside
+# the draws or logspline fails. (The density by logspline_fit() of the thinned draws, as
+# posterior_density(); the average of w over all of them.)
+.bf_ls_prep <- function(v) {
+  v <- v[is.finite(v)]
+  if (!(min(v) < 0 && max(v) > 0)) return(NULL)
+  ld <- .ls_fit_std(.ls_draws(v))
+  if (is.null(ld)) return(NULL)
+  list(v = v, lp0 = ld(0))
+}
+.bf_ls_at <- function(pr, s, g) {
+  v <- pr$v
+  lw <- log(g) - log(s) - v^2 / (2 * s^2) + v^2 / (2 * g^2)
+  mx <- max(lw); le <- mx + log(sum(exp(lw - mx))) - log(length(v))
+  -0.5 * log(2 * pi * g^2) + le - pr$lp0
+}
+
 # one fixed effect's Rao-Blackwellized Savage-Dickey Bayes factor for a N(0, s^2) test prior,
 # with the draws reweighted from the fit's N(0, g^2) prior (rank-one updates of A)
 .bf_rb_one <- function(st, k, s, g) {
@@ -809,4 +849,85 @@ bayes_factors <- function(fit, r = 0.5, prior_sd = NULL, rb = TRUE) {
   # density terms' (Kish) effective sample sizes; few when the density at 0 is far in the tail
   kish <- function(l) { e <- exp(l - max(l)); sum(e)^2 / sum(e^2) }
   c(lbf = -0.5 * log(2 * pi * s^2) - ld0, pplus = sum(w * stats::pnorm(m1 / sqrt(v1))) / sum(w), ess = min(kish(lw), kish(lw + lphi)))
+}
+
+# A parameter's posterior density by logspline (logspline_fit()) from its pooled draws (chain
+# by chain, evenly thinned to at most 4,000), on 101 points from the smallest draw to the
+# largest; variances (sigma2 and the diagonal of each T) get a lower bound of 0. NULL when the
+# fit fails. The built-in engine's twin is in bayes_derived.rs.
+.ls_draws <- function(v) { n <- length(v); every <- max(1L, ceiling(n / 4000)); v[seq(1L, n, by = every)] }
+.ls_is_var <- function(name) name == "sigma2" || grepl("^[^[]+\\[([^,]+),\\1\\]$", name)
+# logspline on the draws centred at their median and scaled by their interquartile range
+# (order statistics, so both engines get the same numbers): its cubic basis loses precision,
+# and its knot search fails, on draws far from 0 relative to their spread (an intercept near
+# 12 with SD 0.2). Returns a function giving the log density on the draws' own scale.
+.ls_fit_std <- function(v, lbound = NULL) {
+  n <- length(v); srt <- sort(v)
+  cen <- srt[(n + 1L) %/% 2L]; sc <- srt[ceiling(3 * n / 4)] - srt[ceiling(n / 4)]
+  if (!(sc > 0)) sc <- srt[n] - srt[1]
+  if (!(sc > 0)) return(NULL)
+  f <- tryCatch(logspline_fit((v - cen) / sc, lbound = if (!is.null(lbound)) (lbound - cen) / sc), error = function(e) NULL)
+  if (is.null(f)) return(NULL)
+  function(q) logspline_density((q - cen) / sc, f, log = TRUE) - log(sc)
+}
+# A variance's density is fitted on the log scale and transformed back (f(t) = g(log t) / t):
+# its posterior piles up against 0, where a fit bounded at 0 is fragile (the knot search's
+# choices then turn on the last bits of the draws).
+.ls_logdens <- function(v, name) {
+  if (.ls_is_var(name) && min(v) > 0) {
+    ld <- .ls_fit_std(.ls_draws(log(v)))
+    if (is.null(ld)) return(NULL)
+    return(function(q) ld(log(q)) - log(q))
+  }
+  .ls_fit_std(.ls_draws(v))
+}
+.ls_posterior <- function(v, name) {
+  v <- v[is.finite(v)]
+  if (length(v) < 10) return(NULL)
+  ld <- .ls_logdens(v, name)
+  if (is.null(ld)) return(NULL)
+  x <- seq(min(v), max(v), length.out = 101)
+  list(x = x, y = exp(ld(x)))
+}
+
+#' Posterior densities by logspline
+#'
+#' Each parameter's marginal posterior density, estimated from its draws by logspline
+#' ([logspline_fit()]; Kooperberg & Stone, 1992; Stone et al., 1997): a smooth density whose
+#' log is a cubic spline with knots chosen by the data, the estimator Morey, Rouder, Pratte &
+#' Speckman (2011) compare for Savage--Dickey Bayes factors. The draws of all chains are
+#' pooled (evenly thinned to at most 4,000), centred at their median and scaled by their
+#' interquartile range before the fit (logspline's cubic basis loses precision on values far
+#' from 0 relative to their spread); a variance's density is fitted to the log of its draws
+#' and transformed back, since its posterior piles up against 0.
+#'
+#' @param fit a fit from [bayesian()].
+#' @param parameter parameter names (default: all of them).
+#' @param n the number of grid points, from the smallest draw to the largest.
+#' @return a data frame with `parameter`, `x` and `density` (parameters whose fit fails are
+#'   left out, with a warning).
+#' @references
+#' Kooperberg, C., & Stone, C. J. (1992). Logspline density estimation for censored data.
+#' *Journal of Computational and Graphical Statistics, 1*(4), 301--328. \doi{10.2307/1390786}
+#'
+#' Morey, R. D., Rouder, J. N., Pratte, M. S., & Speckman, P. L. (2011). Using MCMC chain
+#' outputs to efficiently estimate Bayes factors. *Journal of Mathematical Psychology,
+#' 55*(5), 368--378. \doi{10.1016/j.jmp.2011.06.004}
+#'
+#' Stone, C. J., Hansen, M. H., Kooperberg, C., & Truong, Y. K. (1997). Polynomial splines
+#' and their tensor products in extended linear modeling. *The Annals of Statistics, 25*(4),
+#' 1371--1470. \doi{10.1214/aos/1031594728}
+#' @export
+posterior_density <- function(fit, parameter = NULL, n = 101) {
+  nm <- colnames(fit$draws[[1]]); if (is.null(parameter)) parameter <- nm
+  out <- list()
+  for (p in parameter) {
+    k <- match(p, nm); if (is.na(k)) stop("no parameter ", p)
+    v <- unlist(lapply(fit$draws, function(x) unname(x[, k]))); v <- v[is.finite(v)]
+    ld <- .ls_logdens(v, p)
+    if (is.null(ld)) { warning(p, ": the logspline fit failed"); next }
+    x <- seq(min(v), max(v), length.out = n)
+    out[[length(out) + 1]] <- data.frame(parameter = p, x = x, density = exp(ld(x)), stringsAsFactors = FALSE)
+  }
+  do.call(rbind, out)
 }

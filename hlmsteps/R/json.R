@@ -1030,6 +1030,12 @@ serve <- function(input = file("stdin"), output = stdout()) {
                 rows[[i]]$grid_ess_rb <- lapply(vapply(z, function(a) a[["ess"]], 1), lg)
               }
             }
+            # and the logspline ones (where 0 lies within the draws)
+            all_ <- do.call(rbind, b$draws)
+            for (i in seq_along(rows)) if (is.finite(bf$log_bf10_ls[i])) {
+              pr <- .bf_ls_prep(unname(all_[, i]))
+              if (!is.null(pr)) rows[[i]]$grid_log_bf10_ls <- lapply(grid, function(r) .bf_ls_at(pr, r * attr(bf, "outcome_scale") / bf$sd_x[i], attr(bf, "gamma_sd")))
+            }
             bfj <- list(rows = rows, r = attr(bf, "r"), outcome_scale = attr(bf, "outcome_scale"), gamma_sd = attr(bf, "gamma_sd"),
                         grid = grid, n_rb = attr(bf, "n_rb"))
           }

@@ -4,7 +4,7 @@
 \alias{bayes_factors}
 \title{Bayes factors for the fixed effects of a Bayesian fit}
 \usage{
-bayes_factors(fit, r = 0.5, prior_sd = NULL, rb = TRUE)
+bayes_factors(fit, r = 0.5, prior_sd = NULL, rb = TRUE, ls = TRUE)
 }
 \arguments{
 \item{fit}{a fit from \code{\link[=bayesian]{bayesian()}}.}
@@ -12,6 +12,7 @@ bayes_factors(fit, r = 0.5, prior_sd = NULL, rb = TRUE)
 \item{prior_sd}{the prior SD of each fixed effect, in its own units (recycled),
   in place of the default.}
 \item{rb}{compute the Rao-Blackwellized Bayes factors (when the fit allows).}
+\item{ls}{compute the logspline Bayes factors.}
 }
 \value{
 a data frame: \code{parameter}, the posterior \code{mean} and \code{sd}, the predictor's
@@ -19,7 +20,8 @@ a data frame: \code{parameter}, the posterior \code{mean} and \code{sd}, the pre
   \code{bf_plus} and \code{bf_minus} (H1 restricted to positive or negative values, against
   H0) and \code{p_h1} (the posterior probability of H1 at prior odds of 1) by the normal
   approximation; and \code{bf10_rb}, \code{log_bf10_rb}, \code{bf_plus_rb}, \code{bf_minus_rb},
-  \code{p_h1_rb} and \code{ess_rb} by Rao-Blackwellization (NA where not available). Constant
+  \code{p_h1_rb} and \code{ess_rb} by Rao-Blackwellization, and \code{bf10_ls} and \code{log_bf10_ls} by
+  logspline (NA where not available). Constant
   columns (intercepts) get NA. The attribute \code{n_rb} is the number of draws averaged.
   NULL for HMLM, weighted and missing-data fits.
 }
@@ -43,6 +45,12 @@ over its prior density there. Two estimates:
     a few draws dominate, and the value is only an order of magnitude (the evidence
     is then extreme either way). Normal, Bernoulli and binomial outcomes fitted by
     the Gibbs samplers (not Poisson or JAGS).}
+  \item{logspline (\code{bf10_ls}; Kooperberg & Stone, 1992; one of the estimates Morey et
+    al., 2011, compare)}{the posterior density at 0 estimated from the draws by
+    \code{\link[=logspline_fit]{logspline_fit()}}, the test prior reached by reweighting the draws by the ratio of
+    the two priors' densities. Given only when 0 lies between the smallest and the
+    largest draw: beyond them a density estimate extrapolates. Any model with draws of the
+    fixed effects.}
   \item{normal approximation (\code{bf10}; Dienes, 2014)}{gamma's likelihood taken as
     normal: the posterior mean and variance with the fit's own prior taken out.
     Quick, for any model, and close when the posterior is near normal.}
@@ -64,6 +72,9 @@ Dienes, Z. (2014). Using Bayes to get the most out of non-significant results.
 Gelfand, A. E., & Smith, A. F. M. (1990). Sampling-based approaches to calculating
 marginal densities. \emph{Journal of the American Statistical Association, 85}(410),
 398--409. \doi{10.1080/01621459.1990.10476213}
+
+Kooperberg, C., & Stone, C. J. (1992). Logspline density estimation for censored data.
+\emph{Journal of Computational and Graphical Statistics, 1}(4), 301--328. \doi{10.2307/1390786}
 
 Morey, R. D., Rouder, J. N., Pratte, M. S., & Speckman, P. L. (2011). Using MCMC
 chain outputs to efficiently estimate Bayes factors. *Journal of Mathematical

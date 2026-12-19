@@ -1,0 +1,15 @@
+hlmsteps is distributed under the GPL (>= 3); see the DESCRIPTION file.
+
+Logspline density estimation (R/logspline.R and src/rust/src/logspline.rs) is a
+derivative work of the C code in the CRAN package logspline, version 2.1.22
+(src/nlsd.c, functions nlogcensor() and rpqlsd()):
+
+  Copyright [1993-2018] [Charles Kooperberg]
+  Licensed under the Apache License, Version 2.0 (the "License"); you may not
+  use this file except in compliance with the License. A copy of the License is
+  in inst/licenses/Apache-2.0.txt and at http://www.apache.org/licenses/LICENSE-2.0
+
+The port was written in Rust and in R for hlmsteps (December 2026). The changes
+from the C code are listed at the top of src/rust/src/logspline.rs; the
+algorithm and its results are unchanged. The Apache License 2.0 is compatible
+with version 3 of the GPL.

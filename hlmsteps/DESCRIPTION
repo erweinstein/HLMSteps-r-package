@@ -2,7 +2,9 @@ Package: hlmsteps
 Type: Package
 Title: Step-by-Step Hierarchical Linear Models in the Style of 'HLM'
 Version: 0.0.1
-Authors@R: person("Eliot", "Weinstein", role = c("aut", "cre"), email = "eliotw@uchicago.edu")
+Authors@R: c(person("Eliot", "Weinstein", role = c("aut", "cre"), email = "eliotw@uchicago.edu"),
+    person("Charles", "Kooperberg", role = c("ctb", "cph"),
+           comment = "logspline density estimation, ported from the 'logspline' package (Apache License 2.0); see inst/COPYRIGHTS"))
 Description: Fits hierarchical linear models step by step, as in the 'HLM'
     program (Raudenbush, Bryk, Cheong, Congdon and du Toit, 2019): the user chooses the level-1 predictors and their
     centering, then each higher-level equation and its random effects, and the
@@ -20,10 +22,11 @@ Description: Fits hierarchical linear models step by step, as in the 'HLM'
     'rjags'), with WAIC, PSIS-LOO and posterior predictive checks, and multiple
     imputation from a two-level joint model or from the analysis model itself.
 License: GPL (>= 3)
+Copyright: See the file inst/COPYRIGHTS
 Encoding: UTF-8
 Depends: R (>= 4.1.0)
 Imports: stats, graphics, grDevices, utils, parallel, methods, Matrix
-Suggests: testthat (>= 3.0.0), withr, jsonlite, haven, foreign, lme4, knitr, rmarkdown, rjags, coda, metafor, metadat, MASS
+Suggests: testthat (>= 3.0.0), withr, jsonlite, haven, foreign, lme4, knitr, rmarkdown, rjags, coda, metafor, metadat, MASS, logspline
 VignetteBuilder: knitr
 SystemRequirements: Cargo (Rust's package manager), rustc >= 1.84.0 (optional:
     without them the package installs with its pure-R code throughout)
