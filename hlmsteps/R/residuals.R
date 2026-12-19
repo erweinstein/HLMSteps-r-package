@@ -31,7 +31,8 @@
 #'     output. HLM 8.2 again leaves out the centering at the unit mean;
 #'     \code{compat = TRUE} reproduces that. (HLM's Stata files spell it MSRSVAR.)}
 #' }
-#' followed by the level-2 variables in the model.
+#' followed by the level-2 variables in the model, in the data's order, each centered as
+#' in the model (around its grand mean if so centered in any equation), as HLM2 writes them.
 #'
 #' FIRC runs: EBINTRCPT1 and OLINTRCPT1 are the unit intercepts' posterior means
 #' (flat prior) and OLS estimates; PV is their joint posterior covariance without
@@ -148,8 +149,7 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
     # HLM2 leaves these out (missing) for weighted runs
     for (v in c("CHIPCT", "MDIST", "LNTOTVAR", "OLSRSVAR", "MDRSVAR", paste0("OL", nm))) out[[v]] <- NA_real_
   }
-  l2used <- unique(unlist(lapply(spec$l2, `[[`, "preds")))
-  for (v in l2used) out[[toupper(v)]] <- b$u2[[v]]
+  for (v in .model_vars(spec, 2)) out[[toupper(v)]] <- .var_written(spec, b, v, 2)
   out
 }
 
@@ -241,7 +241,7 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
   }
   pix <- .pv_index(spec, rand); o <- order(pix)
   for (a in seq_len(q)) for (bb in seq_len(a)) out[[paste0("PV", pix[o[a]], pix[o[bb]])]] <- vapply(PV, function(m) m[o[a], o[bb]], 1)
-  for (v in unique(unlist(lapply(spec$l2, `[[`, "preds")))) out[[toupper(v)]] <- b$u2[[v]]
+  for (v in .model_vars(spec, 2)) out[[toupper(v)]] <- .var_written(spec, b, v, 2)
   attr(out, "firc") <- list(build = b, EB = EB, OL = OL)
   out
 }
@@ -252,7 +252,8 @@ residuals.hlm_fit <- function(object, compat = isTRUE(object$spec$settings$compa
 #' fitted value using the empirical Bayes estimates of the unit's coefficients;
 #' OLS_FITVAL = fitted value using the unit's own OLS coefficients (units with
 #' sufficient data); SIGMA = the estimated level-1 standard deviation; then the
-#' (centered) level-1 predictors, the outcome and the level-2 predictors.
+#' (centered) level-1 predictors, the outcome and the level-2 predictors (centered and
+#' ordered as in the level-2 file).
 #' For FIRC runs the unit intercepts are their posterior means under a flat prior
 #' (and their own OLS estimates). For weighted runs FITVAL uses u = u*/sqrt(w2);
 #' HLM 8.2 (`compat = TRUE`) applies the transformed-scale u* to the unweighted
@@ -296,7 +297,7 @@ residuals_level1 <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
     out <- data.frame(L2ID = b$d[[spec$data$id2]], L1RESID = b$y - fv, FITVAL = fv, OLS_FITVAL = olsfv, SIGMA = sqrt(fit$sigma2))
     for (i in seq_len(nrow(spec$l1))) out[[toupper(spec$l1$var[i])]] <- b$x1[[toupper(spec$l1$var[i])]]
     out[[toupper(spec$outcome)]] <- b$y
-    for (v in unique(unlist(lapply(spec$l2, `[[`, "preds")))) out[[toupper(v)]] <- b$d[[v]]
+    for (v in .model_vars(spec, 2)) out[[toupper(v)]] <- .var_written(spec, b, v, 2)[b$g2]
     return(out)
   }
   rand <- colnames(b$Z2); nm <- ifelse(rand == "INTRCPT", "INTRCPT1", rand)
@@ -319,7 +320,7 @@ residuals_level1 <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
   out <- data.frame(L2ID = b$d[[spec$data$id2]], L1RESID = b$y - fv, FITVAL = fv, OLS_FITVAL = olsfv, SIGMA = sqrt(fit$sigma2))
   for (i in seq_len(nrow(spec$l1))) out[[toupper(spec$l1$var[i])]] <- b$x1[[toupper(spec$l1$var[i])]]
   out[[toupper(spec$outcome)]] <- b$y
-  for (v in unique(unlist(lapply(spec$l2, `[[`, "preds")))) out[[toupper(v)]] <- b$d[[v]]
+  for (v in .model_vars(spec, 2)) out[[toupper(v)]] <- .var_written(spec, b, v, 2)[b$g2]
   out
 }
 
@@ -354,7 +355,7 @@ residuals_level1 <- function(fit, compat = isTRUE(fit$spec$settings$compat)) {
 #' uncertainty in the fixed effects, as in HLM3's files (HLM2's include it).
 #' As in HLM3's files, FV and EC are given for every coefficient, random or not,
 #' and the model's level-2 and level-3 variables are added (level-3 variables in
-#' both files).
+#' both files), in the data's order and centered as in the model, as HLM3 writes them.
 #' @return a list with `level2` (one row per level-2 unit: EB residuals of the
 #'   random level-1 coefficients, OLS minus fitted, fitted values (the level-3
 #'   unit's EB coefficients), EB coefficients, posterior variances) and `level3`
@@ -491,6 +492,9 @@ residuals3 <- function(fit) {
     sw1 <- sqrt(b$weights$w1)
     # PQL working model (.residuals_pql): the working variate, with precision weights v(mu)
     if (!is.null(fit$pql_work)) { br$y <- fit$pql_work$z; sw1 <- sw1 * sqrt(fit$pql_work$w) }
+    # (and as unweighted, a coefficient random at level 3 only enters at its school's EB
+    # coefficient, the EB residual on the data's scale, EB / sqrt(w3); Dec 19, 2026, EG)
+    if (length(adj)) br$y <- br$y - rowSums(br$Z3[, adj, drop = FALSE] * (EB3[, adj, drop = FALSE] / sw3)[b$g3, , drop = FALSE])
     fr$build$y <- br$y * sw1; fr$build$X <- br$X * sw1; fr$build$Z2 <- br$Z2 * sw1
     olsd <- .ols_pi(fr)
     ec3d <- fv3; for (a in seq_along(lab3)) ec3d[, lab3[a]] <- fv3[, lab3[a]] + EB3[, a] / sw3
@@ -515,10 +519,27 @@ residuals3 <- function(fit) {
   # the model's level-2 and level-3 variables, in the data's order (HLM3: level-2
   # file both, level-3 file the level-3 ones)
   v2 <- .model_vars(spec, 2); v3 <- .model_vars(spec, 3)
-  for (v in v2) L2[[toupper(v)]] <- b$u2[[v]]
-  for (v in v3) L2[[toupper(v)]] <- b$u3[[v]][sch]
-  for (v in v3) L3[[toupper(v)]] <- b$u3[[v]]
+  for (v in v2) L2[[toupper(v)]] <- .var_written(spec, b, v, 2)
+  for (v in v3) L2[[toupper(v)]] <- .var_written(spec, b, v, 3)[sch]
+  for (v in v3) L3[[toupper(v)]] <- .var_written(spec, b, v, 3)
   list(level2 = L2, level3 = L3)
+}
+
+# A level-2 or level-3 variable as HLM writes it in its residual files: centered as in the
+# model, around its grand mean if it is grand-mean centered in any equation (HLM centers it
+# in all of them), and a three-level model's level-2 variable around its level-3 unit's mean
+# if so centered; one value per unit of that level. Until Dec 19, 2026 hlmsteps wrote the
+# variables as they are; HLM2 and HLM3 8.2 write them centered (HSB and EG runs).
+.var_written <- function(spec, b, v, level) {
+  D <- spec$data; stored <- isTRUE(spec$settings$compat) && identical(D$missing, "keep")
+  cen <- unlist(lapply(if (level == 2) spec$l2 else spec$l3, function(e) if (v %in% e$preds) e$center[[v]]))
+  x <- if (level == 2) b$u2[[v]] else b$u3[[v]]
+  if ("grand" %in% cen) {
+    tab <- if (level == 2) D$l2 else D$l3
+    return(x - if (stored) sum(tab[[v]], na.rm = TRUE) / nrow(tab) else mean(x))
+  }
+  if (level == 2 && "group" %in% cen && !is.null(D$id3)) return(x - stats::ave(x, match(b$u2[[D$id3]], unique(b$u2[[D$id3]]))))
+  x
 }
 
 # variables of a level used anywhere in the model, in the data's order
@@ -659,7 +680,7 @@ residuals3 <- function(fit) {
   }
   for (i in seq_len(nrow(spec$l1))) out[[toupper(spec$l1$var[i])]] <- b$x1[[toupper(spec$l1$var[i])]]
   out[[toupper(spec$outcome)]] <- b$y
-  for (v in unique(unlist(lapply(spec$l2, `[[`, "preds")))) out[[toupper(v)]] <- b$d[[v]]
+  for (v in .model_vars(spec, 2)) out[[toupper(v)]] <- .var_written(spec, b, v, 2)[b$g2]
   out
 }
 
@@ -694,7 +715,7 @@ residuals3 <- function(fit) {
   out <- data.frame(L3ID = bd$d[[spec$data$id3]], L2ID = bd$d[[spec$data$id2]], L1RESID = resid, FITVAL = fv, SIGMA = sig)
   for (i in seq_len(nrow(spec$l1))) out[[toupper(spec$l1$var[i])]] <- bd$x1[[toupper(spec$l1$var[i])]]
   out[[toupper(spec$outcome)]] <- y
-  for (v in .model_vars(spec, 2)) out[[toupper(v)]] <- bd$d[[v]]
-  for (v in .model_vars(spec, 3)) out[[toupper(v)]] <- bd$d[[v]]
+  for (v in .model_vars(spec, 2)) out[[toupper(v)]] <- .var_written(spec, bd, v, 2)[bd$g2]
+  for (v in .model_vars(spec, 3)) out[[toupper(v)]] <- .var_written(spec, bd, v, 3)[bd$g3]
   out
 }

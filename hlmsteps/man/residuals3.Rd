@@ -13,7 +13,7 @@ Posterior variances here are T - T Z'V^-1 Z T, without the term for the
 uncertainty in the fixed effects, as in HLM3's files (HLM2's include it).
 As in HLM3's files, FV and EC are given for every coefficient, random or not,
 and the model's level-2 and level-3 variables are added (level-3 variables in
-both files).}
+both files), in the data's order and centered as in the model, as HLM3 writes them.}
 }
 \value{
 a list with `level2` (one row per level-2 unit: EB residuals of the

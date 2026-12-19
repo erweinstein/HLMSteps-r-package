@@ -44,7 +44,8 @@ One row per level-2 unit, with HLM's column names:
     output. HLM 8.2 again leaves out the centering at the unit mean;
     \code{compat = TRUE} reproduces that. (HLM's Stata files spell it MSRSVAR.)}
 }
-followed by the level-2 variables in the model.
+followed by the level-2 variables in the model, in the data's order, each centered as
+in the model (around its grand mean if so centered in any equation), as HLM2 writes them.
 }
 \details{
 FIRC runs: EBINTRCPT1 and OLINTRCPT1 are the unit intercepts' posterior means

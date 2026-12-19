@@ -710,9 +710,14 @@ print.hlm_spec <- function(x, ...) {
 #' level below's weights, so level-1 weights alone also weight the level-2 and
 #' level-3 units. The weights used are W(i|jk) W(j|k) W(k) at level 1, W(j|k) W(k)
 #' at level 2 and W(k) at level 3, each normalized to mean 1. Level-1 and level-3
-#' weights without level-2 weights are refused, as HLM3 refuses them. HLM3's
-#' deviance is that of the weighted data, with no correction for the weights.
-#' Normal outcomes only.
+#' weights without level-2 weights are refused, as HLM3 refuses them. With
+#' level-1 and level-2 weights but none at level 3, HLM3 8.2 divides the level-1
+#' weights by their mean in the level-3 unit rather than the level-2 unit (found
+#' Dec 19, 2026, from HLM3 runs on EG with and without FIRC); `hlmsteps` does the
+#' same. HLM3's deviance is that of the weighted data, with no correction for the
+#' weights, except with FIRC, where it is less sum(log w3) over the level-3 units.
+#' With FIRC, `firc(compat = TRUE)` reproduces HLM3's own iterations on the
+#' weighted data.
 #' @param spec model specification.
 #' @param level1 name of the level-1 weight variable (or NULL).
 #' @param level2 name of the level-2 weight variable (or NULL).

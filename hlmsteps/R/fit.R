@@ -128,11 +128,16 @@
       # (so level-1 weights alone also weight the level-2 and level-3 units);
       # level-1 and level-3 weights without level-2 weights are refused, as in
       # HLM3. The weights used are W(i|jk) W(j|k) W(k), W(j|k) W(k) and W(k),
-      # each normalized to mean 1 at its level.
+      # each normalized to mean 1 at its level. With level-1 and level-2 weights
+      # but none at level 3, HLM3 8.2 divides the level-1 weights by their mean in
+      # the level-3 unit, not the level-2 unit (found Dec 19, 2026, from HLM3 runs on
+      # EG with and without FIRC; with level-3 weights too, or level-1 weights alone,
+      # the level-2 unit's mean, as above).
       if (!is.null(wt$level1) && is.null(wt$level2) && !is.null(wt$level3))
         stop("HLM3 can't use level-1 and level-3 weights without level-2 weights (it needs W(i|jk), W(j|k) and W(k))")
       g2of <- g3[!duplicated(g2)][order(unique(g2))]
-      mj <- stats::ave(w1, g2); W1c <- w1 / mj
+      mj <- stats::ave(w1, g2)
+      W1c <- if (!is.null(wt$level1) && !is.null(wt$level2) && is.null(wt$level3)) w1 / stats::ave(w1, g2of[g2]) else w1 / mj
       w2raw <- if (!is.null(wt$level2)) w2u else if (!is.null(wt$level1)) mj[!duplicated(g2)][order(unique(g2))] else rep(1, length(g2of))
       if (any(w2raw <= 0)) stop("level-2 weights must be positive")
       mk <- stats::ave(w2raw, g2of); W2c <- w2raw / mk
@@ -420,7 +425,7 @@ run_model <- function(spec, tol = 1e-12) {
   hlm_em <- NULL
   if (isTRUE(spec$settings$firc_hlm)) {
     # HLM's own FIRC iterations (see R/firc_hlm.R), started from the ML fit
-    if (diag_only || !is.null(C) || (!is.null(b$weights) && firc3)) stop("firc(compat = TRUE) is implemented for unstructured tau without constraints (or, at three levels, weights)")
+    if (diag_only || !is.null(C)) stop("firc(compat = TRUE) is implemented for unstructured tau without constraints")
     b0 <- .build(spec); s2m <- fin$s2
     if (!firc3) {
       icol <- which(colnames(b0$Z2) == "INTRCPT"); q <- ncol(b0$Z2)
@@ -431,6 +436,9 @@ run_model <- function(spec, tol = 1e-12) {
                              s2_df = if (!is.null(b0$weights)) q else 0)
       th <- .th_of(.L_of(.schur(hlm_em$T, icol), hlm_em$s2))
     } else {
+      # (with sampling weights: HLM3's EM on the transformed data as it is, sigma^2 = SS / N;
+      # exact against HLM3 8.2 on EG with level-1 and level-2 weights, with level-3 weights
+      # too, and with either alone, Dec 19, 2026)
       icol <- which(grepl("INTRCPT", colnames(b0$Z3)))[1]; q <- ncol(b0$Z3)
       T0 <- matrix(0, q, q); T0[-icol, -icol] <- s2m * tcrossprod(fin$L3); T0[icol, icol] <- 1e4
       hlm_em <- .firc_hlm_em(b0$y, b0$X, b0$Z3, b0$g3, icol, Z2 = b0$Z2, g2 = b0$g2,
@@ -500,8 +508,11 @@ run_model <- function(spec, tol = 1e-12) {
     # HLM's deviance for a weighted run (checked on three runs): the deviance
     # of the weighted (transformed) data, minus q * sum(log w2) for the
     # level-2 weights
-    # HLM3 reports the deviance of the weighted data itself (checked on 5 runs)
+    # HLM3 reports the deviance of the weighted data itself (checked on 5 runs);
+    # with FIRC, less sum(log w3) for the level-3 weights (the fixed intercepts';
+    # Dec 19, 2026, 9 HLM3 runs on EG)
     if (spec$levels == 2) fit$deviance <- fit$deviance - pr$q2 * sum(log(b$weights$w2))
+    if (firc3) fit$deviance <- fit$deviance - sum(log(b$weights$w3))
     fit$weights <- spec$settings$weights
   }
   class(fit) <- "hlm_fit"

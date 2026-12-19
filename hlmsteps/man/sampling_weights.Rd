@@ -4,45 +4,34 @@
 \alias{sampling_weights}
 \title{Sampling (design) weights, as in HLM}
 \usage{
-sampling_weights(
-  spec,
-  level1 = NULL,
-  level2 = NULL,
-  level3 = NULL,
-  normalize = TRUE
-)
+sampling_weights(spec, level1 = NULL, level2 = NULL, level3 = NULL, normalize = TRUE)
 }
 \arguments{
 \item{spec}{model specification.}
-
 \item{level1}{name of the level-1 weight variable (or NULL).}
-
 \item{level2}{name of the level-2 weight variable (or NULL).}
-
 \item{level3}{three-level models: name of the level-3 weight variable (or NULL).}
-
 \item{normalize}{normalize the weights as HLM does (TRUE, the default; FALSE
-corresponds to HLM's `OVERRIDE_NORMALIZATION:y`).}
+  corresponds to HLM's \code{OVERRIDE_NORMALIZATION:y}).}
 }
 \description{
-Level-1 and level-2 weights, used the way HLM 8 uses them (`level1weight:`
-and `level2weight:`), as far as that has been worked out: each weight is
+Level-1 and level-2 weights, used the way HLM 8 uses them (\code{level1weight:}
+and \code{level2weight:}), as far as that has been worked out: each weight is
 normalized to a mean of 1 (level-1 weights over all level-1 units, level-2
 weights over the level-2 units); when both are given, the level-1 weight is
 first multiplied by the unit's level-2 weight. The level-1 weight acts as a
 precision weight (level-1 variance sigma^2 / w), and the level-2 weight
 scales the covariance of the unit's random effects to T / w.
-}
-\details{
+
 Weighted two-level runs are always full ML in HLM2, and its EM settles where
 sigma^2 = (expected residual sum of squares) / (N - q), with q the number of
 level-2 random effects, the other parameters as in ML: the stationary point of
-deviance - q log(sigma^2), which [run_model()] finds (exact on random-intercept
+deviance - q log(sigma^2), which \code{\link[=run_model]{run_model()}} finds (exact on random-intercept
 models; with weakly identified slope variances HLM's EM stops a little short).
 Any weighting, even constant weights, switches HLM2 to this rule. In PQL runs
 HLM2 puts the transformed-model empirical Bayes estimates sqrt(w2) u into the
 linear predictor; that is reproduced too (exact on HSB Bernoulli runs). HLM
-prints only robust standard errors for weighted runs; [run_model()] gives both.
+prints only robust standard errors for weighted runs; \code{\link[=run_model]{run_model()}} gives both.
 
 Three-level models follow HLM3, which works differently (worked out from
 hlm3.exe and exact on five HLM3 runs): it uses conditional weights
@@ -51,7 +40,12 @@ the level-3 unit) and W(k) = w3. A level without a weight gets the mean of the
 level below's weights, so level-1 weights alone also weight the level-2 and
 level-3 units. The weights used are W(i|jk) W(j|k) W(k) at level 1, W(j|k) W(k)
 at level 2 and W(k) at level 3, each normalized to mean 1. Level-1 and level-3
-weights without level-2 weights are refused, as HLM3 refuses them. HLM3's
-deviance is that of the weighted data, with no correction for the weights.
-Normal outcomes only.
+weights without level-2 weights are refused, as HLM3 refuses them. With
+level-1 and level-2 weights but none at level 3, HLM3 8.2 divides the level-1
+weights by their mean in the level-3 unit rather than the level-2 unit (found
+Dec 19, 2026, from HLM3 runs on EG with and without FIRC); \code{hlmsteps} does the
+same. HLM3's deviance is that of the weighted data, with no correction for the
+weights, except with FIRC, where it is less sum(log w3) over the level-3 units.
+With FIRC, \code{firc(compat = TRUE)} reproduces HLM3's own iterations on the
+weighted data.
 }

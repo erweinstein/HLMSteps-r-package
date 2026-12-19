@@ -20,7 +20,8 @@ One row per level-1 unit: L2ID; L1RESID = outcome minus FITVAL; FITVAL =
 fitted value using the empirical Bayes estimates of the unit's coefficients;
 OLS_FITVAL = fitted value using the unit's own OLS coefficients (units with
 sufficient data); SIGMA = the estimated level-1 standard deviation; then the
-(centered) level-1 predictors, the outcome and the level-2 predictors.
+(centered) level-1 predictors, the outcome and the level-2 predictors (centered and
+ordered as in the level-2 file).
 For FIRC runs the unit intercepts are their posterior means under a flat prior
 (and their own OLS estimates). For weighted runs FITVAL uses u = u*/sqrt(w2);
 HLM 8.2 (`compat = TRUE`) applies the transformed-scale u* to the unweighted

@@ -73,7 +73,11 @@
   rand <- c(rand2, l3only); q <- length(rand)
   if (!q) return(NULL)
   Zx <- b$Z2
-  for (p in l3only) { cc <- which(st$l1 == p & st$l2 == "INTRCPT")[1]; Zx <- cbind(Zx, b$X[, cc]) }
+  # (with sampling weights its column is put on Z2's scale, X / sqrt(w2): it had been left
+  # on X's, which rescaled each unit's estimate by sqrt(w2) and put the level-3 GLS
+  # estimates, OL columns and reliabilities off HLM3's; found Dec 19, 2026 on EG)
+  for (p in l3only) { cc <- which(st$l1 == p & st$l2 == "INTRCPT")[1]
+    Zx <- cbind(Zx, b$X[, cc] / if (!is.null(b$weights)) sqrt(b$weights$w2[b$g2]) else 1) }
   colnames(Zx) <- rand
   nonr_cols <- !(st$l1 %in% rand)
   ystar <- b$y - if (any(nonr_cols)) drop(b$X[, nonr_cols, drop = FALSE] %*% fit$gamma[nonr_cols]) else 0
@@ -173,7 +177,7 @@
     for (p in l3only) {
       cb <- which(startsWith(blabs, paste0(p, "/")))
       val <- vapply(seq_len(J), function(j) if (is.na(bk[sch[j], cb[1]])) NA_real_ else sum(Xrow[[p]][j, ] * bk[sch[j], cb]), 1)
-      ys2 <- ys2 - Zx[, p] * val[b$g2]
+      ys2 <- ys2 - Z2u[, p] * val[b$g2]
     }
     if (q2 && .use_rust()) {
       rr <- .unit_wls_rs(Z2u[, k2, drop = FALSE], wall, ys2, kids)
