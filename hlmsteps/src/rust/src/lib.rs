@@ -156,7 +156,7 @@ fn rs_gibbs_draw(state: Robj, w: &[f64], wr: &[f64], t2i: &[f64], t3i: &[f64]) -
 }
 
 /// The same draw plus, for the Rao-Blackwellized Bayes factors, the fixed effects' conditional
-/// posterior means and variances with the random effects integrated out; list(theta, eta, rb)
+/// posterior means and covariances with the random effects integrated out; list(theta, eta, rb)
 #[extendr]
 fn rs_gibbs_draw_m(state: Robj, w: &[f64], wr: &[f64], t2i: &[f64], t3i: &[f64]) -> Result<List> {
     let st: ExternalPtr<gibbs::GibbsState> = state.try_into()?;
@@ -164,9 +164,10 @@ fn rs_gibbs_draw_m(state: Robj, w: &[f64], wr: &[f64], t2i: &[f64], t3i: &[f64])
     let mut ws = st.workspace();
     st.draw_into(&mut ws, w, wr, t2i, t3i, &mut rng).map_err(Error::Other)?;
     let p = st.n_fixed();
-    let mut rb = vec![0.0; 2 * p];
-    let (c, v) = rb.split_at_mut(p);
-    st.fixed_moments(&mut ws, wr, c, v);
+    let mut rb = vec![0.0; st.rb_width()];
+    let (c, rest) = rb.split_at_mut(p);
+    let (v, o) = rest.split_at_mut(p);
+    st.fixed_moments(&mut ws, wr, c, v, o);
     Ok(list!(theta = ws.theta, eta = ws.eta, rb = rb))
 }
 
@@ -261,7 +262,7 @@ fn rs_gibbs_run(state: Robj, fam: i32, off: &[f64], px: bool, theta0: &[f64], y:
     for r in res {
         let o = r.map_err(Error::Other)?;
         draws.push(RMatrix::<f64>::new_matrix(o.nkeep, o.ncol, |r, c| o.keep[r * o.ncol + c]).into_robj());
-        let w = 2 * (p as usize);
+        let w = (p as usize) * (p as usize + 3) / 2;
         let nr = o.rb.len().checked_div(w).unwrap_or(0);
         rbs.push(RMatrix::<f64>::new_matrix(nr, w, |r, c| o.rb[r * w + c]).into_robj());
         let nue = o.ukeep.len().checked_div(o.nu).unwrap_or(0);
@@ -412,7 +413,7 @@ fn rs_xc_run(logit: bool, y: &[f64], nt: &[i32], kap: &[f64], p: i32, ci: &[i32]
     for r in res {
         let o = r.map_err(Error::Other)?;
         draws.push(RMatrix::<f64>::new_matrix(o.nkeep, o.ncol, |r, c| o.keep[r * o.ncol + c]).into_robj());
-        let w = 2 * (p as usize);
+        let w = (p as usize) * (p as usize + 3) / 2;
         let nr = o.rb.len().checked_div(w).unwrap_or(0);
         rbs.push(RMatrix::<f64>::new_matrix(nr, w, |r, c| o.rb[r * w + c]).into_robj());
         let wdt = o.u.len().checked_div(o.nu).unwrap_or(0);

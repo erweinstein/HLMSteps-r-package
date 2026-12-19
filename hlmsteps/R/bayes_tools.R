@@ -804,19 +804,29 @@ bayes_factors <- function(fit, r = 0.5, prior_sd = NULL, rb = TRUE, ls = TRUE) {
 }
 
 # For the Rao-Blackwellized Savage-Dickey ratio: the samplers keep, at each kept draw, the
-# fixed effects' conditional posterior means and variances given the Polya-Gamma variables
-# (logistic models) or sigma^2 (normal) and the variance components, with the random effects
-# integrated out (the fixed-effect block of Q^-1 C'W r and of Q^-1 from the same sparse factor
-# as the joint draw). fit$rb holds them per chain (draws x 2p: means, then variances).
-# NULL where the sampler doesn't keep them (Poisson, JAGS, older fits). The built-in engine
-# reads the same values in bayes_derived.rs.
+# fixed effects' conditional posterior means and covariance matrix given the Polya-Gamma
+# variables (logistic models) or sigma^2 (normal) and the variance components, with the random
+# effects integrated out (the fixed-effect block of Q^-1 C'W r and of Q^-1 from the same sparse
+# factor as the joint draw). fit$rb holds them per chain, draws x p(p+3)/2: the means, the
+# variances, then the covariances (l, k), l < k, column by column (.rb_row()); fits from before
+# Dec 19, 2026 have the means and variances only (2p). NULL where the sampler doesn't keep
+# them (Poisson, JAGS, older fits). The built-in engine reads the same values in
+# bayes_derived.rs.
 .bf_rb_stats <- function(fit) {
   p <- ncol(fit$design$X)
   rb <- Filter(function(z) length(z) && nrow(z) > 0, fit$rb)
   if (!length(rb) || fit$family == "poisson") return(NULL)
   R <- do.call(rbind, rb)
-  if (ncol(R) != 2 * p || anyNA(R) || nrow(R) != sum(vapply(fit$draws, nrow, 1))) return(NULL)
-  list(c = R[, seq_len(p), drop = FALSE], v = R[, p + seq_len(p), drop = FALSE])
+  if (!(ncol(R) %in% c(2 * p, p * (p + 3) / 2)) || anyNA(R) || nrow(R) != sum(vapply(fit$draws, nrow, 1))) return(NULL)
+  list(c = R[, seq_len(p), drop = FALSE], v = R[, p + seq_len(p), drop = FALSE],
+       o = if (p > 1 && ncol(R) == p * (p + 3) / 2) R[, -seq_len(2 * p), drop = FALSE])
+}
+
+# one kept draw's row of fit$rb: the conditional means mu[1:p], then the fixed-effect block Vb
+# of Q^-1 (from the first p columns of Q^-1) as its diagonal and upper triangle by columns
+.rb_row <- function(mu, Qi, p) {
+  Vb <- as.matrix(Qi[seq_len(p), , drop = FALSE])
+  c(mu[seq_len(p)], diag(Vb), Vb[upper.tri(Vb)])
 }
 
 # one fixed effect's Savage-Dickey Bayes factor with the posterior density at 0 by logspline
@@ -853,6 +863,155 @@ bayes_factors <- function(fit, r = 0.5, prior_sd = NULL, rb = TRUE, ls = TRUE) {
   # density terms' (Kish) effective sample sizes; few when the density at 0 is far in the tail
   kish <- function(l) { e <- exp(l - max(l)); sum(e)^2 / sum(e^2) }
   c(lbf = -0.5 * log(2 * pi * s^2) - ld0, pplus = sum(w * stats::pnorm(m1 / sqrt(v1))) / sum(w), ess = min(kish(lw), kish(lw + lphi)))
+}
+
+# several fixed effects' Rao-Blackwellized Savage-Dickey Bayes factor, H1: gamma_S ~ N(0, diag(s^2))
+# against gamma_S = 0, with the draws reweighted from the fit's N(0, g^2 I) prior. At each draw
+# gamma_S | rest ~ N(c, V); with Delta = diag(1/s^2 - 1/g^2) and P = V^-1 + Delta, the weight is
+# |I + V Delta|^-1/2 exp(-(c'V^-1 c - c'V^-1 P^-1 V^-1 c)/2) and the density at 0 under the test
+# prior N(0; P^-1 V^-1 c, P^-1). One effect: .bf_rb_one().
+.bf_rb_joint <- function(st, idx, s, g) {
+  k <- length(idx); p <- ncol(st$c)
+  if (k == 1) return(.bf_rb_one(st, idx, s, g)[c("lbf", "ess")])
+  if (is.null(st$o)) return(c(lbf = NA_real_, ess = NA_real_))
+  oi <- matrix(0L, p, p); oi[upper.tri(oi)] <- seq_len(p * (p - 1) / 2); oi <- oi + t(oi)
+  dl <- 1 / s^2 - 1 / g^2
+  n <- nrow(st$c); lw <- lt <- numeric(n)
+  for (t in seq_len(n)) {
+    V <- diag(st$v[t, idx], k)
+    for (a in 2:k) for (b in seq_len(a - 1)) V[a, b] <- V[b, a] <- st$o[t, oi[idx[a], idx[b]]]
+    cc <- st$c[t, idx]
+    Lv <- chol(V); A <- chol2inv(Lv)
+    P <- A + diag(dl, k); Lp <- chol(P)
+    Ac <- drop(A %*% cc); h <- backsolve(Lp, Ac, transpose = TRUE)   # h'h = c'A P^-1 A c
+    ldv <- 2 * sum(log(diag(Lv))); ldp <- 2 * sum(log(diag(Lp)))
+    lw[t] <- -0.5 * (ldv + ldp) - 0.5 * (sum(cc * Ac) - sum(h^2))
+    lt[t] <- lw[t] - 0.5 * k * log(2 * pi) + 0.5 * ldp - 0.5 * sum(h^2)
+  }
+  lse <- function(x) { mx <- max(x); mx + log(sum(exp(x - mx))) }
+  kish <- function(l) { e <- exp(l - max(l)); sum(e)^2 / sum(e^2) }
+  c(lbf = -0.5 * k * log(2 * pi) - sum(log(s)) - (lse(lt) - lse(lw)), ess = min(kish(lw), kish(lt)))
+}
+
+# the same by the normal approximation: the effects' likelihood normal, its precision the
+# posterior's (from the draws) less the fit's prior precision 1/g^2 (Dienes, 2014, for one effect)
+.bf_norm_joint <- function(m, S, s, g) {
+  k <- length(m)
+  Lam <- tryCatch(solve(S), error = function(e) NULL)
+  if (is.null(Lam)) return(NA_real_)
+  Lam <- Lam - diag(1 / g^2, k)
+  Vl <- tryCatch(solve(Lam), error = function(e) NULL)
+  if (is.null(Vl) || any(eigen(Vl, symmetric = TRUE, only.values = TRUE)$values <= 0)) return(NA_real_)
+  ml <- drop(Vl %*% solve(S, m))
+  ldn <- function(x, V) { L <- chol(V); z <- backsolve(L, x, transpose = TRUE); -sum(log(diag(L))) - 0.5 * sum(z^2) }
+  ldn(ml, Vl + diag(s^2, k)) - ldn(ml, Vl)
+}
+
+# The sets of fixed effects tested together by default: for each level-1 coefficient but the
+# intercept, all of its effects (main effect and cross-level interactions); for the intercept,
+# its predictors at the higher levels (every effect in its equations but the first); and every
+# effect but the first (the overall intercept). Sets with fewer than two effects, and repeats,
+# are left out. A coefficient's equation is its label up to the first "/" or ",".
+.bf_default_sets <- function(labels) {
+  p <- length(labels)
+  eq <- trimws(sub("[/,].*$", "", labels))
+  out <- list()
+  for (e in unique(eq)) {
+    ix <- which(eq == e); ix <- setdiff(ix, 1L)
+    if (length(ix) < 2) next
+    nm <- if (1L %in% which(eq == e)) paste0("Predictors of ", e) else paste0(e, ": all of its effects")
+    out[[nm]] <- ix
+  }
+  if (p >= 3) out[["All effects but the intercept"]] <- 2:p
+  out[!duplicated(lapply(out, sort))]
+}
+
+# the joint Bayes factors' rows for the app (the bayes request's defaults and bayes_joint):
+# each set's normal approximation and Rao-Blackwellized estimate at r, the latter at each r of
+# the grid, and the draws' means and covariance matrix for the normal approximation at any r
+# (the built-in engine's joint_rows())
+.bf_joint_rows <- function(fit, sets, r, grid) {
+  bf <- bayes_factors(fit, r = r, rb = FALSE, ls = FALSE)
+  p <- nrow(bf); g <- attr(bf, "gamma_sd"); sy <- attr(bf, "outcome_scale")
+  all <- do.call(rbind, fit$draws)[, seq_len(p), drop = FALSE]
+  st <- .bf_rb_stats(fit)
+  if (!is.null(st) && p > 1 && is.null(st$o)) st <- NULL
+  num <- function(x) if (is.finite(x)) x else NULL
+  unname(lapply(seq_along(sets), function(j) {
+    k <- sets[[j]]; sx <- bf$sd_x[k]
+    sv <- function(rr) { s <- ifelse(sx > 0, rr * sy / sx, NA_real_); if (all(is.finite(s))) s }
+    m <- colMeans(all[, k, drop = FALSE]); S <- stats::cov(all[, k, drop = FALSE])
+    s <- sv(r)
+    ln <- if (!is.null(s)) .bf_norm_joint(unname(m), unname(S), s, g) else NA_real_
+    row <- list(set = names(sets)[j], parameters = as.list(bf$parameter[k]), idx = as.list(k - 1L), k = length(k),
+                mean = as.list(unname(m)), cov = as.list(as.numeric(t(S))), sd_x = as.list(sx),
+                log_bf10 = num(ln), p_h1 = num(stats::plogis(ln)), log_bf10_rb = NULL, p_h1_rb = NULL, ess_rb = NULL)
+    if (!is.null(st)) {
+      if (!is.null(s)) { z <- .bf_rb_joint(st, k, s, g)
+        row$log_bf10_rb <- num(z[["lbf"]]); row$p_h1_rb <- num(stats::plogis(z[["lbf"]])); row$ess_rb <- num(z[["ess"]]) }
+      gz <- lapply(grid, function(rr) { s <- sv(rr); if (is.null(s)) c(lbf = NA, ess = NA) else .bf_rb_joint(st, k, s, g) })
+      row$grid_log_bf10_rb <- lapply(gz, function(z) num(z[["lbf"]]))
+      row$grid_ess_rb <- lapply(gz, function(z) num(z[["ess"]]))
+    }
+    row
+  }))
+}
+
+#' Bayes factors for several fixed effects together
+#'
+#' Tests whether a set of fixed effects is needed: H1, under which the effects are independent
+#' N(0, s_k^2) (s_k from `r` as in [bayes_factors()]), against H0, under which they are all 0,
+#' by the Savage--Dickey density ratio for the set. The posterior density of the set at 0 is
+#' estimated two ways: by the normal approximation (the effects' likelihood normal, from the
+#' draws' means and covariance matrix with the fit's prior taken out) and Rao-Blackwellized,
+#' from the samplers' conditional means and covariance matrices of the fixed effects at each
+#' draw (Gelfand & Smith, 1990; Morey, Rouder, Pratte & Speckman, 2011, who note that the
+#' approach extends to several effects). A density estimate from the draws themselves, such as
+#' logspline, isn't given: it doesn't extend well to several dimensions (Morey et al., 2011).
+#' @param fit a Bayesian fit ([bayesian()]).
+#' @param sets a list of sets, each a vector of fixed effects' positions, names (as in
+#'   `fit$fixed$parameter`) or labels; by default, for each level-1 coefficient but the
+#'   intercept, all of its effects, the intercept's predictors, and all effects but the first.
+#'   Sets may be named.
+#' @param r,prior_sd the test prior, as in [bayes_factors()].
+#' @return a data frame with a row per set: its name, effects and size, `log_bf10` and `bf10`
+#'   (normal approximation), `log_bf10_rb`, `bf10_rb` and `ess_rb` (Rao-Blackwellized; NA where
+#'   the sampler keeps no conditional moments, as for Poisson outcomes and JAGS), and P(H1 |
+#'   data) at prior odds of 1 by each.
+#' @references Gelfand, A. E., & Smith, A. F. M. (1990). Sampling-based approaches to calculating
+#' marginal densities. *Journal of the American Statistical Association, 85*(410), 398--409.
+#' \doi{10.1080/01621459.1990.10476213}
+#'
+#' Morey, R. D., Rouder, J. N., Pratte, M. S., & Speckman, P. L. (2011). Using MCMC chain
+#' outputs to efficiently estimate Bayes factors. *Journal of Mathematical Psychology,
+#' 55*(5), 368--378. \doi{10.1016/j.jmp.2011.06.004}
+#' @export
+bayes_factors_joint <- function(fit, sets = NULL, r = 0.5, prior_sd = NULL) {
+  bf <- bayes_factors(fit, r = r, prior_sd = prior_sd, rb = FALSE, ls = FALSE)
+  if (is.null(bf)) return(NULL)
+  p <- nrow(bf); lab <- bf$parameter; pn <- fit$fixed$parameter
+  if (is.null(sets)) sets <- .bf_default_sets(lab)
+  if (!is.list(sets)) sets <- list(sets)
+  ix <- lapply(sets, function(z) {
+    k <- if (is.numeric(z)) as.integer(z) else { a <- match(z, pn); ifelse(is.na(a), match(z, lab), a) }
+    if (!length(k) || any(is.na(k) | k < 1L | k > p) || anyDuplicated(k)) stop("each set must name distinct fixed effects of the fit")
+    k
+  })
+  nm <- names(sets); if (is.null(nm)) nm <- rep("", length(sets))
+  nm[!nzchar(nm)] <- vapply(ix[!nzchar(nm)], function(k) paste(lab[k], collapse = "; "), "")
+  all <- do.call(rbind, fit$draws)[, seq_len(p), drop = FALSE]
+  g <- attr(bf, "gamma_sd"); st <- .bf_rb_stats(fit)
+  rows <- lapply(seq_along(ix), function(j) {
+    k <- ix[[j]]; s <- bf$prior_sd[k]
+    ln <- if (all(is.finite(s))) .bf_norm_joint(colMeans(all[, k, drop = FALSE]), stats::cov(all[, k, drop = FALSE]), s, g) else NA_real_
+    z <- if (!is.null(st) && all(is.finite(s))) .bf_rb_joint(st, k, s, g) else c(lbf = NA_real_, ess = NA_real_)
+    data.frame(set = nm[j], parameters = paste(lab[k], collapse = "; "), k = length(k), log_bf10 = ln, bf10 = exp(ln),
+               p_h1 = stats::plogis(ln), log_bf10_rb = unname(z[["lbf"]]), bf10_rb = exp(unname(z[["lbf"]])),
+               p_h1_rb = stats::plogis(unname(z[["lbf"]])), ess_rb = unname(z[["ess"]]), stringsAsFactors = FALSE)
+  })
+  out <- do.call(rbind, rows)
+  attr(out, "sets") <- ix; attr(out, "r") <- attr(bf, "r"); attr(out, "n_rb") <- if (is.null(st)) 0L else nrow(st$c)
+  out
 }
 
 # A parameter's posterior density by logspline (logspline_fit()) from its pooled draws (chain

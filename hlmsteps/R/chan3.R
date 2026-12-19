@@ -39,7 +39,9 @@
 }
 .lse <- function(v) { m <- max(v); if (!is.finite(m)) m else m + log(sum(exp(v - m))) }
 
-.chan3_loglik_r <- function(D, th, G2, G3, per_school = FALSE) {
+# grad = TRUE: also the score with the quadrature's adaptation held fixed (each node's position),
+# as chan3.rs's loglik_grad(): list(ll, g)
+.chan3_loglik_r <- function(D, th, G2, G3, per_school = FALSE, grad = FALSE) {
   if (any(!is.finite(th))) stop("the parameters are not finite")
   nch <- D$nch; nf <- D$nf; q2 <- D$q2; q3 <- D$q3; np2 <- q2 * (q2 + 1) / 2
   L2 <- matrix(0, q2, q2); L2[.vech_pairs(q2)] <- th[nf + seq_len(np2)]
@@ -83,7 +85,18 @@
     if (cross) e <- post(w, 2)
     e$l <- e$v; list(w = w, e = e)
   }
-  K <- length(D$sch_ptr) - 1L; lk <- numeric(K)
+  # child j's log-likelihood at (w2, w3) and its derivatives in theta with w2, w3 fixed
+  np2 <- q2 * (q2 + 1) / 2; pr2 <- .vech_pairs(q2); pr3 <- .vech_pairs(q3); npar <- length(th)
+  child_score <- function(j, w2, w3) {
+    i <- (D$kid_ptr[j] + 1):D$kid_ptr[j + 1]; ni <- length(i)
+    rows <- as.vector(outer(seq_len(nch), (i - 1L) * nch, `+`))
+    CH <- matrix(base[rows] + drop(A2[rows, , drop = FALSE] %*% w2) + drop(A3[rows, , drop = FALSE] %*% w3), ni, nch, byrow = TRUE)
+    o <- .chan_obs(D$fam, D$link, D$y[i], D$nt[i], D$kind[i], CH)
+    dv <- as.vector(t(o$d))
+    gz2 <- drop(crossprod(D$z2[rows, , drop = FALSE], dv)); gz3 <- drop(crossprod(D$z3[rows, , drop = FALSE], dv))
+    list(l = sum(o$l), s = c(drop(crossprod(D$jf[rows, , drop = FALSE], dv)), gz2[pr2[, 1]] * w2[pr2[, 2]], gz3[pr3[, 1]] * w3[pr3[, 2]]))
+  }
+  K <- length(D$sch_ptr) - 1L; lk <- numeric(K); gtot <- numeric(npar)
   for (k in seq_len(K)) {
     kids <- (D$sch_ptr[k] + 1L):D$sch_ptr[k + 1L]
     w3 <- numeric(q3); W2 <- matrix(0, length(kids), q2)
@@ -108,7 +121,7 @@
     }
     C3 <- tryCatch(t(chol(solve(pf$S))), error = function(err) diag(q3))
     ldc3 <- sum(log(diag(C3))) + 0.5 * q3 * log(2)
-    outer_ <- numeric(nrow(G3$z))
+    outer_ <- numeric(nrow(G3$z)); SM <- matrix(0, nrow(G3$z), npar)
     for (m in seq_len(nrow(G3$z))) {
       zm <- G3$z[m, ]; wm <- w3 + sqrt(2) * drop(C3 %*% zm)
       a <- -0.5 * q3 * log(2 * pi) - 0.5 * sum(wm * wm) + G3$lw[m] + sum(zm^2)
@@ -116,55 +129,74 @@
         cm <- child_mode(kids[x], wm, W2[x, ], FALSE)
         C2 <- tryCatch(t(chol(solve(cm$e$h22))), error = function(err) diag(q2))
         ldc2 <- sum(log(diag(C2))) + 0.5 * q2 * log(2)
-        lt <- vapply(seq_len(nrow(G2$z)), function(g) { zg <- G2$z[g, ]; wg <- cm$w + sqrt(2) * drop(C2 %*% zg)
+        if (grad) {
+          SC <- matrix(0, nrow(G2$z), npar); lt <- numeric(nrow(G2$z))
+          for (g in seq_len(nrow(G2$z))) { zg <- G2$z[g, ]; wg <- cm$w + sqrt(2) * drop(C2 %*% zg); cs <- child_score(kids[x], wg, wm)
+            SC[g, ] <- cs$s; lt[g] <- cs$l - 0.5 * q2 * log(2 * pi) - 0.5 * sum(wg * wg) + G2$lw[g] + sum(zg^2) }
+          SM[m, ] <- SM[m, ] + colSums(SC * exp(lt - .lse(lt)))
+        } else lt <- vapply(seq_len(nrow(G2$z)), function(g) { zg <- G2$z[g, ]; wg <- cm$w + sqrt(2) * drop(C2 %*% zg)
           child(kids[x], wg, wm, 0)$l - 0.5 * q2 * log(2 * pi) - 0.5 * sum(wg * wg) + G2$lw[g] + sum(zg^2) }, 1)
         a <- a + .lse(lt) + ldc2
       }
       outer_[m] <- a
     }
     lk[k] <- .lse(outer_) + ldc3
+    if (grad) gtot <- gtot + colSums(SM * exp(outer_ - .lse(outer_)))
   }
   ll <- sum(lk); if (!is.finite(ll)) stop("the log-likelihood is not finite")
+  if (grad) return(list(ll = ll, g = gtot))
   if (per_school) lk else ll
 }
 
-# Newton-Raphson on numerical derivatives (chan3.rs's fit())
+# Quasi-Newton steps on the score with the adaptation held fixed, from a Newton matrix taken by
+# central differences of that score, then Newton steps on the numerical gradient of the
+# log-likelihood itself; the sampling variances from the score's differences (chan3.rs's fit())
 .chan3_fit_r <- function(D, par0, free, G2, G3, maxit = 100) {
   f <- function(a) .chan3_loglik_r(D, a, G2, G3)
+  fg <- function(a) .chan3_loglik_r(D, a, G2, G3, grad = TRUE)
   idx <- which(free); nt <- length(par0); stp <- function(x) 1e-4 * pmax(abs(x), 1)
-  grad <- function(a) { g <- numeric(nt); for (k in idx) { h <- stp(a[k]); b <- a; b[k] <- a[k] + h; fp <- f(b); b[k] <- a[k] - h; g[k] <- (fp - f(b)) / (2 * h) }; g }
-  hess <- function(a, f0) {
-    H <- matrix(0, nt, nt); fp <- fm <- numeric(nt)
-    for (k in idx) { hk <- 10 * stp(a[k]); b <- a; b[k] <- a[k] + hk; fp[k] <- f(b); b[k] <- a[k] - hk; fm[k] <- f(b); H[k, k] <- (fp[k] - 2 * f0 + fm[k]) / hk^2 }
-    for (x in seq_along(idx)) for (l in idx[-seq_len(x)]) {
-      k <- idx[x]; hk <- 10 * stp(a[k]); hl <- 10 * stp(a[l])
-      b <- a; b[k] <- a[k] + hk; b[l] <- a[l] + hl; pp <- f(b); b[k] <- a[k] - hk; b[l] <- a[l] - hl; mm <- f(b)
-      H[k, l] <- H[l, k] <- (pp + mm - fp[k] - fm[k] - fp[l] - fm[l] + 2 * f0) / (2 * hk * hl)
-    }
-    H
+  num_grad <- function(a) { g <- numeric(nt); for (k in idx) { h <- stp(a[k]); b <- a; b[k] <- a[k] + h; fp <- f(b); b[k] <- a[k] - h; g[k] <- (fp - f(b)) / (2 * h) }; g }
+  score_b <- function(a) {
+    B <- matrix(0, length(idx), length(idx))
+    for (c in seq_along(idx)) { k <- idx[c]; h <- stp(a[k]); x <- a; x[k] <- a[k] + h; gp <- fg(x)$g; x[k] <- a[k] - h; gm <- fg(x)$g
+      B[, c] <- -(gp[idx] - gm[idx]) / (2 * h) }
+    (B + t(B)) / 2
   }
-  # the Newton matrix B (minus the Hessian, free parameters): numerical at the start and after a
-  # failed step, updated by BFGS from the gradients in between (chan3.rs's fit())
-  par <- par0; cur <- f(par); g <- grad(par); B <- -hess(par, cur)[idx, idx, drop = FALSE]; fresh <- TRUE
-  it <- 0; converged <- FALSE
-  while (it < maxit) {
-    it <- it + 1
-    dir <- .chan_dir(B, g[idx]); t <- 1; accepted <- FALSE; old <- cur; pold <- par
+  line <- function(par, cur, dir) {
+    t <- 1
     for (h in 1:40) { pn <- par; pn[idx] <- pn[idx] + t * dir
       v <- tryCatch(f(pn), error = function(e) NA)
-      if (is.finite(v) && v >= cur - 1e-10 * (1 + abs(cur))) { par <- pn; cur <- v; accepted <- TRUE; break }
+      if (is.finite(v) && v >= cur - 1e-10 * (1 + abs(cur))) return(list(ok = TRUE, par = pn, cur = v))
       t <- t / 2 }
-    if (!accepted && !fresh) { B <- -hess(par, cur)[idx, idx, drop = FALSE]; fresh <- TRUE; next }
-    gold <- g; g <- grad(par); mg <- max(abs(g[idx]))
-    flat <- accepted && abs(cur - old) < 1e-9 * (1 + abs(cur))
-    if (!accepted || flat || mg < 1e-6) { converged <- mg < 1e-3 || flat; break }
+    list(ok = FALSE, par = par, cur = cur)
+  }
+  par <- par0; z <- fg(par); cur <- z$ll; g <- z$g; B <- score_b(par); fresh <- TRUE
+  it <- 0; flat <- FALSE
+  while (it < maxit) {
+    it <- it + 1
+    old <- cur; pold <- par
+    ls <- line(par, cur, .chan_dir(B, g[idx])); par <- ls$par; cur <- ls$cur
+    if (!ls$ok && !fresh) { B <- score_b(par); fresh <- TRUE; next }
+    gold <- g; g <- fg(par)$g; mg <- max(abs(g[idx]))
+    flat <- ls$ok && abs(cur - old) < 1e-9 * (1 + abs(cur))
+    if (!ls$ok || flat || mg < 1e-6) break
     sv <- (par - pold)[idx]; yv <- -(g - gold)[idx]; sy <- sum(sv * yv); bs <- drop(B %*% sv); sbs <- sum(sv * bs)
     if (sy > 1e-12 * max(abs(sbs), 1e-300) && sbs > 0) B <- B + tcrossprod(yv) / sy - tcrossprod(bs) / sbs
     fresh <- FALSE
   }
-  Hf <- hess(par, cur)
-  V <- tryCatch({ M <- matrix(0, nt, nt); M[idx, idx] <- solve(-Hf[idx, idx, drop = FALSE]); M }, error = function(e) NULL)
-  list(par = par, ll = cur, vcov_par = V, iterations = it, converged = converged, max_grad = max(abs(g[idx])))
+  # the maximum of the approximation itself: Newton steps on its numerical gradient
+  Bf <- score_b(par); gn <- num_grad(par); mg <- max(abs(gn[idx])); moved <- 0
+  for (pol in 1:5) {
+    if (mg < 1e-6 || it >= maxit) break
+    it <- it + 1; old <- cur; pold <- par
+    ls <- line(par, cur, .chan_dir(Bf, gn[idx])); if (!ls$ok) break
+    par <- ls$par; cur <- ls$cur; moved <- max(moved, abs(par - pold)[idx])
+    gn <- num_grad(par); mg <- max(abs(gn[idx]))
+    flat <- abs(cur - old) < 1e-9 * (1 + abs(cur)); if (flat) break
+  }
+  if (moved > 1e-4) Bf <- score_b(par)
+  V <- tryCatch({ M <- matrix(0, nt, nt); M[idx, idx] <- solve(Bf); M }, error = function(e) NULL)
+  list(par = par, ll = cur, vcov_par = V, iterations = it, converged = mg < 1e-3 || flat, max_grad = mg)
 }
 
 .chan3_fit <- function(D, par0, free, G2, G3, maxit = 100) {

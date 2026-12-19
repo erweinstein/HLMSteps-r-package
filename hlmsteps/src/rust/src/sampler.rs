@@ -158,7 +158,7 @@ pub struct ChainOut {
     /// (level-2 units, then level-3 units); small values mark outlying units
     pub lam: Vec<f64>,
     /// at each kept iteration, the fixed effects' conditional posterior means and variances
-    /// given the weights and variance components (GibbsState::fixed_moments), nkeep x 2p
+    /// given the weights and variance components (GibbsState::fixed_moments), nkeep x p(p+3)/2
     /// row-major (means, then variances); empty for the Metropolis-Hastings path
     pub rb: Vec<f64>,
 }
@@ -1363,9 +1363,10 @@ pub fn run_chain(st: &GibbsState, sp: &Spec, init: &Init) -> Result<ChainOut, St
             // (an iteration to be kept: the fixed effects' conditional moments, from the same factor)
             if it >= sp.warmup && (it + 1 - sp.warmup) % sp.thin == 0 && kept < nkeep {
                 let at = rb.len();
-                rb.resize(at + 2 * p, 0.0);
-                let (c, v) = rb[at..].split_at_mut(p);
-                st.fixed_moments(&mut ws, &wr, c, v);
+                rb.resize(at + st.rb_width(), 0.0);
+                let (c, rest) = rb[at..].split_at_mut(p);
+                let (v, o) = rest.split_at_mut(p);
+                st.fixed_moments(&mut ws, &wr, c, v, o);
             }
         }
         let th = &mut ws.theta;

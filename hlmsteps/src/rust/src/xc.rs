@@ -56,7 +56,7 @@ pub struct XcOut {
     pub accept: Vec<f64>,
     pub seconds: f64,
     /// the fixed effects' conditional posterior means and variances at each kept iteration
-    /// (as ChainOut::rb), nkeep x 2p row-major
+    /// (as ChainOut::rb), nkeep x p(p+3)/2 row-major
     pub rb: Vec<f64>,
 }
 
@@ -202,9 +202,10 @@ pub fn xc_chain(st: &GibbsState, sp: &XcSpec, init: &XcInit) -> Result<XcOut, St
         st.draw_into(&mut ws, &w, &wr, t2i, t3i, &mut rng)?;
         if it > sp.warmup && (it - sp.warmup) % sp.thin == 0 {
             let at = rb.len();
-            rb.resize(at + 2 * p, 0.0);
-            let (c, v) = rb[at..].split_at_mut(p);
-            st.fixed_moments(&mut ws, &wr, c, v);
+            rb.resize(at + st.rb_width(), 0.0);
+            let (c, rest) = rb[at..].split_at_mut(p);
+            let (v, o) = rest.split_at_mut(p);
+            st.fixed_moments(&mut ws, &wr, c, v, o);
         }
         // theta is taken out of the workspace for this iteration and put back at its end
         let mut th = std::mem::take(&mut ws.theta);

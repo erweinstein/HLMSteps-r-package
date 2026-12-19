@@ -104,11 +104,11 @@ test_that("Rao-Blackwellized Bayes factors: the samplers' conditional moments", 
     for (j in unique(g)) { i <- g == j; Xj <- X[i, , drop = FALSE]; yj <- y[i]; nj <- sum(i)
       sx <- colSums(Xj); sy <- sum(yj); c_ <- t / (s2 + nj * t)
       A <- A + (crossprod(Xj) - c_ * tcrossprod(sx)) / s2; r <- r + (crossprod(Xj, yj) - c_ * sx * sy) / s2 }
-    Ai <- solve(A); unname(c(drop(Ai %*% r), diag(Ai)))
+    Ai <- solve(A); unname(c(drop(Ai %*% r), diag(Ai), Ai[upper.tri(Ai)]))
   }
   check <- function(b) {
     p <- ncol(b$design$X)
-    expect_equal(dim(b$rb[[1]]), c(40L, 2L * p))
+    expect_equal(dim(b$rb[[1]]), c(40L, p * (p + 3L) / 2L))
     for (k in c(2, 17, 40)) expect_equal(unname(b$rb[[1]][k, ]), gls(b, k), tolerance = 1e-8)
   }
   if (.use_rust()) {

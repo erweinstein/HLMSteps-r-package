@@ -225,6 +225,12 @@ impl GibbsState {
     }
 
     /// number of fixed effects
+    /// the width of a row of Rao-Blackwellization moments: p means, p variances and the
+    /// p(p-1)/2 covariances (fixed_moments)
+    pub fn rb_width(&self) -> usize {
+        self.p * (self.p + 3) / 2
+    }
+
     pub fn n_fixed(&self) -> usize {
         self.p
     }
@@ -333,9 +339,12 @@ impl GibbsState {
     /// The fixed effects' conditional posterior given the case weights w, the variance
     /// components (and t effects' lambdas) with the random effects integrated out, from the
     /// factor already in ws: its mean (Q^-1 C' wr)[..p] into c and its variances
-    /// diag(Q^-1)[..p] into v. Averaged over the draws, these give the Rao-Blackwellized
-    /// Savage-Dickey Bayes factors (Gelfand & Smith, 1990; Morey et al., 2011). Uses ws.tmp.
-    pub fn fixed_moments(&self, ws: &mut Workspace, wr: &[f64], c: &mut [f64], v: &mut [f64]) {
+    /// diag(Q^-1)[..p] into v, and the covariances (Q^-1)[l, k], l < k, into o in the order
+    /// (0,1), (0,2), (1,2), (0,3), ... (p(p-1)/2 of them; o may be empty to skip them).
+    /// Averaged over the draws, these give the Rao-Blackwellized Savage-Dickey Bayes factors,
+    /// for one fixed effect or several together (Gelfand & Smith, 1990; Morey et al., 2011).
+    /// Uses ws.tmp.
+    pub fn fixed_moments(&self, ws: &mut Workspace, wr: &[f64], c: &mut [f64], v: &mut [f64], o: &mut [f64]) {
         let p = self.p;
         let mut t = std::mem::take(&mut ws.tmp);
         self.crossprod(wr, &mut t);
@@ -347,6 +356,10 @@ impl GibbsState {
             ws.tmp[k] = 1.0;
             self.solve(ws, Vec2::Tmp);
             v[k] = ws.tmp[k];
+            if !o.is_empty() {
+                let at = k * k.saturating_sub(1) / 2;
+                o[at..at + k].copy_from_slice(&ws.tmp[..k]);
+            }
         }
     }
 

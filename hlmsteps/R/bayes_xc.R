@@ -91,7 +91,7 @@
     as_ <- lapply(tps, function(tp) if (tp$type == "huangwand") tp$A^2)
     keep <- matrix(NA_real_, nkeep, p + (!logit) + ntau); ukeep <- matrix(NA_real_, 0, sum(nf))
     L <- NULL; k <- 0; eta <- drop(X %*% g0); nacc_ <- nprop_ <- numeric(length(facs))
-    rbk <- matrix(NA_real_, nkeep, 2 * p); Ep <- Matrix::sparseMatrix(i = seq_len(p), j = seq_len(p), x = 1, dims = c(mm, p))
+    rbk <- matrix(NA_real_, nkeep, p * (p + 3) / 2); Ep <- Matrix::sparseMatrix(i = seq_len(p), j = seq_len(p), x = 1, dims = c(mm, p))
     for (it in seq_len(st$warmup + st$iter)) {
       keepit <- it > st$warmup && (it - st$warmup) %% st$thin == 0
       P <- Matrix::bdiag(c(list(Matrix::Diagonal(p, 1 / pr$gamma_sd^2)),
@@ -101,7 +101,7 @@
       L <- if (is.null(L)) Matrix::Cholesky(Q, LDL = FALSE, perm = TRUE) else Matrix::update(L, Q)
       mu <- as.numeric(Matrix::solve(L, rhs, system = "A"))
       # the fixed effects' conditional moments with the random effects integrated out (bayes_factors())
-      if (keepit) rbk[k + 1L, ] <- c(mu[seq_len(p)], diag(as.matrix(Matrix::solve(L, Ep, system = "A"))[seq_len(p), , drop = FALSE]))
+      if (keepit) rbk[k + 1L, ] <- .rb_row(mu, Matrix::solve(L, Ep, system = "A"), p)
       th <- mu + as.numeric(Matrix::solve(L, Matrix::solve(L, stats::rnorm(mm), system = "Lt"), system = "Pt"))
       eta <- as.numeric(C %*% th)
       if (!logit) { ss <- sum((y - eta)^2)

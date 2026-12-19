@@ -1038,13 +1038,34 @@ serve <- function(input = file("stdin"), output = stdout()) {
             }
             bfj <- list(rows = rows, r = attr(bf, "r"), outcome_scale = attr(bf, "outcome_scale"), gamma_sd = attr(bf, "gamma_sd"),
                         grid = grid, n_rb = attr(bf, "n_rb"))
+            # several fixed effects together (Dec 19): the default sets now, others by bayes_joint
+            bfj$joint <- .bf_joint_rows(b, lapply(.bf_default_sets(bf$parameter), function(k) k), 0.5, grid)
           }
+          store$.bayes <- if (!is.null(bf)) b
           derived <- list(table = if (!is.null(dv$table)) tab(dv$table), notes = as.list(dv$notes), trace = dv$trace,
                           bf = bfj,
                           ranks = unname(lapply(names(dv$ranks), function(k) { r <- dv$ranks[[k]]
                             list(label = k, rows = tab(r), draws = attr(r, "draws"), top = attr(r, "top")) })))
           list(fixed = tab(b$fixed), variance = tab(vc), engine = b$engine, seconds = .or(b$seconds, NA), ic = ic, ppc = ppc,
                derived = derived, text = utils::capture.output(print(b)))
+        },
+        bayes_joint = {
+          # joint Bayes factors for sets of fixed effects (positions from 0) of the last Bayesian fit
+          b <- store$.bayes
+          if (is.null(b)) stop("run a Bayesian model first")
+          r <- .or(req$r, 0.5)
+          if (!(is.numeric(r) && length(r) == 1 && r > 0)) stop("r must be positive")
+          p <- ncol(b$design$X)
+          sets <- lapply(req$sets, function(z) {
+            k <- suppressWarnings(as.integer(unlist(z)))
+            if (!length(k) || anyNA(k) || any(k < 0L | k >= p) || anyDuplicated(k)) stop("each set must name distinct fixed effects of the fit")
+            k + 1L
+          })
+          if (!length(sets)) stop("give the sets of fixed effects to test")
+          lab <- if (!is.null(b$fixed$label)) b$fixed$label else colnames(b$design$X)
+          names(sets) <- vapply(sets, function(k) paste(lab[k], collapse = "; "), "")
+          grid <- c(0.1, 0.2, 0.3, 0.5, 0.7, 1, 1.5, 2, 3)
+          list(rows = .bf_joint_rows(b, sets, r, grid), r = r, grid = grid)
         },
         impute = {
           spec <- hlm_spec_from_list(req$model, .get_data(store, req$data))

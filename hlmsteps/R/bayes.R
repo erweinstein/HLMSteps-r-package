@@ -354,7 +354,7 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
     ukeep <- matrix(NA_real_, 0, n2 + n3)
     # the fixed effects' conditional posterior moments at each kept draw, with the random
     # effects integrated out (for the Rao-Blackwellized Bayes factors; bayes_factors())
-    rbk <- matrix(NA_real_, nkeep, 2 * p)
+    rbk <- matrix(NA_real_, nkeep, p * (p + 3) / 2)
     Ep <- Matrix::sparseMatrix(i = seq_len(p), j = seq_len(p), x = 1, dims = c(m, p))
     L <- NULL; k <- 0; eta <- drop(X %*% g0)
     for (it in seq_len(st$warmup + st$iter)) {
@@ -377,7 +377,7 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
         } else { Q <- Matrix::forceSymmetric(CtC / s2 + P); rhs <- Cty / s2 }
         L <- if (is.null(L)) Matrix::Cholesky(Q, LDL = FALSE, perm = TRUE) else Matrix::update(L, Q)
         mu <- Matrix::solve(L, rhs, system = "A")
-        if (keepit && !pois) rbk[k + 1L, ] <- c(as.numeric(mu)[seq_len(p)], diag(as.matrix(Matrix::solve(L, Ep, system = "A"))[seq_len(p), , drop = FALSE]))
+        if (keepit && !pois) rbk[k + 1L, ] <- .rb_row(as.numeric(mu), Matrix::solve(L, Ep, system = "A"), p)
         z <- stats::rnorm(m)
         th <- as.numeric(mu) + as.numeric(Matrix::solve(L, Matrix::solve(L, z, system = "Lt"), system = "Pt"))
         eta <- as.numeric(C %*% th)
@@ -393,7 +393,7 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
         if (k %% ukeep_every == 0) ukeep <- rbind(ukeep, th[c(i2, i3)])
       }
     }
-    out[[ch]] <- keep; uout[[ch]] <- ukeep; rbout[[ch]] <- if (pois) matrix(0, 0, 2 * p) else rbk
+    out[[ch]] <- keep; uout[[ch]] <- ukeep; rbout[[ch]] <- if (pois) matrix(0, 0, p * (p + 3) / 2) else rbk
   }
   list(draws = out, u = uout, u_every = ukeep_every, rb = rbout)
 }
