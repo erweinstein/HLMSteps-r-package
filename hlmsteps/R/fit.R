@@ -549,8 +549,11 @@ run_model <- function(spec, tol = 1e-12) {
     # N - J * (level-2 random effects) - K * (all level-3 random effects) - (gammas in this
     # class). FIRC's fixed level-3 intercepts count as the random effect they replace, not as
     # gammas. Constrained gammas count as usual (HLM3: gamma001 = gamma101 and gamma101 =
-    # gamma110 leave the d.f. unchanged); with FIRC, HLM3 gave gamma100 and gamma101* 59, not
-    # 58, under gamma101 = gamma110 (one run; its rule isn't known).
+    # gamma110 leave the d.f. unchanged). With FIRC and constraints HLM3 8.2 misplaces its d.f.
+    # (Dec 21, 2026, five runs on EG): 59 for the YEAR class's gammas under three of the
+    # constraints, 58 under a fourth, and under gamma010 = gamma101 5388 for gamma100 and
+    # "Unable to compute" for gamma110, so its d.f. are read off an array that the fixed
+    # intercepts have shifted. These rules are kept there.
     K <- fit$K
     firc3 <- isTRUE(spec$settings[["firc"]])
     R2 <- sum(vapply(spec$l2, `[[`, TRUE, "random"))

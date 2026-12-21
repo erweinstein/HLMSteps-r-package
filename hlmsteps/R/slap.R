@@ -9,8 +9,10 @@
 # A = Z Lambda, W minus the channels' second derivatives (Skaug & Fournier, 2006, as in
 # TMB). H is sparse: its Cholesky factor (Matrix's CHOLMOD here, faer's in Rust) gives the
 # Newton steps for v and log|H|. The outer parameters (beta, then each class's Cholesky
-# factor row by row) are found by Newton-Raphson on numerical derivatives of the
-# approximation, whose numerical Hessian at the end gives the sampling variances.
+# factor row by row) are found by Newton-Raphson with the approximation's analytic
+# gradient (.slap_lgrad_r) and a Hessian from central differences of it, which at the end
+# gives the sampling variances (until Dec 21, 2026 both came from differences of the
+# approximation itself).
 
 # D: list(fam, link, nch, nf, y, nt, kind, w1, c0, jf ((n nch) x nf), Z (sparse (n nch) x m),
 # classes = list(c(q, J), ...))
@@ -68,6 +70,53 @@
 
 .slap_num_step <- function(x) 1e-4 * pmax(abs(x), 1)
 
+# The Laplace approximation's gradient in the outer parameters, analytic (the twin of
+# slap.rs's lgrad(), which see): d/dtheta [f(v^, theta) - log|H| / 2] with dH/dtheta taken
+# through v^ by the implicit function theorem, the observations' third derivatives by
+# central differences of their second, and H^-1 (here the whole inverse, dense)
+.slap_lgrad_r <- function(D, par, start) {
+  r <- .slap_inner(D, par, start); v <- r$v; ll <- r$f - 0.5 * r$logdet
+  n <- length(D$y); nch <- D$nch; nf <- D$nf; w <- D$w1
+  Lam <- .slap_lambda(D, par); A <- methods::as(D$Z %*% Lam, "CsparseMatrix")
+  fe <- D$c0 + drop(D$jf %*% par[seq_len(nf)])
+  H <- .slap_joint(D, A, fe, v, 2)$H
+  CH <- matrix(fe + as.numeric(A %*% v), n, nch, byrow = TRUE)
+  o <- suppressWarnings(.chan_obs(D$fam, D$link, D$y, D$nt, D$kind, CH))
+  Hi <- as.matrix(Matrix::solve(H)); AH <- as.matrix(A %*% Hi)
+  rows <- function(k) (seq_len(n) - 1) * nch + k
+  M <- array(0, c(n, nch, nch))
+  for (k1 in seq_len(nch)) for (k2 in seq_len(nch)) M[, k1, k2] <- rowSums(AH[rows(k1), , drop = FALSE] * as.matrix(A[rows(k2), , drop = FALSE]))
+  G <- matrix(0, n, nch)
+  for (cc in seq_len(nch)) {
+    h <- 1e-4 * (1 + abs(CH[, cc])); P <- CH; P[, cc] <- P[, cc] + h; Mi <- CH; Mi[, cc] <- Mi[, cc] - h
+    dp <- suppressWarnings(.chan_obs(D$fam, D$link, D$y, D$nt, D$kind, P))$dd; dm <- suppressWarnings(.chan_obs(D$fam, D$link, D$y, D$nt, D$kind, Mi))$dd
+    G[, cc] <- rowSums(matrix((dp - dm) / (2 * h) * M, n))
+  }
+  s <- as.numeric(Matrix::solve(H, Matrix::crossprod(A, as.numeric(t(w * G)))))
+  As <- matrix(as.numeric(A %*% s), n, nch, byrow = TRUE)
+  DAs <- matrix(0, n, nch); for (k1 in seq_len(nch)) for (k2 in seq_len(nch)) DAs[, k1] <- DAs[, k1] + o$dd[, k1, k2] * As[, k2]
+  E <- o$d + 0.5 * G + 0.5 * DAs
+  wE <- as.numeric(t(w * E)); wd <- as.numeric(t(w * o$d))
+  grad <- numeric(length(par))
+  grad[seq_len(nf)] <- as.numeric(crossprod(D$jf, wE))
+  # D A H^-1, row (i, k) = sum_k1 D_i[k, k1] (A H^-1)[(i, k1), ]
+  DAH <- matrix(0, n * nch, ncol(AH))
+  for (k in seq_len(nch)) for (k1 in seq_len(nch)) DAH[rows(k), ] <- DAH[rows(k), ] + o$dd[, k, k1] * AH[rows(k1), , drop = FALSE]
+  wZ <- D$Z * rep(w, each = nch)
+  o2 <- nf; off <- 0
+  for (cl in D$classes) {
+    q <- cl[1]; J <- cl[2]; pr <- .vech_pairs(q)
+    for (t in seq_len(nrow(pr))) {
+      a <- pr[t, 1]; b <- pr[t, 2]; ca <- off + (seq_len(J) - 1) * q + a; cb <- off + (seq_len(J) - 1) * q + b
+      Za <- D$Z[, ca, drop = FALSE]
+      grad[o2 + t] <- sum(wE * as.numeric(Za %*% v[cb])) + sum(as.matrix(wZ[, ca, drop = FALSE]) * DAH[, cb, drop = FALSE]) +
+        0.5 * sum(wd * as.numeric(Za %*% s[cb]))
+    }
+    o2 <- o2 + nrow(pr); off <- off + q * J
+  }
+  list(ll = ll, v = v, grad = grad)
+}
+
 .slap_fit_r <- function(D, fixed0, diag_only, maxit = 100) {
   nf <- D$nf; par <- fixed0; free <- rep(TRUE, nf)
   for (k in seq_along(D$classes)) {
@@ -77,28 +126,34 @@
   np <- length(par); idx <- which(free); nfr <- length(idx)
   m <- sum(vapply(D$classes, prod, 1))
   r0 <- .slap_laplace(D, par, numeric(m)); cur <- r0$ll; v0 <- r0$v
-  fat <- function(p) .slap_laplace(D, p, v0)$ll
-  derivs <- function(p, f0, hess) {
-    g <- numeric(nfr)
-    for (a in seq_len(nfr)) { k <- idx[a]; h <- .slap_num_step(p[k]); x <- p; x[k] <- p[k] + h; fp <- fat(x); x[k] <- p[k] - h; fm <- fat(x); g[a] <- (fp - fm) / (2 * h) }
+  # the gradient analytic (.slap_lgrad_r), the Hessian by central differences of it; Newton
+  # steps on that Hessian, refreshed every few iterations and updated by BFGS in between,
+  # stopping decided on a fresh one, and no step longer than 1 (slap.rs; Dec 21, 2026)
+  gat <- function(p) { r <- .slap_lgrad_r(D, p, v0); list(g = r$grad[idx], v = r$v) }
+  hat <- function(p) {
     H <- matrix(0, nfr, nfr)
-    if (hess) {
-      fp <- fm <- numeric(nfr)
-      for (a in seq_len(nfr)) { k <- idx[a]; h <- 10 * .slap_num_step(p[k]); x <- p; x[k] <- p[k] + h; fp[a] <- fat(x); x[k] <- p[k] - h; fm[a] <- fat(x); H[a, a] <- (fp[a] - 2 * f0 + fm[a]) / h^2 }
-      for (a in seq_len(nfr)) for (b in seq_len(nfr)) if (b > a) {
-        ka <- idx[a]; kb <- idx[b]; ha <- 10 * .slap_num_step(p[ka]); hb <- 10 * .slap_num_step(p[kb])
-        x <- p; x[ka] <- p[ka] + ha; x[kb] <- p[kb] + hb; pp <- fat(x); x[ka] <- p[ka] - ha; x[kb] <- p[kb] - hb; mm <- fat(x)
-        H[a, b] <- H[b, a] <- (pp + mm - fp[a] - fm[a] - fp[b] - fm[b] + 2 * f0) / (2 * ha * hb)
-      }
-    }
-    list(g = g, H = H)
+    for (a in seq_len(nfr)) { k <- idx[a]; h <- .slap_num_step(p[k]); x <- p; x[k] <- p[k] + h; gp <- gat(x)$g; x[k] <- p[k] - h; gm <- gat(x)$g; H[, a] <- (gp - gm) / (2 * h) }
+    (H + t(H)) / 2
   }
-  it <- 0; converged <- FALSE; mg <- Inf
+  it <- 0; converged <- FALSE; mg <- Inf; Am <- NULL; since <- 0; prev <- NULL
   while (it < maxit) {
     it <- it + 1
-    dv <- derivs(par, cur, TRUE); mg <- max(abs(dv$g))
+    gv <- gat(par); g <- gv$g; v0 <- gv$v; mg <- max(abs(g))
     if (mg < 1e-6) { converged <- TRUE; break }
-    dir <- .chan_dir(-dv$H, dv$g); t <- 1; accepted <- FALSE; old <- cur
+    fresh <- is.null(Am) || since >= 4
+    if (fresh) {
+      Am <- -hat(par); me <- min(eigen(Am, symmetric = TRUE, only.values = TRUE)$values); sc <- max(abs(diag(Am)), 1e-8)
+      if (!(me > 1e-10 * sc)) diag(Am) <- diag(Am) - me + 1e-6 * sc
+      since <- 0
+    } else if (!is.null(prev)) {
+      sv <- par[idx] - prev$p[idx]; yv <- prev$g - g; sy <- sum(sv * yv); As <- drop(Am %*% sv); sas <- sum(sv * As)
+      if (sas > 0 && sy > 1e-10 * sas) Am <- Am + tcrossprod(yv) / sy - tcrossprod(As) / sas
+      since <- since + 1
+    }
+    dir <- tryCatch(solve(Am, g), error = function(e) NULL)
+    if (is.null(dir)) { if (!fresh) { Am <- NULL; next }; stop("the information matrix is singular") }
+    big <- max(abs(dir)); if (big > 1) dir <- dir / big
+    t <- 1; accepted <- FALSE; old <- cur; pold <- par
     for (h in 1:40) {
       pn <- par; pn[idx] <- pn[idx] + t * dir
       r <- tryCatch(.slap_laplace(D, pn, v0), error = function(e) NULL)
@@ -106,9 +161,15 @@
       t <- t / 2
     }
     step <- max(abs(dir * t))
-    if (!accepted || (step < 1e-6 && abs(cur - old) < 1e-9 * (1 + abs(cur)))) { converged <- accepted || mg < 1e-3; break }
+    if (!accepted || (step < 1e-6 && abs(cur - old) < 1e-9 * (1 + abs(cur)))) {
+      if (!fresh) { Am <- NULL; prev <- NULL; next }
+      converged <- accepted || mg < 1e-3; break
+    }
+    prev <- list(p = pold, g = g)
+    if (t < 1) Am <- NULL
   }
-  dv <- derivs(par, cur, TRUE); mg <- min(mg, max(abs(dv$g)))
+  gv <- gat(par); v0 <- gv$v; mg <- min(mg, max(abs(gv$g)))
+  dv <- list(H = hat(par))
   Vf <- tryCatch(solve(-dv$H), error = function(e) NULL)
   # the delta method from the Cholesky factors to the covariance matrices' elements
   Jm <- diag(np); o <- nf; Ls <- list()
@@ -120,6 +181,21 @@
   Vp <- if (!is.null(Vf)) { Vp <- matrix(0, np, np); Vp[idx, idx] <- Vf; Vp }
   vc <- if (!is.null(Vp)) Jm %*% Vp %*% t(Jm)
   u <- as.numeric(.slap_lambda(D, par) %*% v0)
+  # each factor with a non-negative diagonal (slap.rs): a column with a negative one, and its
+  # units' v, change sign
+  o <- nf; off <- 0
+  for (k in seq_along(D$classes)) {
+    q <- D$classes[[k]][1]; J <- D$classes[[k]][2]; pr <- .vech_pairs(q)
+    for (b in seq_len(q)) {
+      kd <- o + which(pr[, 1] == b & pr[, 2] == b)
+      if (par[kd] < 0) {
+        fl <- o + which(pr[, 2] == b); par[fl] <- -par[fl]
+        if (!is.null(Vp)) { sg <- rep(1, np); sg[fl] <- -1; Vp <- Vp * tcrossprod(sg) }
+        iv <- off + (seq_len(J) - 1) * q + b; v0[iv] <- -v0[iv]
+      }
+    }
+    o <- o + nrow(pr); off <- off + q * J
+  }
   list(fixed = par[seq_len(nf)], tau = lapply(Ls, tcrossprod), ll = cur, vcov = vc, vcov_par = Vp, u = u, v = v0, iterations = it, converged = converged,
        max_grad = mg, par = par)
 }

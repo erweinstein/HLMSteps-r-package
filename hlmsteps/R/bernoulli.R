@@ -159,7 +159,11 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
       pr <- fam$mu(e0 + drop(Z %*% u), nj)
       grad <- crossprod(Z, yj - pr) - Ti %*% u
       H <- crossprod(Z, Z * fam$v(pr, nj)) + Ti
-      step <- drop(solve(H, grad))
+      step <- tryCatch(drop(solve(H, grad)), error = function(e) NA)
+      # a trial point where the unit's Newton steps overflow (a count model far from the
+      # estimates) scores as hopeless, as the Rust kernel's does; it had stopped the fit with
+      # "missing value where TRUE/FALSE needed" (Dec 21, 2026, a Poisson AGQ model)
+      if (!all(is.finite(step))) return(-1e100)
       if (it <= .damp_from) { u <- u + step; tt <- 1 } else {   # damped after 5 plain steps, as .inner_modes1()
         if (is.null(fcur)) fcur <- f_of(u)
         tt <- 1; moved <- FALSE

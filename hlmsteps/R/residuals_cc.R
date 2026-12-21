@@ -64,6 +64,12 @@ residuals.hlm_crossed_fit <- function(object, level = c("row", "col", "cluster",
   level <- match.arg(level); b <- object$build; spec <- object$spec; D <- spec$data; d <- b$d
   po <- .cc_post(object)
   hc3 <- inherits(object, "hlm_hcm3_fit"); hh <- inherits(object, "hlm_hlmhcm_fit")
+  # HLMHCM writes a level-2 variable grand-mean centered in any equation centered, around
+  # its mean over the level-2 units, as the fit centers it (HLMHCM 8.2, Dec 21, 2026)
+  if (hh) for (v in .cc_vars(spec, d, "l2"))
+    if (any(vapply(spec$eq, function(e) identical(unname(e$center[v]), "grand"), NA))) d[[v]] <- d[[v]] - mean(d[[v]][!duplicated(b$g2)])
+  # and grand-mean centered level-1 predictors as centered (HCM2 and HLMHCM 8.2, Dec 21)
+  for (i in seq_len(nrow(spec$l1))) if (identical(spec$l1$center[i], "grand")) { v <- spec$l1$var[i]; d[[v]] <- d[[v]] - mean(d[[v]]) }
   first <- function(g, v) d[[v]][match(seq_len(max(g)), g)]
   addvars <- function(out, g, lev) { for (v in .cc_vars(spec, d, lev)) out[[toupper(v)]] <- first(g, v)
     out <- out[order(out[[1]]), , drop = FALSE]; rownames(out) <- NULL; out }

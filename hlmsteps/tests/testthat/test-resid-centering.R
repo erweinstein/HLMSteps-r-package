@@ -40,3 +40,21 @@ test_that("HLM3 residual files write level-2 and level-3 variables centered as i
   rg <- residuals3(run_model(g))$level2
   expect_equal(stats::ave(rg$FEMALE, rg$L3ID), rep(0, nrow(rg)), tolerance = 1e-12)
 })
+
+test_that("HLMHCM residual files write grand-mean centered variables centered", {
+  # HLMHCM 8.2 (Dec 21, 2026, simulated data): AGE8 (level 1) and FEMALE and BLACK
+  # (level 2, centered over the level-2 units) are written centered. HCM2 does the same
+  # with a level-1 predictor; HLM4 and HMLM2 write their variables as they are.
+  x <- function(f) utils::read.csv(system.file("extdata", f, package = "hlmsteps"))
+  d <- hlm_data_crossed(x("sim_hlmhcm_l1.csv"), x("sim_hlmhcm_rows.csv"), x("sim_hlmhcm_cols.csv"), row_id = "schid", col_id = "nid",
+                        level2 = x("sim_hlmhcm_l2.csv"), id2 = "studid")
+  s <- hlm_model_crossed(d, "math") |> level1_crossed("age8", center = "grand") |>
+    level2_within("intercept", c("black", "female"), center = "grand", random = TRUE) |>
+    level2_crossed("intercept", row_predictors = "schpov", col_predictors = "disadv", row_random = TRUE, col_random = TRUE, l2coef = "intercept")
+  f <- run_crossed(s)
+  r1 <- residuals(f, level = "level1"); r2 <- residuals(f, level = "level2")
+  expect_equal(r1$AGE8[1:2], c(-1.464161, -0.4641614), tolerance = 1e-6)
+  expect_equal(r2$FEMALE[1:2], c(-0.4880952, 0.5119048), tolerance = 1e-6)
+  expect_equal(r2$BLACK[1:2], c(-0.3, -0.3), tolerance = 1e-9)
+  expect_equal(r1$FEMALE[1], -0.4880952, tolerance = 1e-6)
+})

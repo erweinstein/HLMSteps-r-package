@@ -231,8 +231,12 @@ test_that("SparseNUTS: gradients agree between R and Rust, and the sampler recov
   expect_true(any(grepl("SparseNUTS", capture.output(print(p)), fixed = TRUE)))
   # the same seed gives the same chains
   expect_identical(snuts(fb, chains = 1, iter = 60, warmup = 30, seed = 3)$draws, snuts(fb, chains = 1, iter = 60, warmup = 30, seed = 3)$draws)
-  # a variance at zero at the Laplace estimates: the chains start it near zero (Rust and the R twin)
+  # a variance at zero at the Laplace estimates: the chains start it near zero (Rust and the R twin).
+  # (Until Dec 21, 2026 this fit ended with negative factors, which the sampler took for zeros;
+  # the fit now gives each factor a non-negative diagonal, so a zero is put in by hand.)
   fn <- run_crossed(xspec(h$d, "yc", "negbin"), method = "Laplace")
+  expect_true(all(fn$slap$par[6:7] > 0))
+  fn$slap$par[7] <- 0
   pn <- snuts(fn, chains = 2, iter = 200, warmup = 100, seed = 1)
   expect_true(pn$boundary)
   expect_true(any(grepl("at zero at the Laplace estimates", capture.output(print(pn)), fixed = TRUE)))
@@ -278,4 +282,23 @@ test_that("three-level count and ordinal models by the sparse Laplace approximat
   expect_equal(o$deviance, 9682.509920, tolerance = 1e-9)
   expect_equal(unname(o$gamma), c(-1.3765947, -2.2710307, 2.9642955 + 1.3765947), tolerance = 1e-6)
   expect_equal(c(o$tau2[1, 1], o$tau3[1, 1]), c(6.260115, 1.483072), tolerance = 1e-6)
+})
+
+test_that("the Laplace approximation's analytic gradient agrees with R's twin and with differences", {
+  # (Dec 21, 2026: the outer search uses it, with a Hessian from its differences; a three-level
+  # multinomial model on EG went from 12.7 minutes to 8 seconds, same deviance)
+  skip_if_not(hlmsteps:::.rust_available())
+  h <- hcm2(); ns <- asNamespace("hlmsteps")
+  for (fam in c("poisson", "negbin")) {
+    f <- run_crossed(xspec(h$d, "yc", fam), method = "Laplace")
+    D <- f$slap$D; st <- ns$.snuts_state(D)
+    p0 <- f$slap$par + 0.05 * seq_along(f$slap$par) / length(f$slap$par)
+    a <- .Call("wrap__rs_slap_lgrad", st$ptr, as.double(p0), as.double(f$slap$v), PACKAGE = "hlmsteps")
+    b <- ns$.slap_lgrad_r(D, p0, f$slap$v)
+    expect_equal(a$ll, b$ll, tolerance = 1e-10)
+    expect_equal(a$grad, b$grad, tolerance = 1e-7)
+    num <- vapply(seq_along(p0), function(k) { hh <- 1e-4 * max(1, abs(p0[k])); pp <- pm <- p0; pp[k] <- pp[k] + hh; pm[k] <- pm[k] - hh
+      (ns$.slap_laplace(D, pp, a$v)$ll - ns$.slap_laplace(D, pm, a$v)$ll) / (2 * hh) }, 0)
+    expect_lt(max(abs(a$grad - num) / pmax(1, abs(num))), 1e-5)
+  }
 })

@@ -589,6 +589,15 @@ fn rs_slap_setup(fam: i32, link: i32, nch: i32, nf: i32, y: &[f64], nt: &[f64], 
     Ok(ExternalPtr::new(slap::State { d, sys }))
 }
 
+/// The Laplace approximation and its analytic gradient in the outer parameters (slap.rs's
+/// lgrad()), at the mode found from `start`
+#[extendr]
+fn rs_slap_lgrad(state: Robj, par: &[f64], start: &[f64]) -> Result<List> {
+    let st: ExternalPtr<slap::State> = state.try_into()?;
+    let (ll, v, g) = slap::lgrad(&st.d, &st.sys, par, start).map_err(Error::Other)?;
+    Ok(list!(ll = ll, v = v, grad = g))
+}
+
 /// The log posterior and its gradient for snuts() (slap.rs's logpost())
 #[extendr]
 fn rs_slap_logpost(state: Robj, x: &[f64], sd_fixed: f64) -> Result<List> {
@@ -707,6 +716,7 @@ extendr_module! {
     fn rs_slap_fit;
     fn rs_slap_setup;
     fn rs_slap_logpost;
+    fn rs_slap_lgrad;
     fn rs_snuts;
     fn rs_profile;
     fn rs_pql_eb2;
