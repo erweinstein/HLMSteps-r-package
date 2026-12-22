@@ -54,3 +54,13 @@ test_that("FIRC with no random slope prints no empty heading for the SEs of tau"
   expect_true(any(grepl("Standard error of", out)))
   expect_false(any(grepl("Standard errors of", out)))
 })
+
+test_that("HCM3 and HLMHCM models refuse REML, and HCM3 specifications start with full ML", {
+  r <- function(k) utils::read.csv(system.file("extdata", k, package = "hlmsteps"))
+  d3 <- hlm_data_crossed(r("sim_hcm3_l1.csv"), r("sim_hcm3_rows.csv"), r("sim_hcm3_cols.csv"), row_id = "studid", col_id = "tid", clusters = r("sim_hcm3_clusters.csv"), cluster_id = "schid")
+  s3 <- hlm_model_crossed(d3, "y")
+  expect_identical(s3$settings$method, "ML")
+  expect_error(run_crossed(s3, "REML"), "full ML")
+  dh <- hlm_data_crossed(r("sim_hlmhcm_l1.csv"), r("sim_hlmhcm_rows.csv"), r("sim_hlmhcm_cols.csv"), row_id = "schid", col_id = "nid", level2 = r("sim_hlmhcm_l2.csv"), id2 = "studid")
+  expect_error(run_crossed(hlm_model_crossed(dh, "math"), "REML"), "HLMHCM models use full ML")
+})

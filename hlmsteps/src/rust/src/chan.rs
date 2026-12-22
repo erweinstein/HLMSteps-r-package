@@ -361,6 +361,31 @@ impl Family {
     }
 }
 
+/// One observation's log-likelihood alone (obs_ll() without its derivatives): the same value,
+/// with the multinomial's skipping the derivatives' work
+pub fn obs_ll_val(fam: &Family, y: f64, nt: f64, kind: u8, ch: &[f64]) -> f64 {
+    match fam {
+        Family::Nominal => {
+            let m = ch.iter().fold(0.0f64, |m, &v| m.max(v));
+            let mut s = (-m).exp();
+            for &v in ch {
+                s += (v - m).exp();
+            }
+            let lse = m + s.ln();
+            let yc = y as usize;
+            (if yc >= 1 { ch[yc - 1] } else { 0.0 }) - lse
+        }
+        _ if ch.len() <= 3 => {
+            let (mut d, mut dd) = ([0.0; 3], [0.0; 9]);
+            obs_ll(fam, y, nt, kind, ch, &mut d[..ch.len()], &mut dd[..ch.len() * ch.len()])
+        }
+        _ => {
+            let (mut d, mut dd) = (vec![0.0; ch.len()], vec![0.0; ch.len() * ch.len()]);
+            obs_ll(fam, y, nt, kind, ch, &mut d, &mut dd)
+        }
+    }
+}
+
 /// One observation's log-likelihood in its channels `ch`, with the derivatives in `d` and
 /// `dd` (row-major nch x nch; both zeroed by the caller)
 pub fn obs_ll(fam: &Family, y: f64, nt: f64, kind: u8, ch: &[f64], d: &mut [f64], dd: &mut [f64]) -> f64 {
@@ -413,12 +438,17 @@ pub fn obs_ll(fam: &Family, y: f64, nt: f64, kind: u8, ch: &[f64], d: &mut [f64]
             }
             let lse = m + s.ln();
             let yc = y as usize;
+            // each category's probability, once (k exponentials, not k + k^2)
+            let mut pb = [0.0f64; 16];
+            let mut pv = Vec::new();
+            let p: &mut [f64] = if k <= 16 { &mut pb[..k] } else { pv.resize(k, 0.0); &mut pv };
             for c in 0..k {
-                let p = (ch[c] - lse).exp();
-                d[c] = (if yc == c + 1 { 1.0 } else { 0.0 }) - p;
+                p[c] = (ch[c] - lse).exp();
+            }
+            for c in 0..k {
+                d[c] = (if yc == c + 1 { 1.0 } else { 0.0 }) - p[c];
                 for e in 0..k {
-                    let pe = (ch[e] - lse).exp();
-                    dd[c * k + e] = -p * ((if c == e { 1.0 } else { 0.0 }) - pe);
+                    dd[c * k + e] = -p[c] * ((if c == e { 1.0 } else { 0.0 }) - p[e]);
                 }
             }
             (if yc >= 1 { ch[yc - 1] } else { 0.0 }) - lse

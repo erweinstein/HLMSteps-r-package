@@ -59,7 +59,7 @@ hlm_model_crossed <- function(data, outcome) {
   if (identical(data$levels, "hlmhcm")) return(.hh_model(data, outcome))
   spec <- list(data = data, outcome = outcome, l1 = data.frame(var = character(0), center = character(0)),
                eq = list(INTRCPT = list(row = character(0), col = character(0), row_random = TRUE, col_random = TRUE)),
-               settings = list(method = "REML"))
+               settings = list(method = if (identical(data$levels, "hcm3")) "ML" else "REML"))   # HCM3 has full ML only
   class(spec) <- c("hlm_spec_crossed")
   spec
 }

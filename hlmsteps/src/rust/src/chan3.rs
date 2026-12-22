@@ -146,12 +146,13 @@ impl Data3 {
                 }
                 ch[k] = t;
             }
+            if need == 0 {
+                e.l += chan::obs_ll_val(&self.fam, self.y[i], self.nt[i], self.kind[i], &ch);
+                continue;
+            }
             d.iter_mut().for_each(|x| *x = 0.0);
             dd.iter_mut().for_each(|x| *x = 0.0);
             e.l += chan::obs_ll(&self.fam, self.y[i], self.nt[i], self.kind[i], &ch, &mut d, &mut dd);
-            if need == 0 {
-                continue;
-            }
             for k in 0..nch {
                 let r = i * nch + k;
                 let b2 = &p.a2[r * q2..(r + 1) * q2];
@@ -194,19 +195,13 @@ impl Data3 {
         e
     }
 
-    /// child j's log-likelihood at (w2, w3) and its derivatives in theta (fixed, vech L2, vech
-    /// L3) with w2 and w3 held fixed: d eta / d beta = jf, d eta / d L2[r, s] = z2[, r] w2[s],
-    /// d eta / d L3[r, s] = z3[, r] w3[s]. Averaged over the quadrature's nodes (weighted as in
-    /// the likelihood), these give the score of the nested quadrature with its adaptation held
-    /// fixed (fit()).
-    fn child_score(&self, p: &Pre, j: usize, w2: &[f64], w3: &[f64], out: &mut [f64]) -> f64 {
-        let (nch, nf, q2, q3) = (self.nch, self.nf, self.q2, self.q3);
-        let mut ch = vec![0.0; nch];
-        let mut d = vec![0.0; nch];
-        let mut dd = vec![0.0; nch * nch];
-        let mut gz2 = vec![0.0; q2];
-        let mut gz3 = vec![0.0; q3];
-        out.iter_mut().for_each(|x| *x = 0.0);
+    /// child j's log-likelihood at (w2, w3) alone: child()'s value, without its allocations
+    /// (this runs at every inner node)
+    fn child_val(&self, p: &Pre, j: usize, w2: &[f64], w3: &[f64]) -> f64 {
+        let (nch, q2, q3) = (self.nch, self.q2, self.q3);
+        let mut buf = [0.0f64; 16];
+        let mut v = Vec::new();
+        let ch: &mut [f64] = if nch <= 16 { &mut buf[..nch] } else { v.resize(nch, 0.0); &mut v };
         let mut l = 0.0;
         for i in self.kid_ptr[j]..self.kid_ptr[j + 1] {
             for k in 0..nch {
@@ -220,31 +215,53 @@ impl Data3 {
                 }
                 ch[k] = t;
             }
-            d.iter_mut().for_each(|x| *x = 0.0);
-            l += chan::obs_ll(&self.fam, self.y[i], self.nt[i], self.kind[i], &ch, &mut d, &mut dd);
+            l += chan::obs_ll_val(&self.fam, self.y[i], self.nt[i], self.kind[i], ch);
+        }
+        l
+    }
+
+    /// child j's log-likelihood at (w2, w3), each of its channel rows' derivative of the
+    /// log-likelihood in eta (`dr`, in the rows' order) and their sum against the rows' level-2
+    /// design (`gz2`). With w2 and w3 held fixed, d eta / d beta = jf, d eta / d L2[r, s] =
+    /// z2[, r] w2[s] and d eta / d L3[r, s] = z3[, r] w3[s]; averaged over the quadrature's
+    /// nodes (weighted as in the likelihood), these give the score of the nested quadrature with
+    /// its adaptation held fixed (fit()). school() takes the sums over the rows once per child,
+    /// after weighting the nodes (since Dec 22, 2026; they had been taken at every node).
+    fn child_d(&self, p: &Pre, j: usize, w2: &[f64], w3: &[f64], dr: &mut [f64], gz2: &mut [f64]) -> f64 {
+        let (nch, q2, q3) = (self.nch, self.q2, self.q3);
+        let (mut b1, mut b3) = ([0.0f64; 16], [0.0f64; 256]);
+        let (mut v1, mut v3) = (Vec::new(), Vec::new());
+        let small = nch <= 16;
+        let ch: &mut [f64] = if small { &mut b1[..nch] } else { v1.resize(nch, 0.0); &mut v1 };
+        let dd: &mut [f64] = if small { &mut b3[..nch * nch] } else { v3.resize(nch * nch, 0.0); &mut v3 };
+        gz2.iter_mut().for_each(|x| *x = 0.0);
+        let i0 = self.kid_ptr[j];
+        let mut l = 0.0;
+        for i in i0..self.kid_ptr[j + 1] {
             for k in 0..nch {
                 let r = i * nch + k;
+                let mut t = p.base[r];
+                for c in 0..q2 {
+                    t += p.a2[r * q2 + c] * w2[c];
+                }
+                for c in 0..q3 {
+                    t += p.a3[r * q3 + c] * w3[c];
+                }
+                ch[k] = t;
+            }
+            let d = &mut dr[(i - i0) * nch..(i - i0 + 1) * nch];
+            d.iter_mut().for_each(|x| *x = 0.0);
+            l += chan::obs_ll(&self.fam, self.y[i], self.nt[i], self.kind[i], ch, d, dd);
+            for k in 0..nch {
                 let dk = d[k];
                 if dk == 0.0 {
                     continue;
                 }
-                for f in 0..nf {
-                    out[f] += dk * self.jf[r * nf + f];
-                }
+                let r = i * nch + k;
                 for c in 0..q2 {
                     gz2[c] += dk * self.z2[r * q2 + c];
                 }
-                for c in 0..q3 {
-                    gz3[c] += dk * self.z3[r * q3 + c];
-                }
             }
-        }
-        let np2 = q2 * (q2 + 1) / 2;
-        for (k, &(r, s)) in chan::vech_pairs(q2).iter().enumerate() {
-            out[nf + k] = gz2[r] * w2[s];
-        }
-        for (k, &(r, s)) in chan::vech_pairs(q3).iter().enumerate() {
-            out[nf + np2 + k] = gz3[r] * w3[s];
         }
         l
     }
@@ -300,13 +317,15 @@ impl Data3 {
         // the joint mode: Newton on w3 with each child's w2 at its mode given w3 (profiled)
         let mut w3 = vec![0.0; q3];
         let mut w2s = vec![vec![0.0; q2]; kids.len()];
-        let profile = |w3: &[f64], w2s: &mut Vec<Vec<f64>>, need: bool| -> (f64, Vec<f64>, Vec<f64>) {
+        // (with need, each child's h22^-1 h23: minus the slope of its mode in w3)
+        let profile = |w3: &[f64], w2s: &mut Vec<Vec<f64>>, need: bool| -> (f64, Vec<f64>, Vec<f64>, Vec<Vec<f64>>) {
             let mut val = -0.5 * w3.iter().map(|x| x * x).sum::<f64>();
             let mut g = w3.iter().map(|x| -x).collect::<Vec<f64>>();
             let mut s = vec![0.0; q3 * q3];
             for c in 0..q3 {
                 s[c + c * q3] = 1.0;
             }
+            let mut sols = Vec::new();
             for (x, &j) in kids.iter().enumerate() {
                 let (w, e) = self.child_mode(p, j, w3, &w2s[x], need);
                 w2s[x] = w;
@@ -328,11 +347,12 @@ impl Data3 {
                             s[a + b * q3] += e.h33[a + b * q3] - corr;
                         }
                     }
+                    sols.push(sol);
                 }
             }
-            (val, g, s)
+            (val, g, s, sols)
         };
-        let (mut cur, mut g, mut s) = profile(&w3, &mut w2s, true);
+        let (mut cur, mut g, mut s, mut sols) = profile(&w3, &mut w2s, true);
         for _ in 0..100 {
             let Some(step) = chan::solve_sym(&s, q3, &g) else { break };
             let mut t = 1.0;
@@ -340,7 +360,7 @@ impl Data3 {
             for _ in 0..40 {
                 let wn: Vec<f64> = (0..q3).map(|c| w3[c] + t * step[c]).collect();
                 let mut w2n = w2s.clone();
-                let (nv, _, _) = profile(&wn, &mut w2n, false);
+                let (nv, _, _, _) = profile(&wn, &mut w2n, false);
                 if nv.is_finite() && nv >= cur - 1e-13 * (1.0 + cur.abs()) {
                     w3 = wn;
                     w2s = w2n;
@@ -356,6 +376,7 @@ impl Data3 {
             cur = o.0;
             g = o.1;
             s = o.2;
+            sols = o.3;
             if step.iter().map(|x| (x * t).abs()).fold(0.0, f64::max) < 1e-11 {
                 break;
             }
@@ -379,13 +400,20 @@ impl Data3 {
         let mut lt = vec![0.0; n2];
         // (the score: each outer node's sum over children of the inner nodes' weighted scores)
         let mut sm = vec![0.0; n3 * np];
-        let mut sc = vec![0.0; n2 * np];
+        let np2 = q2 * (q2 + 1) / 2;
+        let (nf, nch) = (self.nf, self.nch);
+        // (per child: each node's rows' derivatives, their level-2 sums and the node's w2)
+        let (mut dbuf, mut gzb, mut wgb, mut dsum) = (Vec::new(), vec![0.0; n2 * q2], vec![0.0; n2 * q2], Vec::new());
         for m in 0..n3 {
             let zm = &z3[m * q3..(m + 1) * q3];
             let wm: Vec<f64> = (0..q3).map(|r| w3[r] + sq2 * (0..=r).map(|c| c3[r + c * q3] * zm[c]).sum::<f64>()).collect();
             let mut a = lg3 - 0.5 * wm.iter().map(|x| x * x).sum::<f64>() + lw3[m] + zm.iter().map(|x| x * x).sum::<f64>();
             for (x, &j) in kids.iter().enumerate() {
-                let (mu, e) = self.child_mode(p, j, &wm, &w2s[x], false);
+                // the child's mode, from its first-order change from the joint mode (Dec 22, 2026:
+                // fewer Newton steps than from the joint mode itself)
+                let sol = &sols[x];
+                let st: Vec<f64> = (0..q2).map(|c| w2s[x][c] - (0..q3).map(|b| sol[b * q2 + c] * (wm[b] - w3[b])).sum::<f64>()).collect();
+                let (mu, e) = self.child_mode(p, j, &wm, &st, false);
                 let c2 = chan::inv_sym(&e.h22, q2).and_then(|hi| chan::chol(&hi, q2)).unwrap_or_else(|| {
                     let mut mm = vec![0.0; q2 * q2];
                     for c in 0..q2 {
@@ -394,23 +422,68 @@ impl Data3 {
                     mm
                 });
                 let ldc2: f64 = (0..q2).map(|c| c2[c + c * q2].ln()).sum::<f64>() + 0.5 * q2 as f64 * 2f64.ln();
+                let (i0, i1) = (self.kid_ptr[j], self.kid_ptr[j + 1]);
+                let rows = (i1 - i0) * nch;
+                if grad {
+                    dbuf.resize(n2 * rows, 0.0);
+                }
                 for g in 0..n2 {
                     let zg = &z2[g * q2..(g + 1) * q2];
-                    let wg: Vec<f64> = (0..q2).map(|r| mu[r] + sq2 * (0..=r).map(|c| c2[r + c * q2] * zg[c]).sum::<f64>()).collect();
-                    let cl = if grad { self.child_score(p, j, &wg, &wm, &mut sc[g * np..(g + 1) * np]) } else { self.child(p, j, &wg, &wm, 0).l };
+                    let mut wb = [0.0f64; 16];
+                    let wg = &mut wb[..q2];
+                    for r in 0..q2 {
+                        wg[r] = mu[r] + sq2 * (0..=r).map(|c| c2[r + c * q2] * zg[c]).sum::<f64>();
+                    }
+                    let cl = if grad {
+                        wgb[g * q2..(g + 1) * q2].copy_from_slice(wg);
+                        self.child_d(p, j, wg, &wm, &mut dbuf[g * rows..(g + 1) * rows], &mut gzb[g * q2..(g + 1) * q2])
+                    } else {
+                        self.child_val(p, j, wg, &wm)
+                    };
                     lt[g] = cl + lg2 - 0.5 * wg.iter().map(|x| x * x).sum::<f64>() + lw2[g] + zg.iter().map(|x| x * x).sum::<f64>();
                 }
                 let lse = logsumexp(&lt);
                 if grad {
+                    // the score with the adaptation held fixed, averaged over the inner nodes:
+                    // d eta / d beta = jf, d eta / d L2[r, s] = z2[, r] w2[s], d eta / d L3[r, s] =
+                    // z3[, r] w3[s] (child_d()), with the sums over the rows taken once
                     let smm = &mut sm[m * np..(m + 1) * np];
+                    dsum.clear();
+                    dsum.resize(rows, 0.0);
+                    let mut a2 = [0.0f64; 256];
                     for g in 0..n2 {
                         let w = (lt[g] - lse).exp();
                         if w == 0.0 {
                             continue;
                         }
-                        for (a_, b_) in smm.iter_mut().zip(&sc[g * np..(g + 1) * np]) {
+                        for (a_, b_) in dsum.iter_mut().zip(&dbuf[g * rows..(g + 1) * rows]) {
                             *a_ += w * b_;
                         }
+                        for r in 0..q2 {
+                            let gr = w * gzb[g * q2 + r];
+                            for s_ in 0..q2 {
+                                a2[r + s_ * q2] += gr * wgb[g * q2 + s_];
+                            }
+                        }
+                    }
+                    let mut gz3 = [0.0f64; 16];
+                    for (x_, &dk) in dsum.iter().enumerate() {
+                        if dk == 0.0 {
+                            continue;
+                        }
+                        let r = i0 * nch + x_;
+                        for f in 0..nf {
+                            smm[f] += dk * self.jf[r * nf + f];
+                        }
+                        for c in 0..q3 {
+                            gz3[c] += dk * self.z3[r * q3 + c];
+                        }
+                    }
+                    for (k, &(r, s_)) in chan::vech_pairs(q2).iter().enumerate() {
+                        smm[nf + k] += a2[r + s_ * q2];
+                    }
+                    for (k, &(r, s_)) in chan::vech_pairs(q3).iter().enumerate() {
+                        smm[nf + np2 + k] += gz3[r] * wm[s_];
                     }
                 }
                 a += lse + ldc2;
@@ -490,14 +563,19 @@ fn step_of(x: f64) -> f64 {
 /// the sparse Laplace estimates); `free` marks the parameters estimated (a diagonal tau holds
 /// the off-diagonal Cholesky elements at 0).
 ///
-/// Since Dec 19, 2026 the search uses the quadrature's score with its adaptation held fixed
-/// (loglik_grad(), one pass over the nodes): quasi-Newton (BFGS) steps from a Newton matrix
-/// taken by central differences of that score. Near the maximum the fixed-adaptation score
-/// differs from the gradient of the approximation itself by about the quadrature's error, so the
-/// search ends with Newton steps on the numerical gradient of the log-likelihood, as before: the
-/// estimates are the maximum of the same approximation. The sampling variances come from the
-/// differences of the score at the estimates (2 evaluations per parameter, in place of the
-/// numerical Hessian's one per pair of parameters).
+/// The search uses the quadrature's score with its adaptation held fixed (loglik_grad(), one
+/// pass over the nodes): quasi-Newton (BFGS) steps from a Newton matrix taken by central
+/// differences of that score. Near the maximum the fixed-adaptation score differs from the
+/// gradient of the approximation itself by about the quadrature's error, so the search ends with
+/// steps on the numerical gradient of the log-likelihood: the estimates are the maximum of the
+/// same approximation. Since Dec 22, 2026 those steps are quasi-Newton too (BFGS from the
+/// score's differences, at most 8 steps, in place of up to 5 Newton steps with that matrix
+/// held), every direction is at most 1 in every parameter, and an updated matrix that gains next
+/// to nothing short of convergence (numerical gradient at least 1e-3) is replaced by the score's
+/// differences at the current point: where the matrix held had stopped short (a multinomial EG
+/// model whose level-2 covariance matrix is all but singular), the search now reaches the
+/// maximum. The sampling variances come from the differences of the score at the estimates (2
+/// evaluations per parameter, in place of the numerical Hessian's one per pair of parameters).
 pub fn fit(d: &Data3, par0: &[f64], free: &[bool], g2: (&[f64], &[f64]), g3: (&[f64], &[f64]), maxit: usize) -> Result<Fit3, String> {
     let (z2, lw2) = grid(g2.0, g2.1, d.q2);
     let (z3, lw3) = grid(g3.0, g3.1, d.q3);
@@ -553,7 +631,28 @@ pub fn fit(d: &Data3, par0: &[f64], free: &[bool], g2: (&[f64], &[f64]), g3: (&[
             }
         }
         let gi: Vec<f64> = idx.iter().map(|&k| g[k]).collect();
-        chan::solve_sym(&a, m, &gi).ok_or_else(|| "the information matrix is singular".to_string())
+        let mut dir = chan::solve_sym(&a, m, &gi).ok_or_else(|| "the information matrix is singular".to_string())?;
+        // at most 1 in every parameter: a long step far from the maximum costs halvings
+        let big = dir.iter().map(|x| x.abs()).fold(0.0, f64::max);
+        if big > 1.0 {
+            dir.iter_mut().for_each(|x| *x /= big);
+        }
+        Ok(dir)
+    };
+    // BFGS on B (minus the Hessian) from the step and the change in the gradient
+    let bfgs = |bm: &mut Vec<f64>, par: &[f64], pold: &[f64], g: &[f64], gold: &[f64]| {
+        let sv: Vec<f64> = idx.iter().map(|&k| par[k] - pold[k]).collect();
+        let yv: Vec<f64> = idx.iter().map(|&k| -(g[k] - gold[k])).collect();
+        let sy: f64 = (0..m).map(|r| sv[r] * yv[r]).sum();
+        let bs: Vec<f64> = (0..m).map(|r| (0..m).map(|c| bm[r + c * m] * sv[c]).sum()).collect();
+        let sbs: f64 = (0..m).map(|r| sv[r] * bs[r]).sum();
+        if sy > 1e-12 * sbs.abs().max(1e-300) && sbs > 0.0 {
+            for c in 0..m {
+                for r in 0..m {
+                    bm[r + c * m] += yv[r] * yv[c] / sy - bs[r] * bs[c] / sbs;
+                }
+            }
+        }
     };
     // a step along dir, halved until the log-likelihood doesn't fall: (accepted, new value)
     let line = |par: &mut Vec<f64>, cur: &mut f64, dir: &[f64]| -> bool {
@@ -599,48 +698,55 @@ pub fn fit(d: &Data3, par0: &[f64], free: &[bool], g2: (&[f64], &[f64]), g3: (&[
         if !accepted || flat || mg < 1e-6 {
             break;
         }
-        // BFGS on B (minus the Hessian): s = step, yv = -(g_new - g_old)
-        let sv: Vec<f64> = idx.iter().map(|&k| par[k] - pold[k]).collect();
-        let yv: Vec<f64> = idx.iter().map(|&k| -(g[k] - gold[k])).collect();
-        let sy: f64 = (0..m).map(|r| sv[r] * yv[r]).sum();
-        let bs: Vec<f64> = (0..m).map(|r| (0..m).map(|c| bm[r + c * m] * sv[c]).sum()).collect();
-        let sbs: f64 = (0..m).map(|r| sv[r] * bs[r]).sum();
-        if sy > 1e-12 * sbs.abs().max(1e-300) && sbs > 0.0 {
-            for c in 0..m {
-                for r in 0..m {
-                    bm[r + c * m] += yv[r] * yv[c] / sy - bs[r] * bs[c] / sbs;
-                }
-            }
-        }
+        bfgs(&mut bm, &par, &pold, &g, &gold);
         fresh = false;
     }
-    // the maximum of the approximation itself: Newton steps on its numerical gradient
-    let mut bfin = score_b(&par)?;
+    // the maximum of the approximation itself: quasi-Newton steps on its numerical gradient,
+    // from the Newton matrix of the score's differences
+    let mut bfix = score_b(&par)?;
+    let mut bpar = par.clone();
+    let mut bq = bfix.clone();
+    let mut updated = false;
     let mut gn = num_grad(&par)?;
     let mut mg = idx.iter().map(|&k| gn[k].abs()).fold(0.0, f64::max);
-    let mut moved = 0.0f64;
-    for _ in 0..5 {
-        if mg < 1e-6 || it >= maxit {
-            break;
-        }
+    let mut steps = 0;
+    while mg >= 1e-6 && it < maxit && steps < 8 {
         it += 1;
-        let dir = dir_of(&bfin, &gn)?;
+        steps += 1;
+        let dir = dir_of(&bq, &gn)?;
         let old = cur;
         let pold = par.clone();
         if !line(&mut par, &mut cur, &dir) {
+            if updated {
+                bq = bfix.clone();
+                updated = false;
+                continue;
+            }
             break;
         }
-        moved = moved.max(idx.iter().map(|&k| (par[k] - pold[k]).abs()).fold(0.0, f64::max));
+        let gold = gn.clone();
         gn = num_grad(&par)?;
         mg = idx.iter().map(|&k| gn[k].abs()).fold(0.0, f64::max);
         flat = (cur - old).abs() < 1e-9 * (1.0 + cur.abs());
+        if flat && updated && mg >= 1e-3 {
+            // next to no gain from the updated matrix short of convergence: a fresh one from the
+            // score's differences
+            bfix = score_b(&par)?;
+            bpar = par.clone();
+            bq = bfix.clone();
+            updated = false;
+            continue;
+        }
         if flat {
             break;
         }
+        bfgs(&mut bq, &par, &pold, &gn, &gold);
+        updated = true;
     }
-    if moved > 1e-4 {
-        bfin = score_b(&par)?;
-    }
+    // the sampling variances: the score's differences at the estimates (those at the end of
+    // the search if the estimates have since moved by at most 1e-4)
+    let moved = idx.iter().map(|&k| (par[k] - bpar[k]).abs()).fold(0.0, f64::max);
+    let bfin = if moved > 1e-4 { score_b(&par)? } else { bfix };
     let converged = mg < 1e-3 || flat;
     let vcov_par = chan::inv_sym(&bfin, m).map(|ai| {
         let mut v = vec![0.0; nt * nt];

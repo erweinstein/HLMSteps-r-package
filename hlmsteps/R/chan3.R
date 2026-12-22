@@ -85,7 +85,9 @@
     if (cross) e <- post(w, 2)
     e$l <- e$v; list(w = w, e = e)
   }
-  # child j's log-likelihood at (w2, w3) and its derivatives in theta with w2, w3 fixed
+  # child j's log-likelihood at (w2, w3) and its derivatives in theta with w2, w3 fixed (chan3.rs
+  # takes the same weighted average over the nodes with the sums over the rows once per child,
+  # child_d())
   np2 <- q2 * (q2 + 1) / 2; pr2 <- .vech_pairs(q2); pr3 <- .vech_pairs(q3); npar <- length(th)
   child_score <- function(j, w2, w3) {
     i <- (D$kid_ptr[j] + 1):D$kid_ptr[j + 1]; ni <- length(i)
@@ -100,13 +102,14 @@
   for (k in seq_len(K)) {
     kids <- (D$sch_ptr[k] + 1L):D$sch_ptr[k + 1L]
     w3 <- numeric(q3); W2 <- matrix(0, length(kids), q2)
+    # (with need, each child's h22^-1 h23: minus the slope of its mode in w3)
     profile <- function(w3, W2, need) {
-      val <- -0.5 * sum(w3 * w3); g <- -w3; S <- diag(q3)
+      val <- -0.5 * sum(w3 * w3); g <- -w3; S <- diag(q3); sols <- list()
       for (x in seq_along(kids)) {
         cm <- child_mode(kids[x], w3, W2[x, ], need); W2[x, ] <- cm$w; e <- cm$e; val <- val + e$l
-        if (need) { g <- g + e$g3; S <- S + e$h33 - crossprod(e$h23, solve(e$h22, e$h23)) }
+        if (need) { sol <- solve(e$h22, e$h23); g <- g + e$g3; S <- S + e$h33 - crossprod(e$h23, sol); sols[[x]] <- sol }
       }
-      list(val = val, g = g, S = S, W2 = W2)
+      list(val = val, g = g, S = S, W2 = W2, sols = sols)
     }
     pf <- profile(w3, W2, TRUE); W2 <- pf$W2
     for (it in 1:100) {
@@ -126,7 +129,8 @@
       zm <- G3$z[m, ]; wm <- w3 + sqrt(2) * drop(C3 %*% zm)
       a <- -0.5 * q3 * log(2 * pi) - 0.5 * sum(wm * wm) + G3$lw[m] + sum(zm^2)
       for (x in seq_along(kids)) {
-        cm <- child_mode(kids[x], wm, W2[x, ], FALSE)
+        # the child's mode, from its first-order change from the joint mode (Dec 22, 2026)
+        cm <- child_mode(kids[x], wm, W2[x, ] - drop(matrix(pf$sols[[x]], q2, q3) %*% (wm - w3)), FALSE)
         C2 <- tryCatch(t(chol(solve(cm$e$h22))), error = function(err) diag(q2))
         ldc2 <- sum(log(diag(C2))) + 0.5 * q2 * log(2)
         if (grad) {
@@ -148,9 +152,11 @@
   if (per_school) lk else ll
 }
 
-# Quasi-Newton steps on the score with the adaptation held fixed, from a Newton matrix taken by
-# central differences of that score, then Newton steps on the numerical gradient of the
-# log-likelihood itself; the sampling variances from the score's differences (chan3.rs's fit())
+# Quasi-Newton (BFGS) steps on the score with the adaptation held fixed, from a Newton matrix
+# taken by central differences of that score; then quasi-Newton steps on the numerical gradient
+# of the log-likelihood itself, from the score's differences. Each direction is at most 1 in
+# every parameter; in the second part an updated matrix that gains next to nothing short of
+# convergence is replaced by the score's differences. The sampling variances from the score's differences (chan3.rs's fit())
 .chan3_fit_r <- function(D, par0, free, G2, G3, maxit = 100) {
   f <- function(a) .chan3_loglik_r(D, a, G2, G3)
   fg <- function(a) .chan3_loglik_r(D, a, G2, G3, grad = TRUE)
@@ -161,6 +167,11 @@
     for (c in seq_along(idx)) { k <- idx[c]; h <- stp(a[k]); x <- a; x[k] <- a[k] + h; gp <- fg(x)$g; x[k] <- a[k] - h; gm <- fg(x)$g
       B[, c] <- -(gp[idx] - gm[idx]) / (2 * h) }
     (B + t(B)) / 2
+  }
+  dir_of <- function(B, g) { d <- .chan_dir(B, g); big <- max(abs(d)); if (big > 1) d / big else d }
+  bfgs <- function(B, par, pold, g, gold) {
+    sv <- (par - pold)[idx]; yv <- -(g - gold)[idx]; sy <- sum(sv * yv); bs <- drop(B %*% sv); sbs <- sum(sv * bs)
+    if (sy > 1e-12 * max(abs(sbs), 1e-300) && sbs > 0) B + tcrossprod(yv) / sy - tcrossprod(bs) / sbs else B
   }
   line <- function(par, cur, dir) {
     t <- 1
@@ -174,27 +185,32 @@
   it <- 0; flat <- FALSE
   while (it < maxit) {
     it <- it + 1
-    old <- cur; pold <- par
-    ls <- line(par, cur, .chan_dir(B, g[idx])); par <- ls$par; cur <- ls$cur
+    old <- cur; pold <- par; dir <- dir_of(B, g[idx])
+    ls <- line(par, cur, dir); par <- ls$par; cur <- ls$cur
     if (!ls$ok && !fresh) { B <- score_b(par); fresh <- TRUE; next }
     gold <- g; g <- fg(par)$g; mg <- max(abs(g[idx]))
     flat <- ls$ok && abs(cur - old) < 1e-9 * (1 + abs(cur))
     if (!ls$ok || flat || mg < 1e-6) break
-    sv <- (par - pold)[idx]; yv <- -(g - gold)[idx]; sy <- sum(sv * yv); bs <- drop(B %*% sv); sbs <- sum(sv * bs)
-    if (sy > 1e-12 * max(abs(sbs), 1e-300) && sbs > 0) B <- B + tcrossprod(yv) / sy - tcrossprod(bs) / sbs
-    fresh <- FALSE
+    B <- bfgs(B, par, pold, g, gold); fresh <- FALSE
   }
-  # the maximum of the approximation itself: Newton steps on its numerical gradient
-  Bf <- score_b(par); gn <- num_grad(par); mg <- max(abs(gn[idx])); moved <- 0
-  for (pol in 1:5) {
-    if (mg < 1e-6 || it >= maxit) break
-    it <- it + 1; old <- cur; pold <- par
-    ls <- line(par, cur, .chan_dir(Bf, gn[idx])); if (!ls$ok) break
-    par <- ls$par; cur <- ls$cur; moved <- max(moved, abs(par - pold)[idx])
-    gn <- num_grad(par); mg <- max(abs(gn[idx]))
-    flat <- abs(cur - old) < 1e-9 * (1 + abs(cur)); if (flat) break
+  # the maximum of the approximation itself: quasi-Newton steps on its numerical gradient
+  Bfix <- score_b(par); bpar <- par; Bq <- Bfix; updated <- FALSE
+  gn <- num_grad(par); mg <- max(abs(gn[idx])); steps <- 0
+  while (mg >= 1e-6 && it < maxit && steps < 8) {
+    it <- it + 1; steps <- steps + 1
+    old <- cur; pold <- par; dir <- dir_of(Bq, gn[idx])
+    ls <- line(par, cur, dir)
+    if (!ls$ok) { if (updated) { Bq <- Bfix; updated <- FALSE; next }; break }
+    par <- ls$par; cur <- ls$cur
+    gold <- gn; gn <- num_grad(par); mg <- max(abs(gn[idx]))
+    flat <- abs(cur - old) < 1e-9 * (1 + abs(cur))
+    if (flat && updated && mg >= 1e-3) { Bfix <- score_b(par); bpar <- par; Bq <- Bfix; updated <- FALSE; next }
+    if (flat) break
+    Bq <- bfgs(Bq, par, pold, gn, gold); updated <- TRUE
   }
-  if (moved > 1e-4) Bf <- score_b(par)
+  # the sampling variances: the score's differences at the estimates (those at the end of the
+  # search if the estimates have since moved by at most 1e-4)
+  Bf <- if (max(abs(par - bpar)[idx]) > 1e-4) score_b(par) else Bfix
   V <- tryCatch({ M <- matrix(0, nt, nt); M[idx, idx] <- solve(Bf); M }, error = function(e) NULL)
   list(par = par, ll = cur, vcov_par = V, iterations = it, converged = mg < 1e-3 || flat, max_grad = mg)
 }
