@@ -50,5 +50,5 @@ test_that("the cells' effects in the JSON interface", {
   expect_equal(res$cells, run_crossed(sp, "REML")$cells); expect_false(is.null(res$tau_cell)); expect_length(res$lrt, 3)
   dat$yb <- as.integer(dat$y > 2); db <- hlm_data_crossed(dat, row_id = "r", col_id = "k")
   sb <- interaction_crossed(outcome_distribution(hlm_model_crossed(db, "yb"), "bernoulli"))
-  expect_error(run_crossed(sb, "ML"), "linear models")
+  expect_error(run_crossed(sb), "linear models")
 })

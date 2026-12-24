@@ -219,6 +219,7 @@ print.mhlm_fit <- function(x, digits = 6, ...) {
   if (!is.null(x$fmi)) tab$FMI <- round(x$fmi, 3)
   print(tab)
   if (is.null(x$imputations)) cat(sprintf("\nLog-likelihood %.4f (deviance %.4f, %d parameters)\n", x$loglik, x$deviance, x$npar))
+  .print_boundary(x)
   invisible(x)
 }
 

@@ -98,10 +98,23 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
   log(v)
 }
 
-.gh <- function(n) {  # Gauss-Hermite nodes and weights (Golub-Welsch)
+# Gauss-Hermite nodes and weights: the nodes from the Jacobi matrix's eigenvalues (Golub-Welsch),
+# polished by Newton steps on the orthonormal Hermite polynomial p_n, and the weights as
+# 1 / sum_k p_k(x)^2 (Christoffel numbers). Since Dec 23, 2026; the weights had been the
+# eigenvectors' squared first components, which keep the small weights of the outer nodes only
+# to an absolute accuracy: adaptive quadrature multiplies them by exp(x^2), so with many points
+# (99, say) the app's engine gave nonsense deviances. (chan.rs's gauss_hermite())
+.gh <- function(n) {
+  if (n == 1) return(list(x = 0, w = sqrt(pi)))
   i <- seq_len(n - 1); J <- matrix(0, n, n); J[cbind(i, i + 1)] <- J[cbind(i + 1, i)] <- sqrt(i / 2)
-  e <- eigen(J, symmetric = TRUE)
-  list(x = e$values, w = sqrt(pi) * e$vectors[1, ]^2)
+  x <- eigen(J, symmetric = TRUE, only.values = TRUE)$values
+  hp <- function(x) {
+    pm <- 0 * x; pc <- rep(pi^-0.25, length(x)); S <- pc^2
+    for (k in seq_len(n)) { pn <- sqrt(2 / k) * x * pc - sqrt((k - 1) / k) * pm; pm <- pc; pc <- pn; if (k < n) S <- S + pc^2 }
+    list(pn = pc, pn1 = pm, S = S)
+  }
+  for (it in 1:2) { h <- hp(x); x <- x - h$pn / (sqrt(2 * n) * h$pn1) }
+  list(x = x, w = 1 / hp(x)$S)
 }
 
 # HLM's "Laplace-6" correction for one level-2 unit (Bernoulli outcomes): the
@@ -211,6 +224,7 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
   if (q == 0) stop("the model has no random effects")
   lap6 <- spec$settings$method == "Laplace6"
   if (lap6 && spec$settings$family != "bernoulli") stop("HLM's Laplace-6 approximation is for Bernoulli outcomes only")
+  if (identical(spec$settings$method, "AGQ")) .agq_nodes_check(spec, q)
   nq <- if (spec$settings$method %in% c("Laplace", "Laplace6")) 1 else if (!is.null(spec$settings$agq_points)) spec$settings$agq_points else c(15, 9, 5, 3)[min(q, 4)]
   spec$settings$agq_points <- nq
   gh <- .gh(nq)

@@ -316,5 +316,6 @@ print.hmlm_fit <- function(x, ...) {
       chi <- mods[[a]]$deviance - mods[[c]]$deviance; df <- abs(mods[[a]]$npar - mods[[c]]$npar)
       cat(sprintf("  Model %d vs model %d: chi-square %.5f, d.f. %d, p %s\n", a, c, abs(chi), df, .fmt_p(stats::pchisq(abs(chi), df, lower.tail = FALSE)))) }
   }
+  .print_boundary(x)
   invisible(x)
 }

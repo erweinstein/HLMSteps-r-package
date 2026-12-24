@@ -290,6 +290,7 @@ print.hlm_hcm3_fit <- function(x, ...) {
     tb("Column variance components", x$tau_col, ch$col, ch$col_df)
     tb("Cluster variance components", x$tau_clus, ch$cluster, ch$cluster_df)
   }
+  .print_boundary(x)
   invisible(x)
 }
 

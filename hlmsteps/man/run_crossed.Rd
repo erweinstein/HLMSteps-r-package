@@ -6,7 +6,7 @@
 \usage{
 run_crossed(
   spec,
-  method = "ML",
+  method = NULL,
   cumulative = isTRUE(spec$settings$cumulative),
   time = NULL,
   diagonal = character(0),
@@ -18,9 +18,10 @@ run_crossed(
 \arguments{
 \item{spec}{model specification.}
 
-\item{method}{"ML" (full maximum likelihood, as in HLM's HCM2 and HCM3; default) or
-"REML" (two-way crossed models only). For non-normal outcomes of two-way crossed models (and
-multiple-membership models): PQL by default (as HCM2), "Laplace" for full ML by the sparse
+\item{method}{linear models: "ML" (full maximum likelihood, as in HLM's HCM2 and HCM3; the
+default) or "REML" (two-way crossed models only). Non-normal outcomes of HCM3 and HLMHCM
+models: "PQL" (the default and only method). Non-normal outcomes of two-way crossed models
+(and multiple-membership models): "PQL" by default (as HCM2), "Laplace" for full ML by the sparse
 Laplace approximation at the random effects' joint mode (the method for negative binomial and
 zero-inflated counts, see \code{\link[=outcome_distribution]{outcome_distribution()}}), or "SNUTS"
 for Bayesian estimation by NUTS preconditioned with that fit (\code{\link[=snuts]{snuts()}}).}

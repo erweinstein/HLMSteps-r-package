@@ -258,6 +258,7 @@
   if (q2 < 1) stop("the model has no random effects at level 2")
   if (q3 < 1) stop("the model has no random effects at level 3")
   if (q2 > 3 || q3 > 3) stop("three-level adaptive quadrature is implemented for up to three random effects per level")
+  .agq_nodes_check(spec, q2 + q3)
   # Points: the outer (level-3) integral converges quickly; the inner one can
   # be far from normal (binary outcomes, few level-1 units per level-2 unit,
   # large level-2 variance), so it gets at least 30 points, re-centred once at

@@ -64,3 +64,51 @@ test_that("HCM3 and HLMHCM models refuse REML, and HCM3 specifications start wit
   dh <- hlm_data_crossed(r("sim_hlmhcm_l1.csv"), r("sim_hlmhcm_rows.csv"), r("sim_hlmhcm_cols.csv"), row_id = "schid", col_id = "nid", level2 = r("sim_hlmhcm_l2.csv"), id2 = "studid")
   expect_error(run_crossed(hlm_model_crossed(dh, "math"), "REML"), "HLMHCM models use full ML")
 })
+
+test_that("each kind of model refuses the estimation methods it can't use (as the app's engine does)", {
+  r <- function(k) utils::read.csv(system.file("extdata", k, package = "hlmsteps"))
+  h1 <- r("hsb1.csv"); h1$cat3 <- cut(h1$mathach, c(-Inf, 9, 16, Inf), labels = FALSE) - 1
+  dh <- hlm_data(h1, r("hsb2.csv"), id2 = "id")
+  m <- list(outcome = "cat3", distribution = list(family = "ordinal", categories = 3), level2 = list(list(coef = "intercept", random = TRUE)))
+  for (meth in c("REML", "ML", "Laplace6", "EMLaplace2"))
+    expect_error(hlm_spec_from_list(c(m, list(estimation = list(method = meth))), dh), "ordinal or multinomial model is PQL, AGQ or Laplace")
+  expect_error(estimation(hlm_model(dh, "mathach"), points = 0), "whole number, at least 1")
+  d2 <- hlm_data_crossed(r("sim_hcm2_l1.csv"), r("sim_hcm2_rows.csv"), r("sim_hcm2_cols.csv"), row_id = "nb", col_id = "sch")
+  expect_error(run_crossed(hlm_model_crossed(d2, "y"), "Laplace"), "linear model is REML or ML")
+  expect_error(run_crossed(outcome_distribution(hlm_model_crossed(d2, "yb"), "bernoulli"), "AGQ"), "cross-classified model with this outcome is PQL, Laplace or SNUTS")
+  expect_error(run_crossed(outcome_distribution(hlm_model_crossed(d2, "yb"), "bernoulli"), "ML"), "PQL, Laplace or SNUTS")
+  dm <- hlm_data_mm(r("mm_patients.csv"), paste0("nurse", 1:4), paste0("w", 1:4), member_data = r("mm_nurses.csv"), member_id = "nurse",
+                    level2 = r("mm_clinics.csv"), id2 = "clinic")
+  sm <- hlm_model_mm(dm, "readmit", family = "bernoulli")
+  # (PQL, the default, can be asked for by name: until Dec 23, 2026 only "ML" got it)
+  expect_equal(run_mm(sm, "PQL")$gamma, run_mm(sm)$gamma)
+  expect_error(run_mm(sm, "ML"), "multiple-membership model with this outcome is PQL, Laplace or SNUTS")
+  expect_error(run_mm(hlm_model_mm(dm, "satisfy"), "REML"), "normal outcome use full ML")
+})
+
+test_that("too many quadrature points are refused, and the rule's weights stay accurate with many points", {
+  expect_error(.agq_nodes_check(list(settings = list(agq_points = 99L)), 4), "too many for 4 random effects")
+  expect_null(.agq_nodes_check(list(settings = list(agq_points = 99L)), 2))
+  for (n in c(5, 20, 99)) {
+    g <- .gh(n)
+    expect_equal(sum(g$w), sqrt(pi), tolerance = 1e-13); expect_equal(sum(g$w * g$x^2), sqrt(pi) / 2, tolerance = 1e-13)
+    expect_true(all(g$w > 0))
+  }
+  # (the outer weights against their closed form, w = 2^(n-1) n! sqrt(pi) / (n^2 H_(n-1)(x)^2))
+  g <- .gh(20); x <- max(g$x)
+  H <- c(1, 2 * x); for (k in 2:19) H[k + 1] <- 2 * x * H[k] - 2 * (k - 1) * H[k - 1]
+  expect_equal(g$w[which.max(g$x)], 2^19 * factorial(20) * sqrt(pi) / (400 * H[20]^2), tolerance = 1e-10)
+})
+
+test_that("boundary_check() flags variances at zero and redundant random effects", {
+  T <- matrix(c(28.54, 14.774, 14.774, 7.66), 2, dimnames = list(c("INTRCPT1", "INTRCPT1 (2)"), c("INTRCPT1", "INTRCPT1 (2)")))
+  expect_identical(boundary_check(list(tau2 = T, family = "multinomial")),
+                   "the level-2 random effects of INTRCPT1 and INTRCPT1 (2) are almost perfectly correlated (r = 0.9992)")
+  T <- matrix(c(1, 0, .6, 0, 1, .8, .6, .8, 1 + 1e-6), 3, dimnames = list(c("A", "B", "C"), c("A", "B", "C")))
+  expect_identical(boundary_check(list(tau3 = T, family = "bernoulli")),
+                   "the level-3 random effect of C is almost a linear combination of those of A, B (multiple correlation 1.0000)")
+  T <- diag(c(1, 1, 1e-12)); dimnames(T) <- list(c("INTRCPT1", "SES", "FEMALE"), c("INTRCPT1", "SES", "FEMALE"))
+  expect_identical(boundary_check(list(tau2 = T, sigma2 = 36, family = "normal")), "the level-2 variance of FEMALE is at or near zero")
+  expect_length(boundary_check(list(tau2 = diag(c(4, 9)), sigma2 = 36, family = "normal")), 0)
+  expect_match(.boundary_text("x"), "^Note: on the boundary of the parameter space: x\\. The likelihood is nearly flat")
+})

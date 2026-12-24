@@ -189,5 +189,6 @@ print.hlm_hlmhcm_fit <- function(x, ...) {
     if (!is.null(ch$n_used2) && ch$n_used2 < x$n2) cat("\nThe level-2 chi-squares use the", ch$n_used2, "of", x$n2, "level-2 units with sufficient data.\n")
     if (ch$n_used_rows < x$rows && length(ch$row)) cat("The row chi-squares use the", ch$n_used_rows, "of", x$rows, "rows with sufficient data.\n")
   }
+  .print_boundary(x)
   invisible(x)
 }

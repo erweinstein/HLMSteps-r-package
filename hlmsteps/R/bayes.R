@@ -285,7 +285,7 @@ bayes_priors <- function(gamma_sd = 1000, sigma = "uniform", tau = c("auto", "un
   sp <- spec; sp$settings$bayes <- NULL
   if (isTRUE(d$crossed)) {
     if (identical(sp$settings$family, "normal")) sp$settings$family <- NULL
-    f <- tryCatch(run_crossed(sp, "ML"), error = function(e) NULL)
+    f <- tryCatch(run_crossed(sp), error = function(e) NULL)
     if (!is.null(f)) { f$tau2 <- f$tau_row; f$tau3 <- f$tau_col }
   } else {
     if (identical(sp$settings$family, "normal")) sp$settings$method <- "ML"

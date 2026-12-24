@@ -451,7 +451,13 @@ estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = 
     spec$settings$modal <- isTRUE(bayes_modal)
     if (isTRUE(bayes_modal) && is.null(method)) method <- "ML"
   }
-  if (!is.null(points)) spec$settings$agq_points <- as.integer(points)
+  if (!is.null(points)) {
+    # (Dec 23, 2026: 0 gave as.integer()'s "coercible" error here and the engine's default
+    # number of points in the app's engine)
+    p <- suppressWarnings(as.numeric(points))
+    if (length(p) != 1 || !is.finite(p) || p < 1 || p != round(p)) stop("the number of quadrature points must be a whole number, at least 1", call. = FALSE)
+    spec$settings$agq_points <- as.integer(p)
+  }
   if (!is.null(method)) {
     # (plain messages: until Dec 4, 2026 an unknown method gave match.arg()'s "'arg' should be one of")
     if (isTRUE(spec$settings$family %in% c("bernoulli", "binomial", "poisson"))) {

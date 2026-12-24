@@ -136,7 +136,7 @@ summary.hlm_fit <- function(object, full = FALSE, ...) {
 #'   OLS regressions and the least-squares tables (two-level linear models).
 #' @param ... unused.
 #' @export
-print.hlm_fit <- function(x, full = FALSE, ...) { print(summary(x, full = full), ...); invisible(x) }
+print.hlm_fit <- function(x, full = FALSE, ...) { print(summary(x, full = full), ...); .print_boundary(x); invisible(x) }
 
 .print_fixed <- function(tab, three, title, compat) {
   G <- .greek()

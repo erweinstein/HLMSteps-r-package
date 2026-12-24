@@ -20,7 +20,7 @@ level2_mm(
   more = NULL
 )
 
-run_mm(spec, method = "ML", lrt = TRUE, df = NULL)
+run_mm(spec, method = NULL, lrt = TRUE, df = NULL)
 }
 \arguments{
 \item{data}{data from \code{\link{hlm_data_mm}()}.}
@@ -53,9 +53,10 @@ member units and over the second classification's units (NULL: unchanged).}
 labels, each a list of \code{predictors} (the units' characteristics, as weighted means) and
 \code{random} (whether the coefficient varies over them); classifications left out are unchanged.}
 
-\item{method}{"ML" (the only method for linear models; PQL for Bernoulli, binomial and Poisson
-outcomes), "Laplace" (full ML by the sparse Laplace approximation, the method for ordinal,
-multinomial and count outcomes) or "SNUTS" (Bayesian: the Laplace fit, then \code{\link[=snuts]{snuts()}}).}
+\item{method}{"ML" (the only method for linear models), "PQL" (Bernoulli, binomial and Poisson
+outcomes; their default), "Laplace" (full ML by the sparse Laplace approximation, the method
+for ordinal, multinomial and count outcomes) or "SNUTS" (Bayesian: the Laplace fit, then
+\code{\link[=snuts]{snuts()}}); by default the first the outcome can use.}
 
 \item{lrt}{for linear models, also test each classification's random effects by likelihood
 ratio (the model refitted without them; a 50:50 mixture of chi-squares with 0 and 1 d.f. when

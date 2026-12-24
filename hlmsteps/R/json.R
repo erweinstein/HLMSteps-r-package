@@ -73,8 +73,8 @@ hlm_spec_from_list <- function(x, data) {
   if (length(x$constraints)) spec <- do.call(constrain_fixed, c(list(spec), lapply(x$constraints, function(s) as.character(unlist(s)))))
   if (isTRUE(x$firc) || (is.list(x$firc) && length(x$firc))) spec <- firc(spec, TRUE, compat = is.list(x$firc) && isTRUE(x$firc$compat))
   es <- x$estimation
-  # ordinal and multinomial outcomes: PQL (outcome_distribution() sets it) unless AGQ or Laplace is asked for
-  if (!is.null(es) && .or(ds$family, "normal") %in% c("ordinal", "multinomial") && !isTRUE(es$method %in% c("AGQ", "Laplace"))) es$method <- NULL
+  # (until Dec 23, 2026 an ordinal or multinomial model asked for any method but AGQ or Laplace
+  # was fitted by PQL without a word; estimation() now refuses it, as the app's engine does)
   # zero-inflated counts: the model for the excess zeros
   zi <- ds$zero_inflation
   if (.or(ds$family, "normal") %in% c("zip", "zinb") && !is.null(zi))
@@ -740,10 +740,11 @@ serve <- function(input = file("stdin"), output = stdout()) {
   if (is.character(input)) input <- file(input)
   if (!isOpen(input)) { open(input, "r"); on.exit(close(input), add = TRUE) }
   store <- new.env(parent = emptyenv())
+  op <- options(hlmsteps.print_boundary = FALSE); on.exit(options(op), add = TRUE)
   crossed_fit_for <- function(req) {
     key <- paste("crossed", .or(req$data, "data"), jsonlite::toJSON(req$model, auto_unbox = TRUE, null = "null"))
     if (identical(store$.fit_key, key)) return(store$.fit)
-    f <- run_crossed(crossed_spec_from_list(req$model, .get_data(store, req$data)), method = .or(req$model$estimation$method, "ML"),
+    f <- run_crossed(crossed_spec_from_list(req$model, .get_data(store, req$data)), method = req$model$estimation$method,
                      cumulative = isTRUE(req$model$estimation$cumulative), df = req$model$estimation$df)
     store$.fit <- f; store$.fit_key <- key
     f

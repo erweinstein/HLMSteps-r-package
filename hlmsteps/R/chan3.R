@@ -246,7 +246,7 @@
   D3 <- .chan3_data(de, b)
   q2 <- D3$q2; q3 <- D3$q3; nf <- D3$nf
   if (q2 * q3 > 16) stop("three-level adaptive quadrature is implemented for up to 16 random effects at levels 2 and 3 together (counting each category's effects); the Laplace approximation fits this model")
-  pts <- .chan3_points(spec, q2, q3)
+  .agq_nodes_check(spec, q2 + q3); pts <- .chan3_points(spec, q2, q3)
   gq2 <- .gh(pts[1]); gq3 <- .gh(pts[2])
   G2 <- .chan3_grid(gq2, q2); attr(G2, "gh") <- gq2; G3 <- .chan3_grid(gq3, q3); attr(G3, "gh") <- gq3
   diag_only <- identical(spec$settings$tau, "diagonal")

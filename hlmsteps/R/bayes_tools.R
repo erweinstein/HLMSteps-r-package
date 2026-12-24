@@ -487,7 +487,7 @@ prior_sensitivity <- function(spec, priors = NULL, ...) {
     data.frame(parameter = s$parameter, prior = nm, mean = s$mean, sd = s$sd, lower = s$lower, upper = s$upper, rhat = s$rhat, ess = s$ess) }))
   tab$parameter <- factor(tab$parameter, levels = unique(fits[[1]]$summary$parameter))
   tab <- tab[order(tab$parameter), ]; rownames(tab) <- NULL
-  ml <- tryCatch(suppressWarnings(if (inherits(spec, "hlm_spec_crossed")) run_crossed(spec, "ML") else run_model(spec)), error = function(e) NULL)
+  ml <- tryCatch(suppressWarnings(if (inherits(spec, "hlm_spec_crossed")) run_crossed(spec) else run_model(spec)), error = function(e) NULL)
   mle <- if (is.null(ml)) NULL else {
     v <- c(ml$gamma, if (fits[[1]]$family == "normal") c(sigma2 = ml$sigma2))
     lt <- function(Tm) if (is.null(Tm) || !length(Tm)) numeric(0) else as.matrix(Tm)[lower.tri(as.matrix(Tm), diag = TRUE)]

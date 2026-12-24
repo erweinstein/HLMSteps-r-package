@@ -377,6 +377,7 @@ print.hlm4_fit <- function(x, ...) {
     if (!is.null(it)) cat("Converged after ", it$iterations, " macro iterations (updates of the working model) and ", it$micro,
                           " micro iterations within them.\n", sep = "")
   } else cat("\nDeviance = ", formatC(x$deviance, format = "f", digits = 6), "\nNumber of estimated parameters = ", x$npar, "\n", sep = "")
+  .print_boundary(x)
   invisible(x)
 }
 

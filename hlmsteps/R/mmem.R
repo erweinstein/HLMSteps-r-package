@@ -500,14 +500,16 @@ print.hlm_spec_mm <- function(x, ...) {
 }
 
 #' @rdname hlm_model_mm
-#' @param method "ML" (the only method for linear models; PQL for Bernoulli, binomial and Poisson
-#'   outcomes), "Laplace" (full ML by the sparse Laplace approximation, the method for ordinal,
-#'   multinomial and count outcomes) or "SNUTS" (Bayesian: the Laplace fit, then [snuts()]).
+#' @param method "ML" (the only method for linear models), "PQL" (Bernoulli, binomial and Poisson
+#'   outcomes; their default), "Laplace" (full ML by the sparse Laplace approximation, the method
+#'   for ordinal, multinomial and count outcomes) or "SNUTS" (Bayesian: the Laplace fit, then
+#'   [snuts()]); by default the first the outcome can use.
 #' @return `run_mm()`: a fitted model; `residuals()` gives the empirical Bayes estimates of each
 #'   member unit's (`level = "members"`) or cluster's (`"clusters"`) random effects.
 #' @export
-run_mm <- function(spec, method = "ML", lrt = TRUE, df = NULL) {
+run_mm <- function(spec, method = NULL, lrt = TRUE, df = NULL) {
   if (!inherits(spec, "hlm_spec_mm")) stop("give a model from hlm_model_mm()")
+  method <- .xc_method(spec, method)
   dfm <- .ssx_df_check(df, method, spec)
   if (!is.null(spec$settings$bayes)) return(.run_bayes_xc(spec))
   # full ML by the sparse Laplace approximation (R/slap.R): ordinal, multinomial and count
@@ -515,7 +517,6 @@ run_mm <- function(spec, method = "ML", lrt = TRUE, df = NULL) {
   fam <- .or(spec$settings$family, "normal")
   if (identical(method, "SNUTS")) return(.snuts_from(.run_mm_lap(spec), spec))
   if (fam %in% c("ordinal", "multinomial", "negbin", "zip", "zinb") || (identical(method, "Laplace") && fam != "normal")) return(.run_mm_lap(spec))
-  if (method != "ML") stop("multiple-membership models use full ML (PQL for non-normal outcomes)")
   b <- .mm_build(spec)
   if (!sum(vapply(b$facs, `[[`, 1, "q"))) stop("the model has no random effects")
   dg <- rep(FALSE, length(b$facs))
@@ -654,6 +655,7 @@ print.hlm_mm_fit <- function(x, ...) {
                                             if (is.null(ss)) as.character(as.integer(x$df[i])) else sprintf("%.2f", ss$df[i]), .fmt_p(p_t(z[i], if (is.null(ss)) x$df[i] else ss$df[i]))))
   if (!is.null(ss)) cat(.ssx_notes(ss), sep = "\n")
   cat("\n"); cat(.mm_interp_lines(x), sep = "\n")
+  .print_boundary(x)
   invisible(x)
 }
 

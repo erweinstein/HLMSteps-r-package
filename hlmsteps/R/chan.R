@@ -460,6 +460,16 @@
 # the number of quadrature points: HLM's defaults (15, 9, 5 or 3 per random effect), 1 for Laplace
 .chan_points <- function(spec, q) if (identical(spec$settings$method, "Laplace")) 1L else .or(spec$settings$agq_points, c(15, 9, 5, 3)[min(q, 4)])
 
+# A number of quadrature points asked for that makes more than a million nodes for each unit
+# (q random effects; nested three-level quadrature: those at levels 2 and 3 together) is refused
+# (Dec 23, 2026: 99 points for a three-level model with two random effects at each level ran
+# for hours). The app's engine refuses the same (native agq_nodes_check()).
+.agq_nodes_check <- function(spec, q) {
+  p <- spec$settings$agq_points
+  if (!is.null(p) && p > 1 && q * log(p) > log(1e6))
+    stop(sprintf("%d quadrature points per random effect are too many for %d random effects (more than a million nodes for each unit); use fewer points", as.integer(p), as.integer(q)), call. = FALSE)
+}
+
 # the note for a dispersion estimated at its boundary
 .alpha_note <- function() paste0("    The dispersion went to its boundary (0): the counts show no over-dispersion beyond the\n",
                                  "    Poisson model's, so the Poisson model fits as well. alpha's standard error is not\n",
@@ -476,7 +486,7 @@
   de <- .chan_cat_design(spec); D <- de$D
   diag_only <- identical(spec$settings$tau, "diagonal")
   b0 <- .chan_fixed_start(D, de$start)
-  pts <- .chan_points(spec, D$q); gh <- .gh(pts)
+  .agq_nodes_check(spec, D$q); pts <- .chan_points(spec, D$q); gh <- .gh(pts)
   f <- .chan_fit(D, b0, diag(0.5, D$q), gh, diag_only)
   nf <- D$nf; q <- D$q
   if (is.null(f$vcov)) stop("the information matrix is singular at the estimates; try fewer random effects")
@@ -551,7 +561,7 @@ zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
   Dp <- D; Dp$fam <- "poisson"; Dp$nch <- 1; Dp$nf <- p; Dp$jf <- jf[r + 1, seq_len(p), drop = FALSE]; Dp$c0 <- c0[r + 1]
   gp <- .chan_fixed_start(Dp, c(log(mean(b$y) + 0.1), rep(0, p - 1)))
   b0 <- .chan_fixed_start(D, c(gp, if (zi) c(-1, rep(0, pz - 1)), if (na) 0))
-  pts <- .chan_points(spec, q); gh <- .gh(pts)
+  .agq_nodes_check(spec, q); pts <- .chan_points(spec, q); gh <- .gh(pts)
   diag_only <- identical(st$tau, "diagonal")
   f <- .chan_fit(D, b0, diag(0.5, q), gh, diag_only)
   if (is.null(f$vcov)) stop("the information matrix is singular at the estimates; try fewer random effects")

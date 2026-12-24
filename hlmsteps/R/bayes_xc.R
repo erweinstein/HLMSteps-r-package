@@ -37,7 +37,7 @@
   ml <- NULL
   if (is.null(pr$tau_scale)) {
     sp <- spec; sp$settings$bayes <- NULL; if (identical(sp$settings$family, "normal")) sp$settings$family <- NULL
-    ml <- tryCatch(if (is_mm) run_mm(sp, lrt = FALSE) else run_crossed(sp, "ML", cumulative = cumulative, time = time), error = function(e) NULL)
+    ml <- tryCatch(if (is_mm) run_mm(sp, lrt = FALSE) else run_crossed(sp, cumulative = cumulative, time = time), error = function(e) NULL)
   }
   mlT <- if (is.null(ml)) NULL else if (is_mm) c(list(members = ml$tau_members, clusters = ml$tau_clusters), ml$tau_more) else if (hh) list(level2 = ml$tau, row = ml$omega, col = ml$delta) else list(row = ml$tau_row, col = ml$tau_col, clus = ml$tau_clus)
   S <- lapply(names(facs), function(f) { q <- facs[[f]]$q

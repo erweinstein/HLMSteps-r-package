@@ -426,6 +426,7 @@ print.hlm_cat_fit <- function(x, ...) {
                 as.integer(vc$df[i]), formatC(vc$chisq[i], format = "f", digits = 5), .fmt_p(vc$p[i])))
   }
   if (is.null(cmb)) cat("\n(PQL gives no deviance, as in HLM.)\n")
+  .print_boundary(x)
   invisible(x)
 }
 

@@ -730,10 +730,51 @@ pub fn gauss_hermite(n: usize) -> (Vec<f64>, Vec<f64>) {
     }
     let mut idx: Vec<usize> = (0..n).collect();
     idx.sort_by(|&a, &b| dg[a].partial_cmp(&dg[b]).unwrap());
-    let sp = std::f64::consts::PI.sqrt();
-    let x: Vec<f64> = idx.iter().map(|&k| dg[k]).collect();
-    let w: Vec<f64> = idx.iter().map(|&k| sp * z[k * n] * z[k * n]).collect();
+    // the nodes polished by Newton steps on the orthonormal Hermite polynomial p_n, and the
+    // weights as 1 / sum_k p_k(x)^2 (Christoffel numbers), accurate relative to each weight:
+    // the eigenvectors' squared first components keep the outer nodes' small weights only to
+    // an absolute accuracy, and adaptive quadrature multiplies them by exp(x^2) (Dec 23, 2026:
+    // with 99 points the engine gave nonsense deviances). As R/bernoulli.R's .gh().
+    let hp = |x: f64| -> (f64, f64, f64) {
+        let (mut pm, mut pc) = (0.0, std::f64::consts::PI.powf(-0.25));
+        let mut s = pc * pc;
+        for k in 1..=n {
+            let kf = k as f64;
+            let pn = (2.0 / kf).sqrt() * x * pc - ((kf - 1.0) / kf).sqrt() * pm;
+            pm = pc;
+            pc = pn;
+            if k < n {
+                s += pc * pc;
+            }
+        }
+        (pc, pm, s)
+    };
+    let x: Vec<f64> = idx
+        .iter()
+        .map(|&k| {
+            let mut x = dg[k];
+            for _ in 0..2 {
+                let (pn, pn1, _) = hp(x);
+                x -= pn / ((2.0 * n as f64).sqrt() * pn1);
+            }
+            x
+        })
+        .collect();
+    let w: Vec<f64> = x.iter().map(|&x| 1.0 / hp(x).2).collect();
     (x, w)
+}
+
+/// A number of quadrature points asked for that makes more than a million nodes for each unit
+/// (q random effects; nested three-level quadrature: those at levels 2 and 3 together) is
+/// refused (Dec 23, 2026: 99 points for a three-level model with two random effects at each
+/// level ran for hours). `points` is the number asked for (0: none, the default). As
+/// R/chan.R's .agq_nodes_check(). (The app's engine calls it; R checks with its twin.)
+#[allow(dead_code)]
+pub fn agq_nodes_check(points: usize, q: usize) -> Result<(), String> {
+    if points > 1 && q as f64 * (points as f64).ln() > 1e6f64.ln() {
+        return Err(format!("{points} quadrature points per random effect are too many for {q} random effects (more than a million nodes for each unit); use fewer points"));
+    }
+    Ok(())
 }
 
 /// row-wise lower-triangle index pairs of a q x q matrix: (0,0), (1,0), (1,1), (2,0), ...
@@ -999,10 +1040,15 @@ impl Data {
                     }
                     ch[k] = t;
                 }
+                if need == 0 {
+                    // (the value alone, at each node: Dec 23, 2026)
+                    l += wt * obs_ll_val(&self.fam, self.y[i], self.nt[i], self.kind[i], &ch);
+                    continue;
+                }
                 dch.iter_mut().for_each(|x| *x = 0.0);
                 ddch.iter_mut().for_each(|x| *x = 0.0);
                 l += wt * obs_ll(&self.fam, self.y[i], self.nt[i], self.kind[i], &ch, &mut dch, &mut ddch);
-                if need >= 1 {
+                {
                     for k in 0..nch {
                         let row = i * nch + k;
                         let dk = &mut de[k * nt..(k + 1) * nt];

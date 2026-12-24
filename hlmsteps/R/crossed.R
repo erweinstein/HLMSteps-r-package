@@ -150,9 +150,10 @@ print.hlm_spec_crossed <- function(x, ...) {
 
 #' Run a cross-classified model
 #' @param spec model specification.
-#' @param method "ML" (full maximum likelihood, as in HLM's HCM2 and HCM3; default) or
-#'   "REML" (two-way crossed models only). For non-normal outcomes of two-way crossed models (and
-#'   multiple-membership models): PQL by default (as HCM2), "Laplace" for full ML by the sparse
+#' @param method linear models: "ML" (full maximum likelihood, as in HLM's HCM2 and HCM3; the
+#'   default) or "REML" (two-way crossed models only). Non-normal outcomes of HCM3 and HLMHCM
+#'   models: "PQL" (the default and only method). Non-normal outcomes of two-way crossed models
+#'   (and multiple-membership models): "PQL" by default (as HCM2), "Laplace" for full ML by the sparse
 #'   Laplace approximation at the random effects' joint mode (the method for negative binomial and
 #'   zero-inflated counts, see [outcome_distribution()]), or "SNUTS" for Bayesian estimation by NUTS
 #'   preconditioned with that fit ([snuts()]).
@@ -171,8 +172,9 @@ print.hlm_spec_crossed <- function(x, ...) {
 #'   (eta = y + X theta + Z u, a slip in HLMHCM 8.2); `FALSE` (default) computes them as
 #'   intended.
 #' @export
-run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$cumulative), time = NULL, diagonal = character(0), compat = FALSE, lrt = TRUE, df = NULL) {
+run_crossed <- function(spec, method = NULL, cumulative = isTRUE(spec$settings$cumulative), time = NULL, diagonal = character(0), compat = FALSE, lrt = TRUE, df = NULL) {
   if (inherits(spec, "hlm_spec_mm")) return(run_mm(spec, method, df = df))
+  method <- .xc_method(spec, method)
   dfm <- .ssx_df_check(df, method, spec)
   spec <- .apply_unit_center(spec)
   if (!is.null(spec$settings$bayes)) {
@@ -183,14 +185,8 @@ run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$c
     }
     return(.run_bayes(spec))
   }
-  if (identical(spec$data$levels, "hlmhcm")) {
-    if (method != "ML") stop("HLMHCM models use full ML")
-    return(.run_hlmhcm(spec, diagonal = diagonal, compat = compat))
-  }
-  if (identical(spec$data$levels, "hcm3")) {
-    if (method != "ML") stop("three-level cross-classified models use full ML, as in HCM3")
-    return(.run_hcm3(spec, cumulative = cumulative, time = time, diagonal = diagonal))
-  }
+  if (identical(spec$data$levels, "hlmhcm")) return(.run_hlmhcm(spec, diagonal = diagonal, compat = compat))
+  if (identical(spec$data$levels, "hcm3")) return(.run_hcm3(spec, cumulative = cumulative, time = time, diagonal = diagonal))
   if (isTRUE(spec$settings$cells) && !identical(.or(spec$settings$family, "normal"), "normal")) stop("the random interaction classification is for linear models")
   # full ML by the sparse Laplace approximation (R/slap.R): counts always, other non-normal
   # outcomes when asked
@@ -205,6 +201,36 @@ run_crossed <- function(spec, method = "ML", cumulative = isTRUE(spec$settings$c
   if (lrt) fit$lrt <- .cc_lrt(fit)
   if (!is.null(dfm)) fit$small_sample <- .ss_attach(fit, dfm)
   fit
+}
+
+# The estimation methods each kind of cross-classified or multiple-membership model can use,
+# the first its default (Dec 23, 2026: until then a method a model can't use was fitted by
+# another without a word, PQL asked of an HCM3, HLMHCM or multiple-membership model with a
+# non-normal outcome was refused, and full ML had to be asked for to get PQL). The app's
+# engine checks the same rules, with the same messages (native/mod.rs's xc_method()).
+.xc_methods <- function(kind, fam) {
+  if (identical(fam, "normal")) return(if (identical(kind, "crossed")) c("ML", "REML") else "ML")
+  if (kind %in% c("hcm3", "hlmhcm")) return("PQL")
+  if (fam %in% c("negbin", "zip", "zinb") || (identical(kind, "mm") && fam %in% c("ordinal", "multinomial"))) return(c("Laplace", "SNUTS"))
+  c("PQL", "Laplace", "SNUTS")
+}
+
+.or_list <- function(x) if (length(x) <= 1) x else paste(paste(x[-length(x)], collapse = ", "), "or", x[length(x)])
+
+.xc_method <- function(spec, method) {
+  if (!is.null(spec$settings$bayes)) return(.or(method, "ML"))
+  fam <- .or(spec$settings$family, "normal")
+  kind <- if (inherits(spec, "hlm_spec_mm")) "mm" else .or(spec$data$levels, "crossed")
+  ok <- .xc_methods(kind, fam)
+  if (is.null(method)) return(ok[1])
+  if (length(method) == 1 && method %in% ok) return(method)
+  nn <- !identical(fam, "normal")
+  stop(switch(kind,
+    hcm3 = if (nn) "three-level cross-classified models with a non-normal outcome use PQL, as in HCM3" else "three-level cross-classified models use full ML, as in HCM3",
+    hlmhcm = if (nn) "HLMHCM models with a non-normal outcome use PQL" else "HLMHCM models use full ML",
+    mm = if (nn) paste0("the estimation method for a multiple-membership model with this outcome is ", .or_list(ok)) else "multiple-membership models with a normal outcome use full ML",
+    if (nn) paste0("the estimation method for a cross-classified model with this outcome is ", .or_list(ok)) else "the estimation method for a linear model is REML or ML"),
+    call. = FALSE)
 }
 
 # design of a two-way cross-classified model: fixed effects X, row-effect and
@@ -478,6 +504,7 @@ print.hlm_crossed_fit <- function(x, ...) {
                   sprintf("(%.3f,%.3f)", exp(x$gamma[i] - tq * se[i]), exp(x$gamma[i] + tq * se[i])))) }
   }
   ii <- iteration_info(x); if (!is.null(ii)) cat("\n", ii$text, "\n", sep = "")
+  .print_boundary(x)
   invisible(x)
 }
 

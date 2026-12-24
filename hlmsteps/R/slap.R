@@ -429,6 +429,7 @@ print.hlm_crossed_lap_fit <- function(x, ...) {
                 sprintf("(%.3f,%.3f)", exp(x$gamma[i] - tq * se[i]), exp(x$gamma[i] + tq * se[i])))) }
   .slap_count_print(x)
   ii <- iteration_info(x); if (!is.null(ii)) cat("\n", ii$text, "\n", sep = "")
+  .print_boundary(x)
   invisible(x)
 }
 
@@ -493,6 +494,7 @@ print.hlm_mm_lap_fit <- function(x, ...) {
                 sprintf("(%.3f,%.3f)", exp(x$gamma[i] - tq * se[i]), exp(x$gamma[i] + tq * se[i])))) }
   .slap_count_print(x)
   ii <- iteration_info(x); if (!is.null(ii)) cat("\n", ii$text, "\n", sep = "")
+  .print_boundary(x)
   invisible(x)
 }
 
@@ -577,6 +579,7 @@ print.hlm_nested_lap_fit <- function(x, ...) {
                 sprintf("(%.3f,%.3f)", exp(x$gamma[i] - tq * se[i]), exp(x$gamma[i] + tq * se[i])))) }
   .slap_count_print(x)
   ii <- iteration_info(x); if (!is.null(ii)) cat("\n", ii$text, "\n", sep = "")
+  .print_boundary(x)
   invisible(x)
 }
 
