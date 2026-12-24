@@ -41,7 +41,9 @@ models take "AGQ" or "Laplace" (three-level Bernoulli and Poisson models may als
 choose "Laplace"). "AGQ" is nested adaptive quadrature: each school's effects
 integrated at their joint mode, each child's effects at its mode given the school's
 (Rabe-Hesketh, Skrondal & Pickles, 2005), 15 points per random effect at each level
-(5 for two effects, 3 for three or more; \code{points} sets both), starting from the sparse
+for one effect; with more, 8, 5 and 3 points per effect for two, three and four or more
+child-level effects and 5 and 3 for two and three or more school-level effects (\code{points}
+sets both levels), starting from the sparse
 Laplace estimates; "Laplace" is the sparse Laplace approximation over all children's
 and schools' effects at once (as for cross-classified models). With binary-like
 outcomes, few level-1 units per child and a large child-level variance the two can

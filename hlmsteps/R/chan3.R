@@ -361,11 +361,16 @@
   r
 }
 
-# the number of points per random effect: inner (level 2) and outer (level 3)
+# the number of points per random effect: inner (level 2) and outer (level 3). The inner
+# rule needs more: with ordinal, multinomial or binary outcomes, few level-1 units per child
+# and a large child-level variance, each child's posterior is far from normal. On EG (Dec 24,
+# 2026) 5 points per effect with two child-level effects put the deviance 3 to 7 too high
+# (8: within 0.25 of 12 and 16 points), and 3 points with three effects 13 too high (5: within
+# 0.7 of 6); the outer rule's 5 and 3 points were within 0.05 of 8 and 5.
 .chan3_points <- function(spec, q2, q3) {
   p <- spec$settings$agq_points
   if (!is.null(p)) return(c(p, p))
-  c(c(15, 5, 3)[min(q2, 3)], c(15, 5, 3)[min(q3, 3)])
+  c(c(15, 8, 5, 3)[min(q2, 4)], c(15, 5, 3)[min(q3, 3)])
 }
 
 # Three-level ordinal, multinomial and count models (and Bernoulli and Poisson models) by
