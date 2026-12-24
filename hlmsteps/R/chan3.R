@@ -9,8 +9,9 @@
 # w3 with each child's w2 profiled out) and scaled by the profile's curvature; each child's
 # integral is centred at its mode given the outer node (Pinheiro & Bates, 1995; Rabe-Hesketh,
 # Skrondal & Pickles, 2005). One point at each level is the Laplace approximation at the joint
-# mode, as the sparse Laplace fit computes it. The outer parameters are found by Newton-Raphson
-# on numerical derivatives, starting from the sparse Laplace estimates.
+# mode, as the sparse Laplace fit computes it. The outer parameters are found by quasi-Newton
+# steps on the approximation's exact gradient (since Dec 24, 2026; numerical derivatives
+# before), starting from the sparse Laplace estimates.
 
 # the dense three-level design from .slap_design()'s (two classes: level 2, then level 3), its
 # observations sorted by school and then child
@@ -39,9 +40,18 @@
 }
 .lse <- function(v) { m <- max(v); if (!is.finite(m)) m else m + log(sum(exp(v - m))) }
 
+# The adjoint of a Cholesky factor's matrix (chan3.rs's chol_adjoint()): for C = chol(H^-1) and
+# a function's gradient G in C's lower triangle, the symmetric R with dF = -<R, dH>
+.chol_adjoint <- function(C, G) {
+  K <- crossprod(C, G); Q <- K; Q[upper.tri(Q)] <- 0; Q <- (Q + t(Q)) / 2; diag(Q) <- diag(K) / 2
+  C %*% Q %*% t(C)
+}
+
 # grad = TRUE: also the score with the quadrature's adaptation held fixed (each node's position),
-# as chan3.rs's loglik_grad(): list(ll, g)
-.chan3_loglik_r <- function(D, th, G2, G3, per_school = FALSE, grad = FALSE) {
+# as chan3.rs's loglik_grad(): list(ll, g); exact = TRUE too: the gradient of the approximation
+# itself, with the derivatives through each node's position (chan3.rs's school() says how)
+.chan3_loglik_r <- function(D, th, G2, G3, per_school = FALSE, grad = FALSE, exact = FALSE) {
+  exact <- exact && grad
   if (any(!is.finite(th))) stop("the parameters are not finite")
   nch <- D$nch; nf <- D$nf; q2 <- D$q2; q3 <- D$q3; np2 <- q2 * (q2 + 1) / 2
   L2 <- matrix(0, q2, q2); L2[.vech_pairs(q2)] <- th[nf + seq_len(np2)]
@@ -96,7 +106,55 @@
     o <- .chan_obs(D$fam, D$link, D$y[i], D$nt[i], D$kind[i], CH)
     dv <- as.vector(t(o$d))
     gz2 <- drop(crossprod(D$z2[rows, , drop = FALSE], dv)); gz3 <- drop(crossprod(D$z3[rows, , drop = FALSE], dv))
-    list(l = sum(o$l), s = c(drop(crossprod(D$jf[rows, , drop = FALSE], dv)), gz2[pr2[, 1]] * w2[pr2[, 2]], gz3[pr3[, 1]] * w3[pr3[, 2]]))
+    list(l = sum(o$l), s = c(drop(crossprod(D$jf[rows, , drop = FALSE], dv)), gz2[pr2[, 1]] * w2[pr2[, 2]], gz3[pr3[, 1]] * w3[pr3[, 2]]),
+         ga2 = drop(crossprod(A2[rows, , drop = FALSE], dv)), ga3 = drop(crossprod(A3[rows, , drop = FALSE], dv)))
+  }
+  # child j's channel rows at (w2, w3): d, dd and tau_r = sum_kk' d dd[k,k'] / d eta_r rho[k,k'],
+  # rho[k,k'] = v_k' R v_k' (V: each row's vector), the third derivatives by central differences
+  rows3 <- function(j, w2, w3, V, R) {
+    i <- (D$kid_ptr[j] + 1):D$kid_ptr[j + 1]; ni <- length(i)
+    rows <- as.vector(outer(seq_len(nch), (i - 1L) * nch, `+`))
+    CH <- matrix(base[rows] + drop(A2[rows, , drop = FALSE] %*% w2) + drop(A3[rows, , drop = FALSE] %*% w3), ni, nch, byrow = TRUE)
+    o <- .chan_obs(D$fam, D$link, D$y[i], D$nt[i], D$kind[i], CH)
+    VR <- V %*% R; rho <- array(0, c(ni, nch, nch))
+    for (k in seq_len(nch)) for (k2 in seq_len(nch)) {
+      r1 <- seq(k, by = nch, length.out = ni); r2 <- seq(k2, by = nch, length.out = ni)
+      rho[, k, k2] <- rowSums(VR[r1, , drop = FALSE] * V[r2, , drop = FALSE])
+    }
+    tau <- matrix(0, ni, nch)
+    for (c in seq_len(nch)) {
+      h <- 1e-4 * (1 + abs(CH[, c])); Cp <- CH; Cp[, c] <- CH[, c] + h; Cm <- CH; Cm[, c] <- CH[, c] - h
+      op <- .chan_obs(D$fam, D$link, D$y[i], D$nt[i], D$kind[i], Cp)$dd; om <- .chan_obs(D$fam, D$link, D$y[i], D$nt[i], D$kind[i], Cm)$dd
+      tau[, c] <- rowSums(matrix((op - om) * rho, ni)) / (2 * h)
+    }
+    list(d = as.vector(t(o$d)), dd = o$dd, tau = as.vector(t(tau)), rows = rows, ni = ni)
+  }
+  # sum_r e_r d eta_r / d theta at (w2, w3), plus alpha_r' d a2_r / d theta and beta_r' d a3_r /
+  # d theta (chan3.rs's acc_theta())
+  acc_theta <- function(rows, w2, w3, e, alpha = NULL, beta = NULL) {
+    z2 <- D$z2[rows, , drop = FALSE]; z3 <- D$z3[rows, , drop = FALSE]
+    t2 <- outer(e, w2); if (!is.null(alpha)) t2 <- t2 + alpha
+    t3 <- outer(e, w3); if (!is.null(beta)) t3 <- t3 + beta
+    c(drop(crossprod(D$jf[rows, , drop = FALSE], e)), colSums(t2[, pr2[, 2], drop = FALSE] * z2[, pr2[, 1], drop = FALSE]),
+      colSums(t3[, pr3[, 2], drop = FALSE] * z3[, pr3[, 1], drop = FALSE]))
+  }
+  # e = tau + dd (A u) by observation, the rows' vectors A (rows x q) and u
+  dd_times <- function(r3, Au) {
+    out <- r3$tau; ni <- r3$ni
+    for (k in seq_len(nch)) for (k2 in seq_len(nch)) {
+      r1 <- seq(k, by = nch, length.out = ni); r2 <- seq(k2, by = nch, length.out = ni)
+      out[r2] <- out[r2] + r3$dd[, k, k2] * Au[r1]
+    }
+    out
+  }
+  # 2 sum_k' dd[k,k'] M_k' by observation (M: rows x q)
+  dd_rows <- function(r3, M) {
+    out <- 0 * M; ni <- r3$ni
+    for (k in seq_len(nch)) for (k2 in seq_len(nch)) {
+      r1 <- seq(k, by = nch, length.out = ni); r2 <- seq(k2, by = nch, length.out = ni)
+      out[r1, ] <- out[r1, ] + 2 * r3$dd[, k, k2] * M[r2, , drop = FALSE]
+    }
+    out
   }
   K <- length(D$sch_ptr) - 1L; lk <- numeric(K); gtot <- numeric(npar)
   for (k in seq_len(K)) {
@@ -125,6 +183,7 @@
     C3 <- tryCatch(t(chol(solve(pf$S))), error = function(err) diag(q3))
     ldc3 <- sum(log(diag(C3))) + 0.5 * q3 * log(2)
     outer_ <- numeric(nrow(G3$z)); SM <- matrix(0, nrow(G3$z), npar)
+    CM <- matrix(0, nrow(G3$z), npar); GAM <- matrix(0, nrow(G3$z), q3)
     for (m in seq_len(nrow(G3$z))) {
       zm <- G3$z[m, ]; wm <- w3 + sqrt(2) * drop(C3 %*% zm)
       a <- -0.5 * q3 * log(2 * pi) - 0.5 * sum(wm * wm) + G3$lw[m] + sum(zm^2)
@@ -134,34 +193,84 @@
         C2 <- tryCatch(t(chol(solve(cm$e$h22))), error = function(err) diag(q2))
         ldc2 <- sum(log(diag(C2))) + 0.5 * q2 * log(2)
         if (grad) {
-          SC <- matrix(0, nrow(G2$z), npar); lt <- numeric(nrow(G2$z))
-          for (g in seq_len(nrow(G2$z))) { zg <- G2$z[g, ]; wg <- cm$w + sqrt(2) * drop(C2 %*% zg); cs <- child_score(kids[x], wg, wm)
-            SC[g, ] <- cs$s; lt[g] <- cs$l - 0.5 * q2 * log(2 * pi) - 0.5 * sum(wg * wg) + G2$lw[g] + sum(zg^2) }
-          SM[m, ] <- SM[m, ] + colSums(SC * exp(lt - .lse(lt)))
+          ng <- nrow(G2$z); SC <- matrix(0, ng, npar); lt <- numeric(ng); GW <- matrix(0, ng, q2); G3x <- matrix(0, ng, q3)
+          for (g in seq_len(ng)) { zg <- G2$z[g, ]; wg <- cm$w + sqrt(2) * drop(C2 %*% zg); cs <- child_score(kids[x], wg, wm)
+            SC[g, ] <- cs$s; lt[g] <- cs$l - 0.5 * q2 * log(2 * pi) - 0.5 * sum(wg * wg) + G2$lw[g] + sum(zg^2)
+            GW[g, ] <- cs$ga2 - wg; G3x[g, ] <- cs$ga3 }
+          pg <- exp(lt - .lse(lt))
+          SM[m, ] <- SM[m, ] + colSums(SC * pg)
+          if (exact) {
+            # the inner adaptation's derivatives (chan3.rs's school())
+            gmu <- colSums(GW * pg); GC <- matrix(0, q2, q2)
+            for (g in seq_len(ng)) GC <- GC + pg[g] * outer(GW[g, ], sqrt(2) * G2$z[g, ])
+            GC[upper.tri(GC)] <- 0; diag(GC) <- diag(GC) + 1 / diag(C2)
+            R2 <- .chol_adjoint(C2, GC)
+            i <- (D$kid_ptr[kids[x]] + 1):D$kid_ptr[kids[x] + 1]; rows <- as.vector(outer(seq_len(nch), (i - 1L) * nch, `+`))
+            a2 <- A2[rows, , drop = FALSE]; a3 <- A3[rows, , drop = FALSE]
+            r3 <- rows3(kids[x], cm$w, wm, a2, R2)
+            u <- solve(cm$e$h22, gmu + drop(crossprod(a2, r3$tau)))
+            ea <- dd_times(r3, drop(a2 %*% u))
+            al <- outer(r3$d, u) + dd_rows(r3, a2 %*% R2)
+            CM[m, ] <- CM[m, ] + acc_theta(rows, cm$w, wm, ea, al, NULL)
+            GAM[m, ] <- GAM[m, ] + colSums(G3x * pg) + drop(crossprod(a3, ea))
+          }
         } else lt <- vapply(seq_len(nrow(G2$z)), function(g) { zg <- G2$z[g, ]; wg <- cm$w + sqrt(2) * drop(C2 %*% zg)
           child(kids[x], wg, wm, 0)$l - 0.5 * q2 * log(2 * pi) - 0.5 * sum(wg * wg) + G2$lw[g] + sum(zg^2) }, 1)
         a <- a + .lse(lt) + ldc2
       }
+      if (exact) GAM[m, ] <- GAM[m, ] - wm
       outer_[m] <- a
     }
     lk[k] <- .lse(outer_) + ldc3
-    if (grad) gtot <- gtot + colSums(SM * exp(outer_ - .lse(outer_)))
+    if (grad) { pm <- exp(outer_ - .lse(outer_)); gtot <- gtot + colSums(SM * pm) }
+    if (exact) {
+      # the outer adaptation's derivatives (chan3.rs's school())
+      gtot <- gtot + colSums(CM * pm)
+      gbar <- colSums(GAM * pm); GC3 <- matrix(0, q3, q3)
+      for (m in seq_len(nrow(G3$z))) GC3 <- GC3 + pm[m] * outer(GAM[m, ], sqrt(2) * G3$z[m, ])
+      GC3[upper.tri(GC3)] <- 0; diag(GC3) <- diag(GC3) + 1 / diag(C3)
+      R3 <- .chol_adjoint(C3, GC3)
+      psi <- numeric(q3); keep <- list()
+      for (x in seq_along(kids)) {
+        i <- (D$kid_ptr[kids[x]] + 1):D$kid_ptr[kids[x] + 1]; rows <- as.vector(outer(seq_len(nch), (i - 1L) * nch, `+`))
+        a2 <- A2[rows, , drop = FALSE]; a3 <- A3[rows, , drop = FALSE]; sol <- matrix(pf$sols[[x]], q2, q3)
+        B <- a3 - a2 %*% sol
+        r3 <- rows3(kids[x], W2[x, ], w3, B, R3)
+        t2 <- drop(crossprod(a2, r3$tau)); t3 <- drop(crossprod(a3, r3$tau))
+        H22 <- diag(q2)
+        for (k1 in seq_len(nch)) for (k2 in seq_len(nch)) {
+          r1 <- seq(k1, by = nch, length.out = r3$ni); r2 <- seq(k2, by = nch, length.out = r3$ni)
+          H22 <- H22 - crossprod(a2[r1, , drop = FALSE] * r3$dd[, k1, k2], a2[r2, , drop = FALSE])
+        }
+        u2 <- solve(H22, t2); psi <- psi + t3 - drop(crossprod(sol, t2))
+        keep[[x]] <- list(rows = rows, a2 = a2, a3 = a3, sol = sol, B = B, r3 = r3, u2 = u2)
+      }
+      u3 <- solve(pf$S, gbar + psi)
+      for (x in seq_along(kids)) {
+        kx <- keep[[x]]; wv <- kx$u2 - drop(kx$sol %*% u3)
+        ea <- dd_times(kx$r3, drop(kx$a3 %*% u3) + drop(kx$a2 %*% wv))
+        RB <- dd_rows(kx$r3, kx$B %*% R3)
+        al <- outer(kx$r3$d, wv) - RB %*% t(kx$sol); be <- outer(kx$r3$d, u3) + RB
+        gtot <- gtot + acc_theta(kx$rows, W2[x, ], w3, ea, al, be)
+      }
+    }
   }
   ll <- sum(lk); if (!is.finite(ll)) stop("the log-likelihood is not finite")
   if (grad) return(list(ll = ll, g = gtot))
   if (per_school) lk else ll
 }
 
-# Quasi-Newton (BFGS) steps on the score with the adaptation held fixed, from a Newton matrix
-# taken by central differences of that score; then quasi-Newton steps on the numerical gradient
-# of the log-likelihood itself, from the score's differences. Each direction is at most 1 in
-# every parameter; in the second part an updated matrix that gains next to nothing short of
-# convergence is replaced by the score's differences. The sampling variances from the score's differences (chan3.rs's fit())
-.chan3_fit_r <- function(D, par0, free, G2, G3, maxit = 100) {
+# Quasi-Newton (BFGS) steps on the gradient of the approximation itself (exact = TRUE), from B0
+# (minus the Laplace approximation's Hessian) or a Newton matrix taken by central differences of
+# the score with the adaptation held fixed, each direction at most 1 in every parameter; an
+# updated matrix that fails, or gains next to nothing short of convergence, is replaced by the
+# score's differences. Then once more from a Cholesky diagonal element at 0 moved away, the better
+# end kept. The sampling variances from the score's differences (chan3.rs's fit())
+.chan3_fit_r <- function(D, par0, free, G2, G3, maxit = 100, B0 = NULL) {
   f <- function(a) .chan3_loglik_r(D, a, G2, G3)
   fg <- function(a) .chan3_loglik_r(D, a, G2, G3, grad = TRUE)
+  fx <- function(a) .chan3_loglik_r(D, a, G2, G3, grad = TRUE, exact = TRUE)
   idx <- which(free); nt <- length(par0); stp <- function(x) 1e-4 * pmax(abs(x), 1)
-  num_grad <- function(a) { g <- numeric(nt); for (k in idx) { h <- stp(a[k]); b <- a; b[k] <- a[k] + h; fp <- f(b); b[k] <- a[k] - h; g[k] <- (fp - f(b)) / (2 * h) }; g }
   score_b <- function(a) {
     B <- matrix(0, length(idx), length(idx))
     for (c in seq_along(idx)) { k <- idx[c]; h <- stp(a[k]); x <- a; x[k] <- a[k] + h; gp <- fg(x)$g; x[k] <- a[k] - h; gm <- fg(x)$g
@@ -181,52 +290,75 @@
       t <- t / 2 }
     list(ok = FALSE, par = par, cur = cur)
   }
-  par <- par0; z <- fg(par); cur <- z$ll; g <- z$g; B <- score_b(par); fresh <- TRUE
-  it <- 0; flat <- FALSE
-  while (it < maxit) {
-    it <- it + 1
-    old <- cur; pold <- par; dir <- dir_of(B, g[idx])
-    ls <- line(par, cur, dir); par <- ls$par; cur <- ls$cur
-    if (!ls$ok && !fresh) { B <- score_b(par); fresh <- TRUE; next }
-    gold <- g; g <- fg(par)$g; mg <- max(abs(g[idx]))
-    flat <- ls$ok && abs(cur - old) < 1e-9 * (1 + abs(cur))
-    if (!ls$ok || flat || mg < 1e-6) break
-    B <- bfgs(B, par, pold, g, gold); fresh <- FALSE
+  it <- 0
+  climb <- function(st) {
+    while (it < maxit && st$mg >= 1e-6) {
+      it <<- it + 1
+      old <- st$cur; pold <- st$par; dir <- dir_of(st$B, st$g[idx])
+      ls <- line(st$par, st$cur, dir)
+      if (!ls$ok) { if (st$fresh) break; st$B <- score_b(st$par); st$bpar <- st$par; st$fresh <- TRUE; next }
+      st$par <- ls$par; st$cur <- ls$cur
+      gold <- st$g; st$g <- fx(st$par)$g; st$mg <- max(abs(st$g[idx]))
+      st$flat <- abs(st$cur - old) < 1e-9 * (1 + abs(st$cur))
+      if (st$flat) {
+        if (!st$fresh && st$mg >= 1e-3) { st$B <- score_b(st$par); st$bpar <- st$par; st$fresh <- TRUE; next }
+        break
+      }
+      st$B <- bfgs(st$B, st$par, pold, st$g, gold); st$fresh <- FALSE
+    }
+    st
   }
-  # the maximum of the approximation itself: quasi-Newton steps on its numerical gradient
-  Bfix <- score_b(par); bpar <- par; Bq <- Bfix; updated <- FALSE
-  gn <- num_grad(par); mg <- max(abs(gn[idx])); steps <- 0
-  while (mg >= 1e-6 && it < maxit && steps < 8) {
-    it <- it + 1; steps <- steps + 1
-    old <- cur; pold <- par; dir <- dir_of(Bq, gn[idx])
-    ls <- line(par, cur, dir)
-    if (!ls$ok) { if (updated) { Bq <- Bfix; updated <- FALSE; next }; break }
-    par <- ls$par; cur <- ls$cur
-    gold <- gn; gn <- num_grad(par); mg <- max(abs(gn[idx]))
-    flat <- abs(cur - old) < 1e-9 * (1 + abs(cur))
-    if (flat && updated && mg >= 1e-3) { Bfix <- score_b(par); bpar <- par; Bq <- Bfix; updated <- FALSE; next }
-    if (flat) break
-    Bq <- bfgs(Bq, par, pold, gn, gold); updated <- TRUE
+  z <- fx(par0)
+  ok0 <- !is.null(B0) && all(dim(B0) == length(idx)) && all(is.finite(B0))
+  st <- list(par = par0, cur = z$ll, g = z$g, B = if (ok0) B0 else score_b(par0), bpar = par0, fresh = !ok0, flat = FALSE, mg = max(abs(z$g[idx])))
+  st <- climb(st)
+  # from a Cholesky factor's diagonal element at 0 (a stationary point by symmetry) once more
+  q2 <- D$q2; q3 <- D$q3; nf <- D$nf; np2 <- q2 * (q2 + 1) / 2; p2 <- st$par; moved_diag <- FALSE
+  for (bq in list(c(nf, q2), c(nf + np2, q3))) for (r in seq_len(bq[2]) - 1) {
+    k <- bq[1] + r * (r + 1) / 2 + r + 1
+    if (!free[k]) next
+    row <- sqrt(sum(st$par[bq[1] + r * (r + 1) / 2 + 0:r + 1]^2))
+    if (abs(st$par[k]) < 1e-3 * row || row < 1e-4) { p2[k] <- if (row < 1e-4) 0.1 else 0.3 * row; moved_diag <- TRUE }
   }
-  # the sampling variances: the score's differences at the estimates (those at the end of the
-  # search if the estimates have since moved by at most 1e-4)
-  Bf <- if (max(abs(par - bpar)[idx]) > 1e-4) score_b(par) else Bfix
+  if (moved_diag) {
+    z2 <- tryCatch(fx(p2), error = function(e) NULL)
+    if (!is.null(z2)) {
+      s2 <- climb(list(par = p2, cur = z2$ll, g = z2$g, B = st$B, bpar = p2, fresh = FALSE, flat = FALSE, mg = max(abs(z2$g[idx]))))
+      if (s2$cur > st$cur + 1e-9 * (1 + abs(st$cur))) st <- s2
+    }
+  }
+  # the sampling variances: the score's differences at the estimates (the last matrix's, if fresh
+  # and the estimates have moved by at most 1e-4 since)
+  Bf <- if (st$fresh && max(abs(st$par - st$bpar)[idx]) <= 1e-4) st$B else score_b(st$par)
   V <- tryCatch({ M <- matrix(0, nt, nt); M[idx, idx] <- solve(Bf); M }, error = function(e) NULL)
-  list(par = par, ll = cur, vcov_par = V, iterations = it, converged = mg < 1e-3 || flat, max_grad = mg)
+  list(par = st$par, ll = st$cur, vcov_par = V, iterations = it, converged = st$mg < 1e-3 || st$flat, max_grad = st$mg)
 }
 
-.chan3_fit <- function(D, par0, free, G2, G3, maxit = 100) {
+.chan3_fit <- function(D, par0, free, G2, G3, maxit = 100, B0 = NULL) {
   if (.use_rust()) {
     gq2 <- attr(G2, "gh"); gq3 <- attr(G3, "gh")
     r <- .Call("wrap__rs_chan3_fit", .chan_fam_code(D$fam), .chan_link_code(D$link), as.integer(D$nch), as.integer(D$nf),
                as.double(D$y), as.double(D$nt), as.integer(D$kind), as.double(D$c0), as.double(t(D$jf)), as.integer(D$q2), as.integer(D$q3),
                as.double(t(D$z2)), as.double(t(D$z3)), as.integer(D$kid_ptr), as.integer(D$sch_ptr), as.double(par0), as.integer(free),
-               as.double(gq2$x), as.double(gq2$w), as.double(gq3$x), as.double(gq3$w), as.integer(maxit), PACKAGE = "hlmsteps")
+               as.double(gq2$x), as.double(gq2$w), as.double(gq3$x), as.double(gq3$w), as.integer(maxit),
+               as.double(if (is.null(B0)) numeric(0) else B0), PACKAGE = "hlmsteps")
     if (!is.null(r$error)) stop(r$error, call. = FALSE)
     np <- length(r$par); r$vcov_par <- if (length(r$vcov_par)) matrix(r$vcov_par, np, np)
     return(r)
   }
-  .chan3_fit_r(D, par0, free, G2, G3, maxit)
+  .chan3_fit_r(D, par0, free, G2, G3, maxit, B0)
+}
+
+# The log-likelihood and its gradient at par from the compiled core: exact = FALSE the score
+# with the quadrature's adaptation held fixed, TRUE the gradient of the approximation itself
+.chan3_llg_rust <- function(D, par, G2, G3, exact = TRUE) {
+  gq2 <- attr(G2, "gh"); gq3 <- attr(G3, "gh")
+  r <- .Call("wrap__rs_chan3_llg", .chan_fam_code(D$fam), .chan_link_code(D$link), as.integer(D$nch), as.integer(D$nf),
+             as.double(D$y), as.double(D$nt), as.integer(D$kind), as.double(D$c0), as.double(t(D$jf)), as.integer(D$q2), as.integer(D$q3),
+             as.double(t(D$z2)), as.double(t(D$z3)), as.integer(D$kid_ptr), as.integer(D$sch_ptr), as.double(par),
+             as.double(gq2$x), as.double(gq2$w), as.double(gq3$x), as.double(gq3$w), as.integer(exact), PACKAGE = "hlmsteps")
+  if (!is.null(r$error)) stop(r$error, call. = FALSE)
+  r
 }
 
 # the number of points per random effect: inner (level 2) and outer (level 3)
@@ -252,7 +384,9 @@
   diag_only <- identical(spec$settings$tau, "diagonal")
   pr2 <- .vech_pairs(q2); pr3 <- .vech_pairs(q3)
   free <- c(rep(TRUE, nf), !diag_only | pr2[, 1] == pr2[, 2], !diag_only | pr3[, 1] == pr3[, 2])
-  f <- .chan3_fit(D3, fl$slap$par, free, G2, G3)
+  # the search starts from minus the Laplace approximation's Hessian (Dec 24, 2026)
+  B0 <- tryCatch(solve(fl$slap$vcov_par[free, free, drop = FALSE]), error = function(e) NULL)
+  f <- .chan3_fit(D3, fl$slap$par, free, G2, G3, B0 = B0)
   # the delta method to (fixed, vech T2, vech T3)
   np2 <- nrow(pr2); np3 <- nrow(pr3)
   l2 <- f$par[nf + seq_len(np2)]; l3 <- f$par[nf + np2 + seq_len(np3)]

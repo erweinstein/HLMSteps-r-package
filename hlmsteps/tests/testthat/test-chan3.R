@@ -37,3 +37,24 @@ test_that("three-level adaptive quadrature reproduces the Bernoulli and Poisson 
   expect_equal(unname(a$gamma), c(0.6872187, 0.3067627), tolerance = 1e-6)
   expect_equal(c(a$tau2[1, 1], a$tau3[1, 1]), c(0.02752063, 0.02816757), tolerance = 1e-5)
 })
+
+test_that("three-level quadrature's exact gradient: the numerical gradient, in Rust and in R", {
+  skip_if_not(hlmsteps:::.rust_available())
+  eg <- eg_small(4)
+  # (two random effects at each level, so both adaptations' covariance factors are 2 x 2)
+  s <- hlm_model(eg, "mo") |> outcome_distribution("ordinal") |> level1("year") |> level2("year", random = TRUE) |>
+    level3("intercept", "intercept", random = TRUE) |> level3("year", "intercept", random = TRUE) |> estimation(method = "Laplace")
+  fl <- run_model(s)
+  D3 <- hlmsteps:::.chan3_data(fl$slap_de, fl$build)
+  G2 <- hlmsteps:::.chan3_grid(hlmsteps:::.gh(3), 2); attr(G2, "gh") <- hlmsteps:::.gh(3); G3 <- G2
+  par <- fl$slap$par + 0.03 * ((seq_along(fl$slap$par) %% 3) - 1)
+  ex <- hlmsteps:::.chan3_llg_rust(D3, par, G2, G3, TRUE)
+  ng <- vapply(seq_along(par), function(k) { h <- 1e-5 * max(1, abs(par[k])); a <- par; a[k] <- a[k] + h; b <- par; b[k] <- b[k] - h
+    (hlmsteps:::.chan3_llg_rust(D3, a, G2, G3, FALSE)$ll - hlmsteps:::.chan3_llg_rust(D3, b, G2, G3, FALSE)$ll) / (2 * h) }, 1)
+  expect_equal(ex$grad, ng, tolerance = 1e-6)
+  # (the fixed-adaptation score is not the gradient)
+  expect_gt(max(abs(hlmsteps:::.chan3_llg_rust(D3, par, G2, G3, FALSE)$grad - ng)), 1e-3)
+  r <- hlmsteps:::.chan3_loglik_r(D3, par, G2, G3, grad = TRUE, exact = TRUE)
+  expect_equal(r$ll, ex$ll, tolerance = 1e-12)
+  expect_equal(r$g, ex$grad, tolerance = 1e-9)
+})
