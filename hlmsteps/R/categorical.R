@@ -405,8 +405,8 @@ print.hlm_cat_fit <- function(x, ...) {
     }
     if (isTRUE(x$boundary)) cat(.boundary_note())
     cat(sprintf("\nDeviance = %s\nNumber of estimated parameters = %d\n", formatC(x$deviance, format = "f", digits = 6), as.integer(x$npar)))
-    cat(sprintf("(%s, %d quadrature point%s per random effect)\n", if (x$points == 1) "Laplace approximation" else "adaptive Gauss-Hermite quadrature",
-                as.integer(x$points), if (x$points == 1) "" else "s"))
+    cat(sprintf("(%s, %d quadrature point%s per random effect%s)\n", if (x$points == 1) "Laplace approximation" else "adaptive Gauss-Hermite quadrature",
+                as.integer(x$points), if (x$points == 1) "" else "s", if (isTRUE(x$spec$settings$agq_supermix)) "; SuperMix's estimates" else ""))
     return(invisible(x))
   }
   cat(sprintf("%-28s %10s %12s %7s %12s %8s\n", "Random Effect", "Standard", "Variance", "d.f.", "chi-square", "p-value"))

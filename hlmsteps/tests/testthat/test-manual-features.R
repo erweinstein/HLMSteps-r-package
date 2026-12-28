@@ -219,12 +219,21 @@ test_that("three-level AGQ matches HLM3's 20-point runs (EG; slow)", {
   eg <- hlm_data(e1, read.csv(x("eg2.csv.gz")), read.csv(x("eg3.csv")), id2 = "childid", id3 = "schoolid")
   s <- hlm_model(eg, "hi") |> outcome_distribution("bernoulli") |> level1("year") |> level2("intercept", random = TRUE) |>
     level3("intercept", "intercept", "lowinc", "grand", random = TRUE)
-  f <- run_model(estimation(s, "AGQ"))
+  # HLM3's quadrature (hlm_agq = TRUE)
+  f <- run_model(estimation(s, "AGQ", hlm_agq = TRUE))
   near(coef(f), c(-2.693443, -0.040393, 2.523114), 5e-5)
   near(sqrt(diag(vcov(f))), c(0.188561, 0.006194, 0.092541), 5e-6)
   near(c(f$tau2, f$tau3), c(9.68921, 0.96945), 2e-4)
   near(c(f$se_tau$tau2, f$se_tau$tau3), c(0.92231, 0.28815), 5e-5)
   near(deviance(f, compat = TRUE), 18657.702696, 1e-3)
+  # the default, nested quadrature (Dec 28, 2026) at HLM3's points: the same to about 1e-5
+  g <- run_model(estimation(s, "AGQ"))
+  expect_equal(g$settings$agq_points3, c(30, 20))
+  near(coef(g), c(-2.693443, -0.040393, 2.523114), 5e-5)
+  near(sqrt(diag(vcov(g))), c(0.188561, 0.006194, 0.092541), 2e-5)
+  near(c(g$tau2, g$tau3), c(9.68921, 0.96945), 2e-4)
+  near(c(g$se_tau$tau2, g$se_tau$tau3), c(0.92231, 0.28815), 1e-4)
+  near(deviance(g, compat = TRUE), 18657.702696, 1e-3)
 })
 
 test_that("three-level latent variable regression matches HLM3's LVR-BETA", {

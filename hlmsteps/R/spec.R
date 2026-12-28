@@ -367,7 +367,9 @@ firc <- function(spec, on = TRUE, compat = FALSE) {
 #'
 #' @param spec model so far.
 #' @param points number of adaptive quadrature points per random effect (method "AGQ";
-#'   by default 15, 9, 5 or 3 for one, two, three or four or more random effects).
+#'   for two-level models by default 15, 12, 7 or 3 for one, two, three or four or more random
+#'   effects: HLM's defaults, 9 and 5 for two and three, put the deviance up to 0.7 and 1.4 too
+#'   high on EG; three-level models: see Details).
 #' @param method "REML" (restricted maximum likelihood; HLM's default for
 #'   two-level models) or "ML" (full maximum likelihood; the only choice in
 #'   HLM's three-level program). For Bernoulli, binomial and Poisson outcomes:
@@ -393,6 +395,17 @@ firc <- function(spec, on = TRUE, compat = FALSE) {
 #'   approximate d.f., the default), "Satterthwaite" or "Kenward-Roger" (with Kenward and
 #'   Roger's adjusted standard errors; REML only), for linear two- and three-level models;
 #'   see [small_sample()]. The robust standard errors keep HLM's d.f.
+#' @param supermix TRUE for SuperMix's estimates of a two-level ordinal, multinomial or
+#'   count (negative binomial, zero-inflated) model estimated by AGQ: where the score with the
+#'   quadrature held at the units' posteriors is 0 (as in Hedeker's programs). By default the
+#'   estimates are the quadrature likelihood's maximum, which differs from that by about the
+#'   quadrature's error (on EG, up to 0.08 standard errors at 5 points with three random effects).
+#' @param hlm_agq TRUE for HLM3's adaptive quadrature of a three-level Bernoulli or Poisson
+#'   model (each child's integral re-centred once at its posterior mean; the hlmsteps fit of
+#'   `agq:y` until Dec 28, 2026). By default these models use the nested quadrature of the other
+#'   three-level families (each child's integral at its mode given the school's node), on that
+#'   approximation's exact gradient: 4 to 10 times as fast on EG, and with one level-2 random effect
+#'   the same deviance to about 4e-4. Binomial models always use HLM3's.
 #' @param robust the robust standard errors: "HLM" (HLM's sandwich estimator, CR0, with
 #'   HLM's approximate d.f.; the default) or "CR2" (the bias-reduced estimator with
 #'   Satterthwaite d.f., for few units), for linear two- and three-level models; see
@@ -429,7 +442,9 @@ firc <- function(spec, on = TRUE, compat = FALSE) {
 #'   the nonlinear mixed-effects model. Journal of Computational and Graphical Statistics,
 #'   4(1), 12-35.
 #' @export
-estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = NULL, gridsearch = NULL, bayes_modal = NULL, em_control = NULL, taylor = NULL, df = NULL, robust = NULL) {
+estimation <- function(spec, method = NULL, tau = NULL, compat = NULL, points = NULL, gridsearch = NULL, bayes_modal = NULL, em_control = NULL, taylor = NULL, df = NULL, robust = NULL, supermix = NULL, hlm_agq = NULL) {
+  if (!is.null(supermix)) spec$settings$agq_supermix <- if (isTRUE(supermix)) TRUE
+  if (!is.null(hlm_agq)) spec$settings$agq_hlm3 <- if (isTRUE(hlm_agq)) TRUE
   if (!is.null(robust)) {
     k <- if (length(robust) == 1 && is.character(robust)) match(toupper(robust), c("HLM", "CR0", "CR2")) else NA
     if (is.na(k)) stop("robust must be \"HLM\" or \"CR2\"", call. = FALSE)
@@ -677,7 +692,8 @@ print.hlm_spec <- function(x, ...) {
                 ordinal = paste0("ordinal outcome (", st$categories, " categories), cumulative logits"), "Bernoulli outcome, logit link")
   lab <- switch(st$method, REML = "restricted maximum likelihood (REML)",
          ML = if (isTRUE(st$modal)) "Bayes modal (full ML penalized by 1/2 log|T| at each level; Chung et al., 2013, 2015)" else "full maximum likelihood (ML)",
-         AGQ = paste0("full maximum likelihood, adaptive Gauss-Hermite quadrature (", if (is.null(st$agq_points)) "default number of" else st$agq_points, " points per random effect); Bernoulli outcome, logit link"),
+         AGQ = if (!is.null(st$agq_points3)) sprintf("full maximum likelihood, nested adaptive Gauss-Hermite quadrature at each level-3 unit's joint mode (%d points per level-2 and %d per level-3 random effect); Bernoulli outcome, logit link", as.integer(st$agq_points3[1]), as.integer(st$agq_points3[2]))
+               else paste0("full maximum likelihood, adaptive Gauss-Hermite quadrature (", if (is.null(st$agq_points)) "default number of" else st$agq_points, " points per random effect); Bernoulli outcome, logit link"),
          Laplace = "full maximum likelihood, first-order Laplace approximation; Bernoulli outcome, logit link",
          Laplace6 = "full maximum likelihood, HLM's sixth-order Laplace approximation (Laplace-6); Bernoulli outcome, logit link",
          EMLaplace2 = "full maximum likelihood via EM-Laplace 2 (EM with fourth-order Laplace moments, as HLM2); Bernoulli outcome, logit link",

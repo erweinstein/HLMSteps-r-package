@@ -216,7 +216,14 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
     stop("FIRC with a non-normal outcome is fitted by PQL only (as in HLM): the full-ML methods (AGQ, Laplace, EM-Laplace) don't integrate out the units' fixed intercepts")
   if (spec$settings$method == "EMLaplace2") return(.run_emlaplace2(spec))
   if (spec$levels == 3) {
-    if (spec$settings$method == "AGQ") return(.run_agq3(spec, .build(spec)))
+    if (spec$settings$method == "AGQ") {
+      # (Dec 28, 2026) Bernoulli and Poisson models by the nested quadrature of the other
+      # three-level families (R/chan3.R), on its exact gradient: 4 to 10 times as fast as HLM3's
+      # quadrature (R/agq3.R), which hlm_agq = TRUE keeps, as do binomial models (the sparse
+      # Laplace fit, the nested quadrature's start, has no binomial family)
+      if (spec$settings$family %in% c("bernoulli", "poisson") && !isTRUE(spec$settings$agq_hlm3)) return(.run_agq3_nested(spec, .build(spec)))
+      return(.run_agq3(spec, .build(spec)))
+    }
     stop("three-level Bernoulli, binomial and Poisson models can be estimated by PQL (HLM3's default), AGQ or (Bernoulli and Poisson) the sparse Laplace approximation; Laplace-6 is for two-level models")
   }
   b <- .build(spec); diag_only <- spec$settings$tau == "diagonal"
@@ -225,7 +232,7 @@ outcome_distribution <- function(spec, family = c("normal", "bernoulli", "binomi
   lap6 <- spec$settings$method == "Laplace6"
   if (lap6 && spec$settings$family != "bernoulli") stop("HLM's Laplace-6 approximation is for Bernoulli outcomes only")
   if (identical(spec$settings$method, "AGQ")) .agq_nodes_check(spec, q)
-  nq <- if (spec$settings$method %in% c("Laplace", "Laplace6")) 1 else if (!is.null(spec$settings$agq_points)) spec$settings$agq_points else c(15, 9, 5, 3)[min(q, 4)]
+  nq <- if (spec$settings$method %in% c("Laplace", "Laplace6")) 1 else if (!is.null(spec$settings$agq_points)) spec$settings$agq_points else .agq2_default_points(q)
   spec$settings$agq_points <- nq
   gh <- .gh(nq)
   grid <- list(x = as.matrix(expand.grid(rep(list(gh$x), q))), w = apply(as.matrix(expand.grid(rep(list(gh$w), q))), 1, prod))

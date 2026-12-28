@@ -367,8 +367,18 @@
 # 2026) 5 points per effect with two child-level effects put the deviance 3 to 7 too high
 # (8: within 0.25 of 12 and 16 points), and 3 points with three effects 13 too high (5: within
 # 0.7 of 6); the outer rule's 5 and 3 points were within 0.05 of 8 and 5.
+#
+# Bernoulli and Poisson models (here since Dec 28, 2026; HLM3's quadrature before, R/agq3.R)
+# keep that program's points: `points` is the outer rule's (20, 10 or 6 per effect for one,
+# two or three school-level effects by default), the inner rule's at least 30 for one
+# child-level effect, 8 for two, 5 for three. With them the deviances are HLM3's to 4e-4 with one
+# child-level effect on EG (a random slope at level 2 is adapted differently there: 0.3).
 .chan3_points <- function(spec, q2, q3) {
   p <- spec$settings$agq_points
+  if (spec$settings$family %in% c("bernoulli", "poisson")) {
+    n <- if (is.null(p)) c(20, 10, 6)[min(q3, 3)] else p
+    return(c(c(max(n, 30), 8, 5, 3)[min(q2, 4)], n))
+  }
   if (!is.null(p)) return(c(p, p))
   c(c(15, 8, 5, 3)[min(q2, 4)], c(15, 5, 3)[min(q3, 3)])
 }

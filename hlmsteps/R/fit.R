@@ -337,6 +337,12 @@ run_model <- function(spec, tol = 1e-12) {
     ai <- spec$settings$autoimpute; s <- spec; s$settings$autoimpute <- NULL
     return(hlm_impute(s, m = ai$m, aux = ai$aux, method = .or(ai$method, "jm"), seed = .or(ai$seed, 1)))
   }
+  if (isTRUE(spec$settings$agq_supermix) && !(identical(spec$levels, 2) && identical(spec$settings$method, "AGQ") &&
+                                               spec$settings$family %in% c("ordinal", "multinomial", "negbin", "zip", "zinb")))
+    stop("supermix = TRUE (SuperMix's estimates) is for two-level ordinal, multinomial and count (negative binomial, zero-inflated) models estimated by AGQ", call. = FALSE)
+  if (isTRUE(spec$settings$agq_hlm3) && !(identical(spec$levels, 3) && identical(spec$settings$method, "AGQ") &&
+                                            spec$settings$family %in% c("bernoulli", "binomial", "poisson")))
+    stop("hlm_agq = TRUE (HLM3's adaptive quadrature) is for three-level Bernoulli, binomial and Poisson models estimated by AGQ", call. = FALSE)
   if (!is.null(spec$settings$bayes)) return(.run_bayes(spec))
   stopifnot(inherits(spec, "hlm_spec"))
   if (inherits(spec, "hlm4_spec")) return(.run_hlm4(spec, tol))

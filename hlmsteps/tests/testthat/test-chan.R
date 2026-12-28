@@ -120,3 +120,33 @@ test_that("count families' refusals", {
   s <- outcome_distribution(level1(hlm_model(d, "ynb"), "x"), "negbin")
   expect_error(zero_inflation(s, "x"), "zero-inflated outcomes")
 })
+
+test_that("two-level quadrature finds the approximation's maximum, or SuperMix's estimates (Dec 28, 2026)", {
+  skip_if_not(hlmsteps:::.rust_available())
+  d <- sim_ordinal(J = 40, n = 5, seed = 11)
+  s <- hlm_model(d, "y") |> outcome_distribution("ordinal", categories = 3) |> level1("x") |> level2("intercept", random = TRUE) |> level2("x", random = TRUE)
+  expect_equal(vapply(1:5, hlmsteps:::.agq2_default_points, 1), c(15, 12, 7, 3, 3))
+  ex <- both(s |> estimation(method = "AGQ", points = 5))
+  sm <- both(s |> estimation(method = "AGQ", points = 5, supermix = TRUE))
+  # the maximum is at least as high as SuperMix's fixed point, and the R twin agrees
+  expect_lte(deviance(ex$rust), deviance(sm$rust) + 1e-9)
+  expect_equal(deviance(ex$rust), deviance(ex$r), tolerance = 1e-8)
+  expect_equal(unname(ex$rust$gamma), unname(ex$r$gamma), tolerance = 1e-4)
+  expect_equal(deviance(sm$rust), deviance(sm$r), tolerance = 1e-10)
+  # the exact gradient there is zero (the three-level gradient with no level-3 effects)
+  de <- hlmsteps:::.chan_cat_design(s |> estimation(method = "AGQ", points = 5)); D <- de$D; q <- D$q
+  pr <- hlmsteps:::.vech_pairs(q)
+  fl <- hlmsteps:::.chan_fit(D, hlmsteps:::.chan_fixed_start(D, de$start), diag(0.5, q), hlmsteps:::.gh(5), FALSE)
+  expect_equal(-2 * fl$ll, deviance(ex$rust), tolerance = 1e-10)
+  L <- t(chol(fl$phi)); par <- c(fl$fixed, L[pr])
+  D3 <- list(fam = D$fam, link = D$link, nch = D$nch, nf = D$nf, y = D$y, nt = D$nt, kind = D$kind, c0 = D$c0, jf = D$jf, q2 = q, q3 = 0L,
+             z2 = D$jv, z3 = matrix(0, nrow(D$jv), 0), kid_ptr = D$ptr, sch_ptr = 0:length(D$w2))
+  gh <- hlmsteps:::.gh(5); G2 <- hlmsteps:::.chan3_grid(gh, q); attr(G2, "gh") <- gh
+  g1 <- hlmsteps:::.gh(1); G3 <- hlmsteps:::.chan3_grid(g1, 0); attr(G3, "gh") <- g1
+  expect_lt(max(abs(hlmsteps:::.chan3_llg_rust(D3, par, G2, G3, TRUE)$grad)), 1e-4)
+  expect_true(any(grepl("SuperMix's estimates", capture.output(print(sm$rust)), fixed = TRUE)))
+  # the Laplace approximation: the same maximum by its exact gradient, in Rust and in R
+  lp <- both(s |> estimation(method = "Laplace"))
+  expect_equal(deviance(lp$rust), deviance(lp$r), tolerance = 1e-8)
+  expect_error(run_model(s |> estimation(method = "Laplace", supermix = TRUE)), "is for two-level ordinal, multinomial and count")
+})

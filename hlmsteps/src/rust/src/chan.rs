@@ -1356,8 +1356,25 @@ fn phi_of_l(l: &[f64], q: usize, pairs: &[(usize, usize)]) -> (Vec<f64>, Vec<f64
 }
 
 /// Maximize the quadrature likelihood from the fixed parameters `fixed0` and covariance `phi0`
-/// (q x q). `diag`: Phi diagonal (its off-diagonal Cholesky parameters held at 0).
+/// (q x q). `diag`: Phi diagonal (its off-diagonal Cholesky parameters held at 0). The
+/// estimates are the approximation's maximum (fit_x() with exact = true).
+#[allow(dead_code)]
 pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag: bool, maxit: usize, tol: f64) -> Result<Fit, String> {
+    fit_x(d, fixed0, phi0, gx, gw, diag, maxit, tol, true)
+}
+
+/// As fit(). Newton steps on the score with the quadrature's adaptation held fixed (Louis's
+/// identity) come first; where that score is zero is SuperMix's estimate (exact = false, as in
+/// Hedeker's programs, which update the posteriors between steps). It differs from the
+/// approximation's maximum by about the quadrature's error (on EG, up to 0.08 standard errors
+/// at HLM's default points), so with exact = true (since Dec 28, 2026) quasi-Newton steps on the
+/// approximation's own gradient finish the search: the gradient of chan3.rs with no level-3
+/// effects and each unit its own school, which is this likelihood, started from minus the Louis
+/// Hessian. With one point (the Laplace approximation) the Newton steps run on a three-point
+/// rule and the same exact gradient finishes at one point. With unit weights other than 1
+/// (chan3.rs has none) the finish is Newton steps on central differences of the likelihood (2
+/// evaluations per parameter each), as the Laplace approximation's whole search was until then.
+pub fn fit_x(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag: bool, maxit: usize, tol: f64, exact: bool) -> Result<Fit, String> {
     let (q, nf) = (d.q, d.nf);
     let pairs = vech_pairs(q);
     let np = pairs.len();
@@ -1376,13 +1393,23 @@ pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag:
     // effects) rule's Louis Hessian
     let lap = gx.len() == 1;
     let (hx, hw) = if lap { gauss_hermite(if q <= 4 { 3 } else { 2 }) } else { (gx.to_vec(), gw.to_vec()) };
-    // value, gradient and Hessian in the (fixed, Cholesky) parameters
-    let eval = |p: &[f64], start: &[f64], need: u8| -> Result<(Total, Vec<f64>, Vec<f64>), String> {
+    // the exact finish (fit_x()): through chan3.rs where all the weights are 1
+    let unweighted = d.w1.iter().all(|&w| w == 1.0) && d.w2.iter().all(|&w| w == 1.0);
+    let polish = unweighted && (lap || exact);
+    // the Laplace approximation's search on the numerical gradient throughout (weights)
+    let lap_num = lap && !unweighted;
+    // the rule of the Newton steps' values: the three-point rule where they precede the
+    // Laplace approximation's exact finish
+    let (ax, aw): (Vec<f64>, Vec<f64>) = if lap && unweighted { (hx.clone(), hw.clone()) } else { (gx.to_vec(), gw.to_vec()) };
+    let maxit = if polish { maxit.min(25) } else { maxit };
+    // value, gradient and Hessian in the (fixed, Cholesky) parameters; fin: with one point the
+    // approximation's own value and numerical gradient (the end, and the Laplace search with weights)
+    let evalx = |p: &[f64], start: &[f64], need: u8, fin: bool| -> Result<(Total, Vec<f64>, Vec<f64>), String> {
         if need == 0 {
-            return Ok((total(d, p, gx, gw, start, 0)?, vec![], vec![]));
+            return Ok((if fin { total(d, p, gx, gw, start, 0)? } else { total(d, p, &ax, &aw, start, 0)? }, vec![], vec![]));
         }
         let mut t = total(d, p, &hx, &hw, start, need)?;
-        if lap {
+        if lap && fin {
             let (t1, gr, sc) = num_grad(d, p, &free, gx, gw, start)?;
             t.ll = t1.ll;
             t.lls = t1.lls;
@@ -1396,6 +1423,7 @@ pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag:
         let h = t.hess.clone();
         Ok((t, g, h))
     };
+    let eval = |p: &[f64], start: &[f64], need: u8| evalx(p, start, need, lap_num);
     let (mut cur, mut g, mut h) = eval(&par, &start, 2)?;
     start.copy_from_slice(&cur.mode);
     let mut it = 0;
@@ -1443,7 +1471,7 @@ pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag:
         // nodes held where the posteriors put them) is not quite the approximation's own
         // gradient, and the estimates are where that score is zero (as in Hedeker's programs and
         // SuperMix, which update the posteriors between steps); with enough points the two agree
-        if !lap && (!accepted || t < 1.0) {
+        if !lap_num && (!accepted || t < 1.0) {
             if mg0 < 1e-2 {
                 let mut np_ = par.clone();
                 for (r, &k) in idx.iter().enumerate() {
@@ -1464,7 +1492,7 @@ pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag:
         h = h2;
         start.copy_from_slice(&cur.mode);
         let mg = idx.iter().map(|&k| g[k].abs()).fold(0.0, f64::max);
-        if lap {
+        if lap_num {
             // (a numerical gradient: good to about 1e-6)
             if !accepted || (step < 1e-6 && (cur.ll - old).abs() < 1e-9 * (1.0 + cur.ll.abs())) || mg < 1e-6 {
                 converged = mg < 1e-3 || (step < 1e-6 && accepted);
@@ -1475,10 +1503,110 @@ pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag:
             break;
         }
     }
-    // the sampling variances: minus the inverse Hessian in (fixed, L) (free parameters), then by
-    // the delta method in (fixed, vech Phi); the sandwich for the fixed parameters in (fixed, L)
     let idx: Vec<usize> = (0..nt).filter(|&k| free[k]).collect();
     let m = idx.len();
+    let mut mg_end: Option<f64> = None;
+    if polish || (exact && !lap) {
+        // the exact finish (fit_x())
+        let mut done = false;
+        if polish {
+            let d3 = crate::chan3::Data3 {
+                fam: d.fam.clone(),
+                nch: d.nch,
+                nf,
+                y: d.y.clone(),
+                nt: d.nt.clone(),
+                kind: d.kind.clone(),
+                c0: d.c0.clone(),
+                jf: d.jf.clone(),
+                q2: q,
+                q3: 0,
+                z2: d.jv.clone(),
+                z3: vec![],
+                kid_ptr: d.ptr.clone(),
+                sch_ptr: (0..=nj).collect(),
+            };
+            let mut b0 = vec![0.0; m * m];
+            for (c, &kc) in idx.iter().enumerate() {
+                for (r, &kr) in idx.iter().enumerate() {
+                    b0[r + c * m] = -h[kr + kc * nt];
+                }
+            }
+            let b0ok = chol(&b0, m).is_some();
+            let (g1x, g1w) = gauss_hermite(1);
+            if let Ok(f3) = crate::chan3::fit(&d3, &par, &free, (gx, gw), (&g1x, &g1w), 100, if b0ok { Some(&b0) } else { None }) {
+                if f3.ll.is_finite() && f3.par.iter().all(|x| x.is_finite()) {
+                    par = f3.par;
+                    it += f3.iterations;
+                    converged = f3.converged;
+                    mg_end = Some(f3.max_grad);
+                    done = true;
+                }
+            }
+        }
+        let (c2, g2, h2) = evalx(&par, &start, 2, true)?;
+        cur = c2;
+        g = g2;
+        h = h2;
+        start.copy_from_slice(&cur.mode);
+        if !done {
+            // Newton steps on central differences of the likelihood, minus the Louis Hessian
+            // as the Newton matrix
+            for _ in 0..50 {
+                let (t1, gr, _) = num_grad(d, &par, &free, gx, gw, &start)?;
+                let gi: Vec<f64> = idx.iter().map(|&k| gr[k]).collect();
+                let mg = gi.iter().map(|x| x.abs()).fold(0.0, f64::max);
+                mg_end = Some(mg);
+                if mg < 1e-6 {
+                    converged = true;
+                    break;
+                }
+                let mut a = vec![0.0; m * m];
+                for (c, &kc) in idx.iter().enumerate() {
+                    for (r, &kr) in idx.iter().enumerate() {
+                        a[r + c * m] = -h[kr + kc * nt];
+                    }
+                }
+                let me = min_eigen(&a, m);
+                let scale = (0..m).map(|k| a[k + k * m].abs()).fold(1e-8, f64::max);
+                if !(me > 1e-10 * scale) {
+                    for k in 0..m {
+                        a[k + k * m] += -me + 1e-6 * scale;
+                    }
+                }
+                let Some(dir) = solve_sym(&a, m, &gi) else { break };
+                let mut t = 1.0;
+                let mut accepted = false;
+                for _ in 0..40 {
+                    let mut np_ = par.clone();
+                    for (r, &k) in idx.iter().enumerate() {
+                        np_[k] += t * dir[r];
+                    }
+                    if let Ok(x) = total(d, &np_, gx, gw, &start, 0) {
+                        if x.ll.is_finite() && x.ll > t1.ll {
+                            par = np_;
+                            accepted = true;
+                            break;
+                        }
+                    }
+                    t *= 0.5;
+                }
+                if !accepted {
+                    converged = mg < 1e-3;
+                    break;
+                }
+                it += 1;
+                let (c2, g2, h2) = evalx(&par, &start, 2, true)?;
+                cur = c2;
+                g = g2;
+                h = h2;
+                start.copy_from_slice(&cur.mode);
+            }
+        }
+    }
+    let _ = (&g, &h);
+    // the sampling variances: minus the inverse Hessian in (fixed, L) (free parameters), then by
+    // the delta method in (fixed, vech Phi); the sandwich for the fixed parameters in (fixed, L)
     let hfin = if lap { num_hess(d, &par, &free, gx, gw, &cur.mode, cur.ll)? } else { cur.hess.clone() };
     let mut a = vec![0.0; m * m];
     for (c, &kc) in idx.iter().enumerate() {
@@ -1588,7 +1716,7 @@ pub fn fit(d: &Data, fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag:
             }
         }
     }
-    let mg = idx.iter().map(|&k| cur.grad[k].abs()).fold(0.0, f64::max);
+    let mg = mg_end.unwrap_or_else(|| idx.iter().map(|&k| cur.grad[k].abs()).fold(0.0, f64::max));
     Ok(Fit { fixed: par[..nf].to_vec(), phi, ll: cur.ll, vcov, scores, robust, boundary, mean, cov, mode, iterations: it, converged, max_grad: mg })
 }
 

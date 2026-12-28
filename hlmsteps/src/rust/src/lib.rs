@@ -462,7 +462,7 @@ fn chan_family(fam: i32, link: i32) -> chan::Family {
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn rs_chan_fit(fam: i32, link: i32, nch: i32, nf: i32, q: i32, y: &[f64], nt: &[f64], kind: &[i32], w1: &[f64], c0: &[f64], jf: &[f64], jv: &[f64], ptr: &[i32], w2: &[f64],
-               fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag: bool, maxit: i32, tol: f64) -> List {
+               fixed0: &[f64], phi0: &[f64], gx: &[f64], gw: &[f64], diag: bool, maxit: i32, tol: f64, exact: bool) -> List {
     let d = chan::Data {
         fam: chan_family(fam, link),
         nch: nch as usize,
@@ -478,7 +478,7 @@ fn rs_chan_fit(fam: i32, link: i32, nch: i32, nf: i32, q: i32, y: &[f64], nt: &[
         ptr: ptr.iter().map(|&p| p as usize).collect(),
         w2: w2.to_vec(),
     };
-    match chan::fit(&d, fixed0, phi0, gx, gw, diag, maxit as usize, tol) {
+    match chan::fit_x(&d, fixed0, phi0, gx, gw, diag, maxit as usize, tol, exact) {
         Ok(f) => list!(fixed = f.fixed, phi = f.phi, ll = f.ll, vcov = f.vcov.unwrap_or_default(), scores = f.scores,
                        robust = f.robust.unwrap_or_default(), boundary = f.boundary, mean = f.mean, cov = f.cov,
                        mode = f.mode, iterations = f.iterations as i32, converged = f.converged, max_grad = f.max_grad),

@@ -345,3 +345,27 @@
   if (diag_only) return(sqrt(diag(Tm)))
   L <- t(chol(Tm)); L[lower.tri(L, TRUE)]
 }
+
+# A three-level Bernoulli or Poisson model by nested quadrature (.run_nested3_agq(); Dec 28,
+# 2026), as the fit .run_agq3() makes (HLM's printout, residual files and the rest)
+.run_agq3_nested <- function(spec, b) {
+  f <- .run_nested3_agq(spec)
+  diag_only <- spec$settings$tau == "diagonal"
+  q2 <- ncol(b$Z2); q3 <- ncol(b$Z3); p <- ncol(b$X)
+  g <- stats::setNames(unname(f$gamma), colnames(b$X))
+  V <- unname(f$vcov); dimnames(V) <- list(names(g), names(g))
+  dn <- function(M, Z) { M <- unname(as.matrix(M)); dimnames(M) <- list(colnames(Z), colnames(Z)); M }
+  T2 <- dn(f$tau2, b$Z2); T3 <- dn(f$tau3, b$Z3)
+  S2 <- dn(if (is.null(f$se_tau2)) matrix(NA, q2, q2) else f$se_tau2, b$Z2); S3 <- dn(if (is.null(f$se_tau3)) matrix(NA, q3, q3) else f$se_tau3, b$Z3)
+  n2t <- .ntheta(q2, diag_only)
+  fit <- list(spec = spec, build = b, gamma = g, vcov = V, vcov_robust = NULL, sigma2 = NA, tau2 = T2, tau3 = T3,
+              deviance = f$deviance, n = length(b$y), J = max(b$g2), K = max(b$g3), method = "AGQ", converged = isTRUE(f$converged),
+              settings = spec$settings, family = spec$settings$family,
+              npar = p + n2t + (if (diag_only) q3 else q3 * (q3 + 1) / 2), quad_points = f$points[2],
+              se_tau = list(sigma2 = NA, tau2 = S2, tau3 = S3), boundary = isTRUE(f$boundary), laplace_deviance = f$laplace_deviance)
+  fit$iter_info <- f$iter_info
+  fit$settings$agq_points <- NULL; fit$settings$agq_points3 <- f$points
+  fit$df <- .fixed_df(fit)
+  class(fit) <- "hlm_fit"
+  fit
+}

@@ -13,7 +13,7 @@
 #' `level2` (a list of `coef`, `predictors`, `center`, `random`, `intercept`,
 #' and `explore`, candidates for HLM's exploratory analysis);
 #' `level3` (a list of `coef`, `l2coef`, `predictors`, `center`, `random`,
-#' `intercept`); `estimation` (`method`, `tau`, `compat`, `points`, `gridsearch`,
+#' `intercept`); `estimation` (`method`, `tau`, `compat`, `points`, `supermix`, `hlm_agq`, `gridsearch`,
 #' `bayes_modal`, `taylor`, `df`, `robust`; see [estimation()]); `weights`
 #' (`level1`, `level2`, `level3`, `normalize`; see [sampling_weights()]);
 #' `level1_variance` (predictors of log sigma^2; see [level1_variance()]);
@@ -80,7 +80,8 @@ hlm_spec_from_list <- function(x, data) {
   if (.or(ds$family, "normal") %in% c("zip", "zinb") && !is.null(zi))
     spec <- zero_inflation(spec, predictors = as.character(unlist(zi$predictors)), random = isTRUE(zi$random))
   if (!is.null(es)) spec <- estimation(spec, method = es$method, tau = es$tau, compat = es$compat, points = es$points,
-                                       gridsearch = es$gridsearch, bayes_modal = es$bayes_modal, taylor = es$taylor, df = es$df, robust = es$robust)
+                                       gridsearch = es$gridsearch, bayes_modal = es$bayes_modal, taylor = es$taylor, df = es$df, robust = es$robust,
+                                       supermix = es$supermix, hlm_agq = es$hlm_agq)
   w <- x$weights
   if (!is.null(w) && length(Filter(Negate(is.null), w[c("level1", "level2", "level3")])))
     spec <- sampling_weights(spec, level1 = w$level1, level2 = w$level2, level3 = w$level3,
@@ -157,7 +158,8 @@ hlm_spec_to_list <- function(spec) {
                                                             variance_predictors = as.list(h$vpred), compare = isTRUE(h$compare)),
        estimation = Filter(Negate(is.null), list(method = st$method, tau = st$tau, compat = isTRUE(st$compat), points = st$agq_points,
                                                  gridsearch = if (isTRUE(st$ci_gridsearch)) TRUE, bayes_modal = if (isTRUE(st$modal)) TRUE,
-                                                 taylor = st$taylor, df = st$df_method, robust = st$robust)))
+                                                 taylor = st$taylor, df = st$df_method, robust = st$robust,
+                                                 supermix = if (isTRUE(st$agq_supermix)) TRUE, hlm_agq = if (isTRUE(st$agq_hlm3)) TRUE)))
 }
 
 # ------------------------------------------------------------------ equations

@@ -58,3 +58,20 @@ test_that("three-level quadrature's exact gradient: the numerical gradient, in R
   expect_equal(r$ll, ex$ll, tolerance = 1e-12)
   expect_equal(r$g, ex$grad, tolerance = 1e-9)
 })
+
+test_that("three-level Bernoulli AGQ: nested quadrature by default, HLM3's on request (Dec 28, 2026)", {
+  skip_if_not(hlmsteps:::.rust_available())
+  eg <- eg_small(6)
+  s <- hlm_model(eg, "hi") |> outcome_distribution("bernoulli") |> level1("year") |> level2("intercept", random = TRUE) |>
+    level3("intercept", "intercept", random = TRUE) |> estimation(method = "AGQ", points = 6)
+  a <- run_model(s); h <- run_model(s |> estimation(hlm_agq = TRUE))
+  expect_s3_class(a, "hlm_fit"); expect_equal(a$settings$agq_points3, c(30, 6))
+  # one level-2 effect: the two quadratures nearly agree
+  expect_equal(deviance(a), deviance(h), tolerance = 1e-6)
+  expect_equal(unname(a$gamma), unname(h$gamma), tolerance = 1e-3)
+  expect_true(any(grepl("nested adaptive Gauss-Hermite quadrature at each level-3 unit's joint mode (30 points per level-2 and 6 per level-3", capture.output(print(a)), fixed = TRUE)))
+  old <- options(hlmsteps.backend = "r"); on.exit(options(old)); b <- run_model(s); options(old)
+  expect_equal(deviance(a), deviance(b), tolerance = 1e-10)
+  expect_error(run_model(hlm_model(eg, "mo") |> outcome_distribution("ordinal") |> level1("year") |> level2("intercept", random = TRUE) |>
+    level3("intercept", "intercept", random = TRUE) |> estimation(method = "AGQ", hlm_agq = TRUE)), "is for three-level Bernoulli, binomial and Poisson")
+})

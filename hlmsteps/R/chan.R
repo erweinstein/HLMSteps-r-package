@@ -273,24 +273,34 @@
   H
 }
 
-.chan_fit_r <- function(D, fixed0, phi0, gh, diag_only, maxit = 200, tol = 1e-8) {
+# exact = FALSE: SuperMix's estimates, where the score with the adaptation held fixed is zero;
+# TRUE (since Dec 28, 2026) the approximation's maximum, the search finished by quasi-Newton
+# steps on its exact gradient (chan3's with no level-3 effects, each unit its own school), or,
+# with weights other than 1, Newton steps on its numerical gradient (chan.rs's fit_x())
+.chan_fit_r <- function(D, fixed0, phi0, gh, diag_only, maxit = 200, tol = 1e-8, exact = TRUE) {
   q <- D$q; nf <- D$nf; pr <- .vech_pairs(q); np <- nrow(pr); nt <- nf + np; J <- length(D$w2)
-  # one point (Laplace): the gradient numerically, the Newton matrix from a three-point rule
+  # one point (Laplace): the Newton steps on a three-point rule, then the exact finish (with
+  # weights: the gradient numerically, the Newton matrix from the three-point rule)
   lap <- length(gh$x) == 1; hgh <- if (lap) .gh(if (q <= 4) 3 else 2) else gh
+  unweighted <- all(D$w1 == 1) && all(D$w2 == 1)
+  polish <- unweighted && (lap || exact); lap_num <- lap && !unweighted
+  agh <- if (lap && unweighted) hgh else gh
+  if (polish) maxit <- min(maxit, 25)
   L0 <- t(chol(phi0)); par <- c(fixed0, ifelse(diag_only & pr[, 1] != pr[, 2], 0, L0[pr]))
   free <- c(rep(TRUE, nf), !diag_only | pr[, 1] == pr[, 2])
   start <- matrix(0, J, q)
   # value, gradient and Hessian in (fixed, L)
-  eval <- function(p, start, need) {
-    if (need == 0) return(list(t = .chan_total_r(D, p, gh, start, 0)))
+  evalx <- function(p, start, need, fin) {
+    if (need == 0) return(list(t = .chan_total_r(D, p, if (fin) gh else agh, start, 0)))
     t <- .chan_total_r(D, p, hgh, start, need)
-    if (lap) {
+    if (lap && fin) {
       ng <- .chan_num_grad_r(D, p, free, gh, start)
       for (k in c("ll", "lls", "mode", "mean", "cov")) t[[k]] <- ng$t[[k]]
       t$grad <- ng$grad; t$scores <- ng$scores
     }
     list(t = t, g = t$grad, H = t$hess)
   }
+  eval <- function(p, start, need) evalx(p, start, need, lap_num)
   cur <- eval(par, start, 2); start <- cur$t$mode; it <- 0; converged <- FALSE
   while (it < maxit) {
     it <- it + 1; idx <- which(free)
@@ -303,7 +313,7 @@
     }
     # near the solution the Newton step goes all the way (chan.rs's fit(): with one point, the
     # score from the posteriors is not quite the Laplace approximation's own gradient)
-    if (!lap && (!accepted || t < 1) && mg0 < 1e-2) {
+    if (!lap_num && (!accepted || t < 1) && mg0 < 1e-2) {
       pn <- par; pn[idx] <- pn[idx] + dir
       nv <- tryCatch(eval(pn, start, 0)$t$ll, error = function(e) NA)
       if (is.finite(nv)) { par <- pn; t <- 1; accepted <- TRUE }
@@ -311,13 +321,43 @@
     step <- max(abs(dir * t)); old <- cur$t$ll
     cur <- eval(par, start, 2); start <- cur$t$mode
     mg <- max(abs(cur$g[idx]))
-    if (lap) {
+    if (lap_num) {
       if (!accepted || (step < 1e-6 && abs(cur$t$ll - old) < 1e-9 * (1 + abs(cur$t$ll))) || mg < 1e-6) { converged <- mg < 1e-3 || (step < 1e-6 && accepted); break }
     } else if (!accepted || (step < tol && abs(cur$t$ll - old) < tol) || mg < tol * 1e-2) { converged <- mg < 1e-3 || (step < tol && accepted); break }
   }
+  idx <- which(free); mg_end <- NULL
+  if (polish || (exact && !lap)) {
+    done <- FALSE
+    if (polish) {
+      D3 <- list(fam = D$fam, link = D$link, nch = D$nch, nf = nf, y = D$y, nt = D$nt, kind = D$kind, c0 = D$c0, jf = D$jf, q2 = q, q3 = 0L,
+                 z2 = D$jv, z3 = matrix(0, nrow(D$jv), 0), kid_ptr = D$ptr, sch_ptr = 0:J)
+      G2 <- .chan3_grid(gh, q); attr(G2, "gh") <- gh; g1 <- .gh(1); G3 <- .chan3_grid(g1, 0); attr(G3, "gh") <- g1
+      B0 <- -cur$H[idx, idx, drop = FALSE]
+      if (inherits(try(chol(B0), silent = TRUE), "try-error")) B0 <- NULL
+      f3 <- tryCatch(.chan3_fit_r(D3, par, free, G2, G3, 100, B0), error = function(e) NULL)
+      if (!is.null(f3) && is.finite(f3$ll) && all(is.finite(f3$par))) {
+        par <- f3$par; it <- it + f3$iterations; converged <- f3$converged; mg_end <- f3$max_grad; done <- TRUE
+      }
+    }
+    cur <- evalx(par, start, 2, TRUE); start <- cur$t$mode
+    if (!done) for (k in 1:50) {
+      # Newton steps on central differences of the likelihood, minus the Louis Hessian as the
+      # Newton matrix
+      ng <- .chan_num_grad_r(D, par, free, gh, start); mg <- max(abs(ng$grad[idx])); mg_end <- mg
+      if (mg < 1e-6) { converged <- TRUE; break }
+      dir <- .chan_dir(-cur$H[idx, idx, drop = FALSE], ng$grad[idx]); t <- 1; accepted <- FALSE
+      for (h in 1:40) {
+        pn <- par; pn[idx] <- pn[idx] + t * dir
+        nv <- tryCatch(.chan_total_r(D, pn, gh, start, 0)$ll, error = function(e) NA)
+        if (is.finite(nv) && nv > ng$t$ll) { par <- pn; accepted <- TRUE; break }
+        t <- t / 2
+      }
+      if (!accepted) { converged <- mg < 1e-3; break }
+      it <- it + 1; cur <- evalx(par, start, 2, TRUE); start <- cur$t$mode
+    }
+  }
   # the sampling variances in (fixed, L), then by the delta method in (fixed, vech Phi); the
   # sandwich for the fixed parameters in (fixed, L)
-  idx <- which(free)
   hfin <- if (lap) .chan_num_hess_r(D, par, free, gh, cur$t$mode, cur$t$ll) else cur$t$hess
   A <- -hfin[idx, idx, drop = FALSE]
   VL <- tryCatch({ V <- matrix(0, nt, nt); V[idx, idx] <- solve(A); V }, error = function(e) NULL)
@@ -332,7 +372,7 @@
   cv <- cur$t$cov; for (j in seq_len(J)) cv[j, , ] <- Lm %*% cur$t$cov[j, , ] %*% t(Lm)
   list(fixed = par[seq_len(nf)], phi = Phi, ll = cur$t$ll, vcov = vc, scores = sc, robust = rob, boundary = boundary,
        mean = cur$t$mean %*% t(Lm), cov = cv, mode = cur$t$mode %*% t(Lm), iterations = it, converged = converged,
-       max_grad = max(abs(cur$t$grad[idx])))
+       max_grad = if (is.null(mg_end)) max(abs(cur$t$grad[idx])) else mg_end)
 }
 
 # Newton on the model without random effects (starting values)
@@ -366,12 +406,12 @@
 }
 
 # the fit, compiled or in R
-.chan_fit <- function(D, fixed0, phi0, gh, diag_only, maxit = 200, tol = 1e-8) {
+.chan_fit <- function(D, fixed0, phi0, gh, diag_only, maxit = 200, tol = 1e-8, exact = TRUE) {
   if (.use_rust()) {
     r <- .Call("wrap__rs_chan_fit", .chan_fam_code(D$fam), .chan_link_code(D$link), as.integer(D$nch), as.integer(D$nf), as.integer(D$q),
                as.double(D$y), as.double(D$nt), as.integer(D$kind), as.double(D$w1), as.double(D$c0), as.double(t(D$jf)), as.double(t(D$jv)),
                as.integer(D$ptr), as.double(D$w2), as.double(fixed0), as.double(phi0), as.double(gh$x), as.double(gh$w),
-               isTRUE(diag_only), as.integer(maxit), as.double(tol), PACKAGE = "hlmsteps")
+               isTRUE(diag_only), as.integer(maxit), as.double(tol), isTRUE(exact), PACKAGE = "hlmsteps")
     if (!is.null(r$error)) stop(r$error, call. = FALSE)
     q <- D$q; J <- length(D$w2); nt <- D$nf + q * (q + 1) / 2
     return(list(fixed = r$fixed, phi = matrix(r$phi, q, q), ll = r$ll, vcov = if (length(r$vcov)) matrix(r$vcov, nt, nt),
@@ -380,7 +420,7 @@
                 cov = aperm(array(r$cov, c(q, q, J)), c(3, 1, 2)), mode = matrix(r$mode, J, q, byrow = TRUE),
                 iterations = r$iterations, converged = r$converged, max_grad = r$max_grad))
   }
-  .chan_fit_r(D, fixed0, phi0, gh, diag_only, maxit, tol)
+  .chan_fit_r(D, fixed0, phi0, gh, diag_only, maxit, tol, exact)
 }
 .chan_fixed_start <- function(D, b0) {
   if (.use_rust()) return(.Call("wrap__rs_chan_fixed_start", .chan_fam_code(D$fam), .chan_link_code(D$link), as.integer(D$nch), as.integer(D$nf),
@@ -457,8 +497,12 @@
        start = if (fam == "ordinal") c(rep(0, p), seq_len(C - 1)) else rep(0, ncol(X)))
 }
 
-# the number of quadrature points: HLM's defaults (15, 9, 5 or 3 per random effect), 1 for Laplace
-.chan_points <- function(spec, q) if (identical(spec$settings$method, "Laplace")) 1L else .or(spec$settings$agq_points, c(15, 9, 5, 3)[min(q, 4)])
+# the number of quadrature points: 15, 12, 7 or 3 per random effect, 1 for Laplace. (HLM's
+# defaults, 15, 9, 5 and 3, until Dec 28, 2026: on EG, years within children, 9 points with two
+# random effects put the deviance 0.2 (ordinal) to 0.7 (Bernoulli) too high, 12 within 0.05 of
+# 16; 5 with three effects 1.4 too high (multinomial), 7 within 0.01 of 9.)
+.agq2_default_points <- function(q) c(15, 12, 7, 3)[min(q, 4)]
+.chan_points <- function(spec, q) if (identical(spec$settings$method, "Laplace")) 1L else .or(spec$settings$agq_points, .agq2_default_points(q))
 
 # A number of quadrature points asked for that makes more than a million nodes for each unit
 # (q random effects; nested three-level quadrature: those at levels 2 and 3 together) is refused
@@ -487,7 +531,7 @@
   diag_only <- identical(spec$settings$tau, "diagonal")
   b0 <- .chan_fixed_start(D, de$start)
   .agq_nodes_check(spec, D$q); pts <- .chan_points(spec, D$q); gh <- .gh(pts)
-  f <- .chan_fit(D, b0, diag(0.5, D$q), gh, diag_only)
+  f <- .chan_fit(D, b0, diag(0.5, D$q), gh, diag_only, exact = !isTRUE(spec$settings$agq_supermix))
   nf <- D$nf; q <- D$q
   if (is.null(f$vcov)) stop("the information matrix is singular at the estimates; try fewer random effects")
   V <- f$vcov[seq_len(nf), seq_len(nf), drop = FALSE]; Vr <- .chan_robust(f, nf)
@@ -563,7 +607,7 @@ zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
   b0 <- .chan_fixed_start(D, c(gp, if (zi) c(-1, rep(0, pz - 1)), if (na) 0))
   .agq_nodes_check(spec, q); pts <- .chan_points(spec, q); gh <- .gh(pts)
   diag_only <- identical(st$tau, "diagonal")
-  f <- .chan_fit(D, b0, diag(0.5, q), gh, diag_only)
+  f <- .chan_fit(D, b0, diag(0.5, q), gh, diag_only, exact = !isTRUE(spec$settings$agq_supermix))
   if (is.null(f$vcov)) stop("the information matrix is singular at the estimates; try fewer random effects")
   lab <- colnames(b$X); zlab <- c(colnames(b$Z2), if (zr) "ZERO/INTRCPT")
   g <- stats::setNames(f$fixed[seq_len(p)], lab)
@@ -644,6 +688,7 @@ zero_inflation <- function(spec, predictors = character(0), random = FALSE) {
   if (isTRUE(k$boundary)) cat(.boundary_note())
   cat(sprintf("\n(%s, %d quadrature point%s per random effect)\n", if (fit$quad_points == 1) "Laplace approximation at each unit's posterior mode" else "adaptive Gauss-Hermite quadrature at each unit's posterior mode",
               as.integer(fit$quad_points), if (fit$quad_points == 1) "" else "s"))
+  if (isTRUE(fit$spec$settings$agq_supermix)) cat("(SuperMix's estimates: where the score with the quadrature held at the posteriors is 0)\n")
 }
 
 .count_results <- function(fit) {

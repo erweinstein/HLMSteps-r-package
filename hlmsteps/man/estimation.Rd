@@ -15,7 +15,9 @@ estimation(
   em_control = NULL,
   taylor = NULL,
   df = NULL,
-  robust = NULL
+  robust = NULL,
+  supermix = NULL,
+  hlm_agq = NULL
 )
 }
 \arguments{
@@ -57,7 +59,9 @@ effects estimated) or "diagonal" (covariances fixed at 0).}
 HLM's integer-division constant). FALSE (default) uses exact values.}
 
 \item{points}{number of adaptive quadrature points per random effect (method "AGQ";
-by default 15, 9, 5 or 3 for one, two, three or four or more random effects).}
+for two-level models by default 15, 12, 7 or 3 for one, two, three or four or more random
+effects: HLM's defaults, 9 and 5 for two and three, put the deviance up to 0.7 and 1.4 too
+high on EG; three-level models: see Details).}
 
 \item{gridsearch}{TRUE to print the grid-search ("Q-profile") confidence interval
 of the level-2 variance as well, as HLM2 does with `CI_GRIDSEARCH:y` (two-level
@@ -67,6 +71,19 @@ linear models with one random coefficient; see [tau_gridsearch()]).}
 approximate d.f., the default), \code{"Satterthwaite"} or \code{"Kenward-Roger"} (with
 Kenward and Roger's adjusted standard errors; REML only), for linear two- and three-level
 models; see \code{\link{small_sample}}. The robust standard errors keep HLM's d.f.}
+
+\item{supermix}{TRUE for SuperMix's estimates of a two-level ordinal, multinomial or
+count (negative binomial, zero-inflated) model estimated by AGQ: where the score with the
+quadrature held at the units' posteriors is 0 (as in Hedeker's programs). By default the
+estimates are the quadrature likelihood's maximum, which differs from that by about the
+quadrature's error (on EG, up to 0.08 standard errors at 5 points with three random effects).}
+
+\item{hlm_agq}{TRUE for HLM3's adaptive quadrature of a three-level Bernoulli or Poisson
+model (each child's integral re-centred once at its posterior mean; the hlmsteps fit of
+\code{agq:y} until Dec 28, 2026). By default these models use the nested quadrature of the other
+three-level families (each child's integral at its mode given the school's node), on that
+approximation's exact gradient: 4 to 10 times as fast on EG, and with one level-2 random effect
+the same deviance to about 4e-4. Binomial models always use HLM3's.}
 
 \item{robust}{the robust standard errors: \code{"HLM"} (HLM's sandwich estimator, CR0,
 with HLM's approximate d.f.; the default) or \code{"CR2"} (the bias-reduced estimator with
